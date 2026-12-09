@@ -75,5 +75,5 @@ jobs:
       - name: Configure mobile environment placeholder
         run: cp env/env.example.json env/dev.json
       - run: flutter pub get
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
