@@ -1,5 +1,6 @@
 import Karigar from '../models/Karigar.js';
 import Order from '../models/Order.js';
+import { escapeRegex } from '../middleware/securityMiddleware.js';
 import {
   accrueKarigarWage,
   recordKarigarPayout,
@@ -37,14 +38,15 @@ export const createKarigar = async (req, res) => {
 // @access  Private
 export const getKarigars = async (req, res) => {
   try {
-    const search = req.query.search || '';
+    const rawSearch = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
     const filter = { shopId: req.user.shopId };
 
-    if (search) {
+    if (rawSearch) {
+      const escapedSearch = escapeRegex(rawSearch);
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { phone: { $regex: search, $options: 'i' } },
-        { specialization: { $regex: search, $options: 'i' } },
+        { name: { $regex: escapedSearch, $options: 'i' } },
+        { phone: { $regex: escapedSearch, $options: 'i' } },
+        { specialization: { $regex: escapedSearch, $options: 'i' } },
       ];
     }
 

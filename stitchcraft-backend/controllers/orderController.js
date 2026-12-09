@@ -385,13 +385,33 @@ export const submitPublicPaymentProof = async (req, res) => {
 
     const { utr, amount, paymentMode, screenshotUrl, notes } = req.body;
 
-    if (!utr || typeof utr !== 'string' || utr.trim().length < 6) {
-      return res.status(400).json({ message: 'A valid Transaction Reference / UTR (minimum 6 characters) is required.' });
+    if (!utr || typeof utr !== 'string' || utr.trim().length < 6 || utr.trim().length > 100) {
+      return res.status(400).json({ message: 'A valid Transaction Reference / UTR (6-100 characters) is required.' });
     }
 
     const numericAmount = Number(amount);
     if (isNaN(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({ message: 'A valid positive payment amount is required.' });
+    }
+
+    const allowedModes = ['UPI', 'Bank', 'Card', 'Cash'];
+    const cleanMode = paymentMode && allowedModes.includes(String(paymentMode).trim())
+      ? String(paymentMode).trim()
+      : 'UPI';
+
+    let cleanScreenshotUrl = '';
+    if (screenshotUrl !== undefined && screenshotUrl !== null && String(screenshotUrl).trim() !== '') {
+      const rawUrl = String(screenshotUrl).trim();
+      let parsedUrl = null;
+      try {
+        parsedUrl = new URL(rawUrl);
+      } catch {
+        parsedUrl = null;
+      }
+      if (!parsedUrl || parsedUrl.protocol !== 'https:' || rawUrl.length > 512) {
+        return res.status(400).json({ message: 'screenshotUrl must be a valid https:// URL.' });
+      }
+      cleanScreenshotUrl = rawUrl;
     }
 
     const payment = await Payment.findOne({ orderId: order._id });
@@ -402,15 +422,16 @@ export const submitPublicPaymentProof = async (req, res) => {
     }
 
     const cleanUtr = utr.trim();
+    const cleanNotes = typeof notes === 'string' ? notes.trim().slice(0, 500) : '';
     const proofId = `proof_${crypto.randomUUID().slice(0, 10)}`;
 
     const newProof = {
       proofId,
       utr: cleanUtr,
       amount: numericAmount,
-      paymentMode: paymentMode || 'UPI',
-      screenshotUrl: screenshotUrl || '',
-      notes: notes || '',
+      paymentMode: cleanMode,
+      screenshotUrl: cleanScreenshotUrl,
+      notes: cleanNotes,
       submittedAt: new Date().toISOString(),
       status: 'pending_reconciliation',
     };

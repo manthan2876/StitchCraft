@@ -41,6 +41,8 @@ export const syncOrderFinancialSummary = async (orderId, shopId) => {
   const balanceAmount = fromCents(balanceCents);
 
   let payment = await Payment.findOne({ orderId: order._id, shopId });
+  const isNewPayment = !payment;
+  const expectedPaymentVersion = payment?.version ?? null;
   if (!payment) {
     payment = new Payment({
       orderId: order._id,
@@ -49,19 +51,23 @@ export const syncOrderFinancialSummary = async (orderId, shopId) => {
       paidAmount: netPaidAmount,
       balanceAmount,
       status: balanceAmount === 0 ? 'Paid' : (netPaidAmount > 0 ? 'Partial' : 'Pending'),
+      version: 1,
     });
   } else {
     payment.totalAmount = totalOrderAmount;
     payment.paidAmount = netPaidAmount;
     payment.balanceAmount = balanceAmount;
     payment.status = balanceAmount === 0 ? 'Paid' : (netPaidAmount > 0 ? 'Partial' : 'Pending');
+    payment.version = Number(expectedPaymentVersion || 1) + 1;
   }
 
-  await payment.save();
+  await payment.save(isNewPayment ? undefined : { expectedVersion: expectedPaymentVersion ?? 1 });
 
-  // Keep order.advance_amount synchronized with derived summary
+  // Keep order.advance_amount synchronized with derived summary using optimistic version check
+  const expectedOrderVersion = order.version ?? 1;
   order.advance_amount = netPaidAmount;
-  await order.save();
+  order.version = Number(expectedOrderVersion) + 1;
+  await order.save({ expectedVersion: expectedOrderVersion });
 
   return { payment, totalAmount: totalOrderAmount, paidAmount: netPaidAmount, balanceAmount };
 };

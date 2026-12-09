@@ -37,7 +37,7 @@ export const downloadAllData = async (req, res) => {
     const data = await exportAllDataService(user);
     res.json(data);
   } catch (error) {
-    console.error('Download data error:', error);
+    console.error('Download data error:', error?.message || 'Unknown error');
     res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
@@ -54,7 +54,7 @@ export const deleteAllData = async (req, res) => {
     await purgeAllDataService(user);
     res.json({ message: 'All shop data deleted successfully' });
   } catch (error) {
-    console.error('Delete all data error:', error);
+    console.error('Delete all data error:', error?.message || 'Unknown error');
     res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
@@ -71,7 +71,7 @@ export const deleteAccountRequest = async (req, res) => {
     await requestDeletionService(user, reason);
     res.json({ message: 'Account scheduled for deletion. Logging out...' });
   } catch (error) {
-    console.error('Delete account request error:', error);
+    console.error('Delete account request error:', error?.message || 'Unknown error');
     res.status(error.statusCode || 500).json({ message: error.message });
   }
 };
@@ -93,7 +93,7 @@ export const checkImportConflicts = async (req, res) => {
       conflicts
     });
   } catch (error) {
-    console.error('Check conflicts error:', error);
+    console.error('Check conflicts error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -111,7 +111,7 @@ export const importAllData = async (req, res) => {
     await importAllDataService(user, data, resolutions);
     res.json({ message: 'All shop data imported successfully.' });
   } catch (error) {
-    console.error('Import data error:', error);
+    console.error('Import data error:', error?.message || 'Unknown error');
     res.status(error.statusCode || 500).json({ message: error.message });
   }
 };

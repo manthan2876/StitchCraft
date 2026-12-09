@@ -83,7 +83,7 @@ export const registerUser = async (req, res) => {
       token: token,
     });
   } catch (error) {
-    console.error('Register error:', error);
+    console.error('Register error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -180,7 +180,7 @@ export const loginUser = async (req, res) => {
       token: token,
     });
   } catch (error) {
-    console.error('Login error:', error);
+    console.error('Login error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -209,7 +209,7 @@ export const updatePassword = async (req, res) => {
 
     res.json({ message: 'Password updated successfully' });
   } catch (error) {
-    console.error('Update password error:', error);
+    console.error('Update password error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -230,7 +230,7 @@ export const verifyPasswordOnly = async (req, res) => {
 
     res.json({ success: true });
   } catch (error) {
-    console.error('Verify password error:', error);
+    console.error('Verify password error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -351,7 +351,7 @@ export const verifyEmail = async (req, res) => {
       token: sessionToken,
     });
   } catch (error) {
-    console.error('Email verification error:', error);
+    console.error('Email verification error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -377,7 +377,7 @@ export const resendVerification = async (req, res) => {
     }
     res.json({ message: 'Verification email sent successfully' });
   } catch (error) {
-    console.error('Resend verification error:', error);
+    console.error('Resend verification error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -408,7 +408,7 @@ export const forgotPassword = async (req, res) => {
       success: true,
     });
   } catch (error) {
-    console.error('Forgot password error:', error);
+    console.error('Forgot password error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };
@@ -453,7 +453,7 @@ export const resetPassword = async (req, res) => {
 
     res.json({ message: 'Password has been reset successfully', success: true });
   } catch (error) {
-    console.error('Reset password error:', error);
+    console.error('Reset password error:', error?.message || 'Unknown error');
     res.status(500).json({ message: error.message });
   }
 };

@@ -30,9 +30,9 @@ describe('Phase 1: P0 Runtime & Security Fixes', () => {
         NODE_ENV: 'production',
       };
       const allowed = getAllowedOrigins(customEnv);
-      assert.ok(allowed.includes('https://custom-shop.example.com'));
-      assert.ok(allowed.includes('https://another-domain.com'));
-      assert.ok(allowed.includes('https://third-domain.com'));
+      assert.ok(allowed.some((origin) => origin === 'https://custom-shop.example.com'));
+      assert.ok(allowed.some((origin) => origin === 'https://another-domain.com'));
+      assert.ok(allowed.some((origin) => origin === 'https://third-domain.com'));
     });
 
     it('should permit requests without origin (mobile Flutter, curl, server-to-server)', () => {

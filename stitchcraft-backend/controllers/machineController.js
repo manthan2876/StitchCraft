@@ -1,4 +1,5 @@
 import Machine from '../models/Machine.js';
+import { escapeRegex } from '../middleware/securityMiddleware.js';
 
 // @desc    Create a new machine record
 // @route   POST /api/machines
@@ -31,13 +32,14 @@ export const createMachine = async (req, res) => {
 // @access  Private
 export const getMachines = async (req, res) => {
   try {
-    const search = req.query.search || '';
+    const rawSearch = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
     const filter = { shopId: req.user.shopId };
 
-    if (search) {
+    if (rawSearch) {
+      const escapedSearch = escapeRegex(rawSearch);
       filter.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { type: { $regex: search, $options: 'i' } },
+        { name: { $regex: escapedSearch, $options: 'i' } },
+        { type: { $regex: escapedSearch, $options: 'i' } },
       ];
     }
 

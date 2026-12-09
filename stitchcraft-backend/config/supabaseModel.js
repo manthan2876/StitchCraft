@@ -32,7 +32,23 @@ const getValue = (document, path) => path.split('.').reduce(
   document,
 );
 
-const matches = (document, query = {}) => Object.entries(query).every(([key, expected]) => {
+const buildSafeRegex = (pattern, options) => {
+  if (pattern instanceof RegExp) return pattern;
+  if (typeof pattern !== 'string' || pattern.length > 200) return null;
+  const flags = typeof options === 'string' && /^[gimsuy]*$/.test(options) ? options : '';
+  try {
+    return new RegExp(pattern, flags);
+  } catch {
+    return null;
+  }
+};
+
+export const quotePostgrestValue = (value) => {
+  const str = String(value ?? '');
+  return `"${str.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+};
+
+export const matches = (document, query = {}) => Object.entries(query).every(([key, expected]) => {
   if (key === '$or') return expected.some((condition) => matches(document, condition));
   const actual = key === '_id' ? (document._id ?? document.id) : getValue(document, key);
 
@@ -45,7 +61,10 @@ const matches = (document, query = {}) => Object.entries(query).every(([key, exp
       if (operator === '$lte') return actual <= value;
       if (operator === '$gt') return actual > value;
       if (operator === '$lt') return actual < value;
-      if (operator === '$regex') return new RegExp(value).test(String(actual ?? ''));
+      if (operator === '$regex') {
+        const regex = buildSafeRegex(value, expected.$options);
+        return regex ? regex.test(String(actual ?? '')) : false;
+      }
       if (operator === '$options') return true;
       return false;
     });
@@ -219,7 +238,8 @@ export const createDocumentModel = (collection) => {
         builder = builder.filter('document->>orderId', 'eq', query.orderId);
         pushedFilters.orderId = query.orderId;
       } else if (query.orderId?.$in && Array.isArray(query.orderId.$in)) {
-        builder = builder.filter('document->>orderId', 'in', `(${query.orderId.$in.map(String).join(',')})`);
+        const safeIds = query.orderId.$in.map(quotePostgrestValue).join(',');
+        builder = builder.filter('document->>orderId', 'in', `(${safeIds})`);
         pushedFilters.orderId_in = query.orderId.$in.length;
       }
     }
@@ -238,11 +258,11 @@ export const createDocumentModel = (collection) => {
     if (Array.isArray(query?.$or) && query.$or.length > 0) {
       const orParts = [];
       for (const cond of query.$or) {
-        if (cond.shopId) {
-          orParts.push(`document->>shopId.eq.${cond.shopId}`);
+        if (typeof cond.shopId === 'string' && cond.shopId) {
+          orParts.push(`document->>shopId.eq.${quotePostgrestValue(cond.shopId)}`);
           hasTenantPredicate = true;
-        } else if (cond.delegatedToShopId) {
-          orParts.push(`document->>delegatedToShopId.eq.${cond.delegatedToShopId}`);
+        } else if (typeof cond.delegatedToShopId === 'string' && cond.delegatedToShopId) {
+          orParts.push(`document->>delegatedToShopId.eq.${quotePostgrestValue(cond.delegatedToShopId)}`);
           hasTenantPredicate = true;
         }
       }
@@ -274,7 +294,7 @@ export const createDocumentModel = (collection) => {
     return hydratedRows;
   };
 
-  const persist = async (document) => {
+  const persist = async (document, options = {}) => {
     const value = clone(document);
     const sourceId = String(value._id ?? crypto.randomUUID());
     if (collection === 'customers' && !value.customerId) {
@@ -295,15 +315,35 @@ export const createDocumentModel = (collection) => {
     // Validate table/document schema rules
     validateDocument(collection, value);
 
-    const { data, error } = await supabase
-      .from('app_records')
-      .upsert({
-        collection,
-        source_id: sourceId,
-        document: { ...value, _id: sourceId },
-      }, { onConflict: 'collection,source_id' })
-      .select('source_id,document,created_at,updated_at')
-      .single();
+    const payloadDoc = { ...value, _id: sourceId };
+    let data;
+    let error;
+
+    if (options.expectedVersion !== undefined && options.expectedVersion !== null) {
+      ({ data, error } = await supabase
+        .from('app_records')
+        .update({ document: payloadDoc })
+        .eq('collection', collection)
+        .eq('source_id', sourceId)
+        .filter('document->>version', 'eq', String(options.expectedVersion))
+        .select('source_id,document,created_at,updated_at')
+        .maybeSingle());
+      if (!error && !data) {
+        const conflictErr = new Error(`Conflict: concurrent modification detected on ${collection}`);
+        conflictErr.statusCode = 409;
+        throw conflictErr;
+      }
+    } else {
+      ({ data, error } = await supabase
+        .from('app_records')
+        .upsert({
+          collection,
+          source_id: sourceId,
+          document: payloadDoc,
+        }, { onConflict: 'collection,source_id' })
+        .select('source_id,document,created_at,updated_at')
+        .single());
+    }
     if (error) throw new Error(`Supabase ${collection} write failed: ${error.message}`);
 
     const hydratedResult = hydrate(data);
@@ -339,7 +379,7 @@ export const createDocumentModel = (collection) => {
       }
       return this;
     },
-    save: async function save() { return persist(this); },
+    save: async function save(options) { return persist(this, options); },
   });
 
   class Document {
@@ -348,8 +388,8 @@ export const createDocumentModel = (collection) => {
       this._id ??= crypto.randomUUID();
     }
 
-    async save() {
-      return persist(this);
+    async save(options) {
+      return persist(this, options);
     }
 
     toJSON() {

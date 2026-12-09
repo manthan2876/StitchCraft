@@ -17,7 +17,8 @@ import {
   submitPublicPaymentProof,
   reconcilePaymentProof,
 } from '../controllers/orderController.js';
-import { protect, authorize } from '../middleware/authMiddleware.js';
+import { protect, authorize, requirePermission, requireAnyPermission } from '../middleware/authMiddleware.js';
+import { PERMISSIONS } from '../config/permissions.js';
 import { enforceMutationIdempotency } from '../middleware/mutationMiddleware.js';
 import {
   validateObjectIdParam,
@@ -38,23 +39,23 @@ router.use(protect); // Secure remaining routes in this module
 router.use(enforceMutationIdempotency('orders'));
 
 router.route('/')
-  .post(validateOrderCreateRequest, createOrder)
-  .get(getOrders);
+  .post(requirePermission(PERMISSIONS.ORDERS_CREATE), validateOrderCreateRequest, createOrder)
+  .get(requireAnyPermission(PERMISSIONS.ORDERS_READ, PERMISSIONS.ASSIGNED_ORDERS_READ), getOrders);
 
 router.route('/:id')
-  .get(getOrderById)
-  .put(validateOrderUpdateRequest, updateOrder)
+  .get(requireAnyPermission(PERMISSIONS.ORDERS_READ, PERMISSIONS.ASSIGNED_ORDERS_READ), getOrderById)
+  .put(requireAnyPermission(PERMISSIONS.ORDERS_UPDATE, PERMISSIONS.ASSIGNED_ORDERS_UPDATE_STAGE), validateOrderUpdateRequest, updateOrder)
   .delete(authorize('owner'), deleteOrder);
 
-router.post('/:id/payments', validatePaymentRequest, recordOrderPayment);
+router.post('/:id/payments', requirePermission(PERMISSIONS.PAYMENTS_CREATE), validatePaymentRequest, recordOrderPayment);
 router.post('/:id/refunds', authorize('owner', 'manager'), recordOrderRefund);
 router.post('/:id/payments/refund', authorize('owner', 'manager'), recordOrderRefund);
-router.post('/:id/notes', addNoteToOrder);
-router.post('/:id/share-token', generateShareToken);
-router.post('/:id/revoke-share-token', revokeShareToken);
-router.post('/:id/share-token/revoke', revokeShareToken);
-router.post('/:id/delegate', delegateOrder);
-router.post('/:id/revoke-delegation', revokeDelegation);
+router.post('/:id/notes', requireAnyPermission(PERMISSIONS.ORDERS_UPDATE, PERMISSIONS.ASSIGNED_ORDERS_UPDATE_STAGE), addNoteToOrder);
+router.post('/:id/share-token', requirePermission(PERMISSIONS.ORDERS_UPDATE), generateShareToken);
+router.post('/:id/revoke-share-token', requirePermission(PERMISSIONS.ORDERS_UPDATE), revokeShareToken);
+router.post('/:id/share-token/revoke', requirePermission(PERMISSIONS.ORDERS_UPDATE), revokeShareToken);
+router.post('/:id/delegate', requirePermission(PERMISSIONS.ORDERS_UPDATE), delegateOrder);
+router.post('/:id/revoke-delegation', requirePermission(PERMISSIONS.ORDERS_UPDATE), revokeDelegation);
 router.post('/:id/reconcile-proof', authorize('owner', 'manager'), reconcilePaymentProof);
 
 export default router;
