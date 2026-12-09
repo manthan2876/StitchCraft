@@ -125,6 +125,12 @@ describe('Frontend CSV Escaping & SPA Deployment Hardening (5.1 & 5.4)', () => {
       assert.ok(Array.isArray(config.rewrites));
       assert.ok(config.rewrites.some((r) => r.destination === '/index.html'));
     });
+
+    it('should expose both VITE_ and NEXT_PUBLIC_ prefixes in vite.config.js for Vercel-Supabase integration', () => {
+      const viteConfigPath = path.resolve(__dirname, '../vite.config.js');
+      const source = fs.readFileSync(viteConfigPath, 'utf8');
+      assert.match(source, /envPrefix:\s*\['VITE_',\s*'NEXT_PUBLIC_'\]/);
+    });
   });
 });
 

@@ -5,7 +5,6 @@ import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
-import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/repositories/order_repository.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/widgets/state_views.dart';
@@ -15,7 +14,6 @@ import 'package:stitchcraft/features/orders/widgets/outsource_order_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'dart:developer' as developer;
 import 'package:intl/intl.dart';
-import 'package:uuid/uuid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _InventoryChargeItem {
@@ -68,7 +66,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       try {
         final encodedPath = Uri.encodeComponent(maapPath);
         final response = await http.get(
-          Uri.parse('${AuthService.baseUrl}/upload/view-url/maap-images/$encodedPath'),
+          Uri.parse(
+            '${AuthService.baseUrl}/upload/view-url/maap-images/$encodedPath',
+          ),
           headers: {'Authorization': 'Bearer $token'},
         );
         if (response.statusCode == 200) {
@@ -86,7 +86,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       try {
         final encodedPath = Uri.encodeComponent(fabricPath);
         final response = await http.get(
-          Uri.parse('${AuthService.baseUrl}/upload/view-url/maap-images/$encodedPath'),
+          Uri.parse(
+            '${AuthService.baseUrl}/upload/view-url/maap-images/$encodedPath',
+          ),
           headers: {'Authorization': 'Bearer $token'},
         );
         if (response.statusCode == 200) {
@@ -110,7 +112,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     'Checking',
     'Ready',
     'Delivered',
-    'Cancelled'
+    'Cancelled',
   ];
 
   @override
@@ -135,7 +137,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         final liningItems = await _localDb.getLiningItemsByOrder(orderId);
         if (mounted) {
           setState(() {
-            _order = _mapSqliteOrderToBackend(localOrder, liningItems: liningItems);
+            _order = _mapSqliteOrderToBackend(
+              localOrder,
+              liningItems: liningItems,
+            );
           });
         }
       }
@@ -161,14 +166,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         await _resolveUrls();
       } else {
         if (_order == null) {
-          throw Exception('Failed to load order details (Status: ${response.statusCode}, Body: ${response.body})');
+          throw Exception(
+            'Failed to load order details (Status: ${response.statusCode}, Body: ${response.body})',
+          );
         }
       }
     } catch (e) {
       developer.log("Error loading order details from server: $e");
       if (_order == null && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error loading details: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Error loading details: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     } finally {
@@ -187,7 +197,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       final balance = _balanceAmount;
 
       if (balance > 0.01) {
-        final reasonController = TextEditingController(text: 'Customer promised to settle by next visit');
+        final reasonController = TextEditingController(
+          text: 'Customer promised to settle by next visit',
+        );
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -204,7 +216,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   controller: reasonController,
                   decoration: const InputDecoration(
                     labelText: 'Credit Approval Reason',
-                    hintText: 'e.g. Regular customer, promised payment tomorrow',
+                    hintText:
+                        'e.g. Regular customer, promised payment tomorrow',
                     border: OutlineInputBorder(),
                   ),
                   maxLines: 2,
@@ -233,11 +246,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             ],
           ),
         );
-        if (confirmed != true || creditReason == null || creditReason!.isEmpty) {
-          if (mounted && confirmed == true && (creditReason == null || creditReason!.isEmpty)) {
+        if (confirmed != true ||
+            creditReason == null ||
+            creditReason!.isEmpty) {
+          if (mounted &&
+              confirmed == true &&
+              (creditReason == null || creditReason!.isEmpty)) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('A reason is required to approve delivery on credit (Udhar).'),
+                content: Text(
+                  'A reason is required to approve delivery on credit (Udhar).',
+                ),
                 backgroundColor: AppTheme.warmAmber,
               ),
             );
@@ -284,20 +303,30 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         }
 
         final isJobFromOtherShop = _isPartnerJobFromOtherShop;
-        final notificationMsg = (isJobFromOtherShop && (newStatus == 'Ready' || newStatus == 'Delivered'))
+        final notificationMsg =
+            (isJobFromOtherShop &&
+                (newStatus == 'Ready' || newStatus == 'Delivered'))
             ? 'Status updated to $newStatus! Main tailor notified via push notification.'
             : 'Status updated to $newStatus';
 
         messenger.showSnackBar(
-          SnackBar(content: Text(notificationMsg), backgroundColor: AppTheme.trustGreen),
+          SnackBar(
+            content: Text(notificationMsg),
+            backgroundColor: AppTheme.trustGreen,
+          ),
         );
         _loadOrderDetails(orderId);
       } else {
-        throw Exception(json.decode(response.body)['message'] ?? 'Failed to update status');
+        throw Exception(
+          json.decode(response.body)['message'] ?? 'Failed to update status',
+        );
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Error: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       if (mounted) {
         setState(() => _isLoading = false);
@@ -326,11 +355,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         _noteController.clear();
         _loadOrderDetails(orderId);
       } else {
-        throw Exception(json.decode(response.body)['message'] ?? 'Failed to add note');
+        throw Exception(
+          json.decode(response.body)['message'] ?? 'Failed to add note',
+        );
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Error adding note: $e'), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Error adding note: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       if (mounted) {
         setState(() => _isLoading = false);
@@ -341,7 +375,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   Future<void> _recordPayment() async {
     if (_order == null) return;
     final orderId = (_order!['_id'] ?? _order!['id'] ?? '').toString();
-    final customerName = _order!['customer_name'] ?? _order!['customer']?['name'] ?? 'Customer';
+    final customerName =
+        _order!['customer_name'] ?? _order!['customer']?['name'] ?? 'Customer';
     final balance = _balanceAmount;
 
     final result = await showModalBottomSheet<PaymentResult>(
@@ -363,27 +398,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final token = await _authService.getToken();
-      final normalizedMethod = result.method.toLowerCase() == 'online' || result.method.toLowerCase() == 'upi'
+      final normalizedMethod =
+          result.method.toLowerCase() == 'online' ||
+              result.method.toLowerCase() == 'upi'
           ? 'UPI'
           : (result.method.toLowerCase() == 'cash' ? 'Cash' : result.method);
 
       if (token != null) {
         try {
-          final res = await http.post(
-            Uri.parse('${AuthService.baseUrl}/orders/$orderId/payments'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: json.encode({
-              'amount': result.amount,
-              'paymentType': normalizedMethod,
-            }),
-          ).timeout(const Duration(seconds: 10));
+          final res = await http
+              .post(
+                Uri.parse('${AuthService.baseUrl}/orders/$orderId/payments'),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+                body: json.encode({
+                  'amount': result.amount,
+                  'paymentType': normalizedMethod,
+                }),
+              )
+              .timeout(const Duration(seconds: 10));
 
           if (res.statusCode != 200 && res.statusCode != 201) {
             final errBody = json.decode(res.body);
-            developer.log('Remote payment recording note: ${errBody['message']}');
+            developer.log(
+              'Remote payment recording note: ${errBody['message']}',
+            );
           }
         } catch (netErr) {
           developer.log('Remote payment network note (will sync): $netErr');
@@ -391,7 +432,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       }
 
       try {
-        await OrderRepository().recordPayment(orderId, result.amount, result.method);
+        await OrderRepository().recordPayment(
+          orderId,
+          result.amount,
+          result.method,
+        );
       } catch (localErr) {
         developer.log('Payment recording note: $localErr');
       }
@@ -399,7 +444,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       if (mounted) {
         messenger.showSnackBar(
           SnackBar(
-            content: Text('Payment of ${CurrencyUtils.formatINR(result.amount)} recorded!'),
+            content: Text(
+              'Payment of ${CurrencyUtils.formatINR(result.amount)} recorded!',
+            ),
             backgroundColor: AppTheme.trustGreen,
           ),
         );
@@ -408,7 +455,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     } catch (e) {
       if (mounted) {
         messenger.showSnackBar(
-          SnackBar(content: Text('Error recording payment: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Error recording payment: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     }
@@ -457,15 +507,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
       if (response.statusCode == 200) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Order updated successfully'), backgroundColor: AppTheme.trustGreen),
+          const SnackBar(
+            content: Text('Order updated successfully'),
+            backgroundColor: AppTheme.trustGreen,
+          ),
         );
         _loadOrderDetails(orderId);
       } else {
-        throw Exception(json.decode(response.body)['message'] ?? 'Failed to update order');
+        throw Exception(
+          json.decode(response.body)['message'] ?? 'Failed to update order',
+        );
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Error updating order: $e'), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Error updating order: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       if (mounted) {
         setState(() => _isLoading = false);
@@ -481,8 +539,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppTheme.darkCard,
-        title: const Text('Delete Order', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: const Text('Are you sure you want to delete this order? This action cannot be undone.', style: TextStyle(color: AppTheme.darkGrey)),
+        title: const Text(
+          'Delete Order',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
+        content: const Text(
+          'Are you sure you want to delete this order? This action cannot be undone.',
+          style: TextStyle(color: AppTheme.darkGrey),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -490,7 +554,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete', style: TextStyle(color: AppTheme.alertRed, fontWeight: FontWeight.bold)),
+            child: const Text(
+              'Delete',
+              style: TextStyle(
+                color: AppTheme.alertRed,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
@@ -515,15 +585,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       if (response.statusCode == 200) {
         await _localDb.deleteOrder(orderId);
         messenger.showSnackBar(
-          const SnackBar(content: Text('Order deleted successfully'), backgroundColor: AppTheme.trustGreen),
+          const SnackBar(
+            content: Text('Order deleted successfully'),
+            backgroundColor: AppTheme.trustGreen,
+          ),
         );
         nav.pop(); // Go back to orders list
       } else {
-        throw Exception(json.decode(response.body)['message'] ?? 'Failed to delete order');
+        throw Exception(
+          json.decode(response.body)['message'] ?? 'Failed to delete order',
+        );
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Error deleting order: $e'), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Error deleting order: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       if (mounted) {
         setState(() => _isLoading = false);
@@ -534,33 +612,45 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   Future<void> _sendWhatsAppStatusUpdate() async {
     if (_order == null) return;
     final String customerName = _order!['customerName'] ?? 'Customer';
-    final String customerPhone = _order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '';
+    final String customerPhone =
+        _order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '';
     final String orderId = _order!['_id'] ?? _order!['id'] ?? '';
     final String status = _order!['status'] ?? 'pending';
 
     if (customerPhone.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No phone number linked to this customer'), backgroundColor: AppTheme.alertRed),
+        const SnackBar(
+          content: Text('No phone number linked to this customer'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       return;
     }
 
-    String message = "Hello $customerName, here is an update on your tailoring order #$orderId:\n\n"
+    String message =
+        "Hello $customerName, here is an update on your tailoring order #$orderId:\n\n"
         "Status: *${status.toUpperCase()}*\n\n"
         "We will notify you of further progress. Thank you!";
 
     if (status.toLowerCase() == 'trial ready') {
-      message = "Hello $customerName, friendly update: your tailoring order #$orderId is *READY FOR TRIAL*. Please drop by when convenient!\n\n"
+      message =
+          "Hello $customerName, friendly update: your tailoring order #$orderId is *READY FOR TRIAL*. Please drop by when convenient!\n\n"
           "Thank you!";
-    } else if (status.toLowerCase() == 'ready' || status.toLowerCase() == 'ready to deliver') {
-      message = "Hello $customerName, great news! Your tailoring order #$orderId is *READY FOR PICKUP*.\n\n"
+    } else if (status.toLowerCase() == 'ready' ||
+        status.toLowerCase() == 'ready to deliver') {
+      message =
+          "Hello $customerName, great news! Your tailoring order #$orderId is *READY FOR PICKUP*.\n\n"
           "Thank you!";
     }
 
     final String cleanPhone = customerPhone.replaceAll(RegExp(r'\D'), '');
-    final String targetPhone = cleanPhone.startsWith('91') || cleanPhone.length != 10 ? cleanPhone : '91$cleanPhone';
+    final String targetPhone =
+        cleanPhone.startsWith('91') || cleanPhone.length != 10
+        ? cleanPhone
+        : '91$cleanPhone';
 
-    final String url = "https://wa.me/$targetPhone?text=${Uri.encodeComponent(message)}";
+    final String url =
+        "https://wa.me/$targetPhone?text=${Uri.encodeComponent(message)}";
     try {
       final uri = Uri.parse(url);
       if (await canLaunchUrl(uri)) {
@@ -571,7 +661,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error launching WhatsApp: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Error launching WhatsApp: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     }
@@ -601,7 +694,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     tooltip: 'Edit Order',
                   ),
                   IconButton(
-                    icon: const Icon(Icons.delete_outline, color: AppTheme.alertRed),
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: AppTheme.alertRed,
+                    ),
                     onPressed: _deleteOrder,
                     tooltip: 'Delete Order',
                   ),
@@ -616,8 +712,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         child: Text(
                           status,
                           style: TextStyle(
-                            color: _order!['status'] == status ? AppTheme.brandPurple : Colors.white,
-                            fontWeight: _order!['status'] == status ? FontWeight.bold : FontWeight.normal,
+                            color: _order!['status'] == status
+                                ? AppTheme.brandPurple
+                                : Colors.white,
+                            fontWeight: _order!['status'] == status
+                                ? FontWeight.bold
+                                : FontWeight.normal,
                           ),
                         ),
                       );
@@ -627,8 +727,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Center(
                       child: Text(
-                        (_order!['status'] ?? 'Incoming').toString().toUpperCase(),
-                        style: const TextStyle(color: AppTheme.brandPurple, fontWeight: FontWeight.bold),
+                        (_order!['status'] ?? 'Incoming')
+                            .toString()
+                            .toUpperCase(),
+                        style: const TextStyle(
+                          color: AppTheme.brandPurple,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ),
@@ -639,68 +744,53 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       body: _isLoading && _order == null
           ? const Center(child: CircularProgressIndicator())
           : _order == null
-              ? const Center(child: Text('Failed to load order', style: TextStyle(color: Colors.white)))
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Header Client Info NeoCard
-                      NeoCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (_isPartnerJobFromOtherShop) ...[
-                              Container(
-                                margin: const EdgeInsets.only(bottom: 12),
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.brandPurple.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: AppTheme.brandPurple.withValues(alpha: 0.3)),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.handshake_outlined, color: AppTheme.brandPurple, size: 16),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        'Outsourced Job from: ${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Partner Tailor'}',
-                                        style: const TextStyle(
-                                          color: AppTheme.brandPurple,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+          ? const Center(
+              child: Text(
+                'Failed to load order',
+                style: TextStyle(color: Colors.white),
+              ),
+            )
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Header Client Info NeoCard
+                  NeoCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_isPartnerJobFromOtherShop) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.brandPurple.withValues(
+                                alpha: 0.15,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: AppTheme.brandPurple.withValues(
+                                  alpha: 0.3,
                                 ),
                               ),
-                            ],
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            ),
+                            child: Row(
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    _isPartnerJobFromOtherShop
-                                        ? 'Partner Tailor: ${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Other Tailor'}'
-                                        : (_order!['customerName'] ?? 'Walk-in Customer'),
-                                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                                const Icon(
+                                  Icons.handshake_outlined,
+                                  color: AppTheme.brandPurple,
+                                  size: 16,
                                 ),
                                 const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: _getStatusColor(_order!['status'] ?? 'pending').withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
+                                Expanded(
                                   child: Text(
-                                    (_order!['status'] ?? 'Incoming').toUpperCase(),
-                                    style: TextStyle(
-                                      color: _getStatusColor(_order!['status'] ?? 'pending'),
+                                    'Outsourced Job from: ${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Partner Tailor'}',
+                                    style: const TextStyle(
+                                      color: AppTheme.brandPurple,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
                                     ),
@@ -708,417 +798,611 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 ),
                               ],
                             ),
-                            const Divider(color: Colors.white10, height: 24),
-                            _infoRow('Garment Category', _order!['garmentType'] ?? 'Custom Order'),
-                            _infoRow('Fabric details', _order!['fabric'] ?? 'Customer Provided'),
-                            if (_order!['needsAster'] == true)
-                              _infoRow('Lining / Aster Material', '${_order!['asterQuantity'] ?? 0}m (${_order!['asterItemName'] ?? 'Aster'})'),
-                            _infoRow(
-                              'Due Date',
-                              _order!['deliveryDate'] != null
-                                  ? '${DateFormat('dd MMM yyyy').format(DateTime.parse(_order!['deliveryDate']))}${_isPartnerJobFromOtherShop ? ' (Buffer: 1 Day Before Main Order)' : ''}'
-                                  : 'N/A',
-                            ),
-                            if (_isOutsourcedToPartner)
-                              _infoRow(
-                                'Outsourced To',
-                                '${_order!['delegatedToShopName'] ?? _order!['delegated_to_shop_name'] ?? 'Partner'} (${(_order!['delegationStatus'] ?? _order!['delegation_status'] ?? 'assigned').toString().toUpperCase()})',
+                          ),
+                        ],
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _isPartnerJobFromOtherShop
+                                    ? 'Partner Tailor: ${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Other Tailor'}'
+                                    : (_order!['customerName'] ??
+                                          'Walk-in Customer'),
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                            if (_isPartnerJobFromOtherShop)
-                              _infoRow(
-                                'Originating Tailor',
-                                '${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'External Shop'}',
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _getStatusColor(
+                                  _order!['status'] ?? 'pending',
+                                ).withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                (_order!['status'] ?? 'Incoming').toUpperCase(),
+                                style: TextStyle(
+                                  color: _getStatusColor(
+                                    _order!['status'] ?? 'pending',
+                                  ),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Divider(color: Colors.white10, height: 24),
+                        _infoRow(
+                          'Garment Category',
+                          _order!['garmentType'] ?? 'Custom Order',
+                        ),
+                        _infoRow(
+                          'Fabric details',
+                          _order!['fabric'] ?? 'Customer Provided',
+                        ),
+                        if (_order!['needsAster'] == true)
+                          _infoRow(
+                            'Lining / Aster Material',
+                            '${_order!['asterQuantity'] ?? 0}m (${_order!['asterItemName'] ?? 'Aster'})',
+                          ),
+                        _infoRow(
+                          'Due Date',
+                          _order!['deliveryDate'] != null
+                              ? '${DateFormat('dd MMM yyyy').format(DateTime.parse(_order!['deliveryDate']))}${_isPartnerJobFromOtherShop ? ' (Buffer: 1 Day Before Main Order)' : ''}'
+                              : 'N/A',
+                        ),
+                        if (_isOutsourcedToPartner)
+                          _infoRow(
+                            'Outsourced To',
+                            '${_order!['delegatedToShopName'] ?? _order!['delegated_to_shop_name'] ?? 'Partner'} (${(_order!['delegationStatus'] ?? _order!['delegation_status'] ?? 'assigned').toString().toUpperCase()})',
+                          ),
+                        if (_isPartnerJobFromOtherShop)
+                          _infoRow(
+                            'Originating Tailor',
+                            '${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'External Shop'}',
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Outsource / Partner Tailor Action & Status Card
+                  if (!_isOrderCompleted ||
+                      _isOutsourcedToPartner ||
+                      _isPartnerJobFromOtherShop) ...[
+                    _buildOutsourcingSection(theme),
+                    const SizedBox(height: 16),
+                  ],
+
+                  // Interactive Production Stage Stepper
+                  _buildProductionStepper(theme),
+                  const SizedBox(height: 16),
+
+                  // Quick Action Bar (Call, WhatsApp, Invoice)
+                  _buildQuickActionBar(theme),
+                  const SizedBox(height: 16),
+
+                  // Measurements details if present
+                  if (_order!['measurements'] != null) ...[
+                    Text(
+                      'Measurements Snapshot',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.onSurface,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    NeoCard(
+                      child: Wrap(
+                        spacing: 24,
+                        runSpacing: 12,
+                        children: _buildMeasurementChips(
+                          _order!['measurements'],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  // Captured Images Section
+                  if ((_resolvedMaapUrl != null &&
+                          _resolvedMaapUrl!.isNotEmpty) ||
+                      (_resolvedFabricUrl != null &&
+                          _resolvedFabricUrl!.isNotEmpty)) ...[
+                    Text(
+                      'Captured Photos',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.onSurface,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    NeoCard(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            if (_resolvedMaapUrl != null &&
+                                _resolvedMaapUrl!.isNotEmpty) ...[
+                              _buildPhotoCard(
+                                'Sample (Namuna)',
+                                _resolvedMaapUrl!,
+                              ),
+                              const SizedBox(width: 16),
+                            ],
+                            if (_resolvedFabricUrl != null &&
+                                _resolvedFabricUrl!.isNotEmpty)
+                              _buildPhotoCard(
+                                'Fabric Specimen',
+                                _resolvedFabricUrl!,
                               ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 16),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
 
-                      // Outsource / Partner Tailor Action & Status Card
-                      if (!_isOrderCompleted || _isOutsourcedToPartner || _isPartnerJobFromOtherShop) ...[
-                        _buildOutsourcingSection(theme),
-                        const SizedBox(height: 16),
-                      ],
-
-                      // Interactive Production Stage Stepper
-                      _buildProductionStepper(theme),
-                      const SizedBox(height: 16),
-
-                      // Quick Action Bar (Call, WhatsApp, Invoice)
-                      _buildQuickActionBar(theme),
-                      const SizedBox(height: 16),
-
-                      // Measurements details if present
-                      if (_order!['measurements'] != null) ...[
-                        Text('Measurements Snapshot', style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface, fontSize: 16)),
-                        const SizedBox(height: 8),
-                        NeoCard(
-                          child: Wrap(
-                            spacing: 24,
-                            runSpacing: 12,
-                            children: _buildMeasurementChips(_order!['measurements']),
+                  // Invoices & Payments summary
+                  if (_isPartnerJobFromOtherShop) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Outsourcing Financial Terms',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.onSurface,
+                            fontSize: 16,
                           ),
                         ),
-                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.trustGreen.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'Agreed B2B Rate',
+                            style: TextStyle(
+                              color: AppTheme.trustGreen,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    NeoCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _infoRow(
+                            'Agreed Stitching Charge',
+                            CurrencyUtils.formatINR(
+                              (_order!['delegatedCost'] ??
+                                      _order!['delegated_cost'] ??
+                                      _order!['price'] ??
+                                      0.0 as num)
+                                  .toDouble(),
+                            ),
+                          ),
+                          const Divider(color: Colors.white10, height: 20),
+                          _infoRow(
+                            'Payable by Main Tailor',
+                            (_order!['originShopName'] ??
+                                    _order!['origin_shop_name'] ??
+                                    'Originating Tailor')
+                                .toString(),
+                          ),
+                          _infoRow(
+                            'B2B Payment Settlement',
+                            'Direct Settlement with Origin Tailor',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ] else ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Financial Summary',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.onSurface,
+                            fontSize: 16,
+                          ),
+                        ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: AppTheme.brandPurple,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                          ),
+                          onPressed: _openInvoiceShare,
+                          icon: const Icon(Icons.receipt_long, size: 16),
+                          label: const Text(
+                            'View Invoice',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    NeoCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // 1. Stitching Service Charge
+                          _infoRow(
+                            'Stitching Charge',
+                            CurrencyUtils.formatINR(_stitchingBasePrice),
+                          ),
 
-                      // Captured Images Section
-                      if ((_resolvedMaapUrl != null && _resolvedMaapUrl!.isNotEmpty) ||
-                          (_resolvedFabricUrl != null && _resolvedFabricUrl!.isNotEmpty)) ...[
-                        Text('Captured Photos', style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface, fontSize: 16)),
-                        const SizedBox(height: 8),
-                        NeoCard(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
+                          // 2. Inventory Material Additions (if any, matching invoice)
+                          if (_inventoryCharges.isNotEmpty) ...[
+                            const Divider(color: Colors.white10, height: 20),
+                            Row(
                               children: [
-                                if (_resolvedMaapUrl != null && _resolvedMaapUrl!.isNotEmpty) ...[
-                                  _buildPhotoCard('Sample (Namuna)', _resolvedMaapUrl!),
-                                  const SizedBox(width: 16),
-                                ],
-                                if (_resolvedFabricUrl != null && _resolvedFabricUrl!.isNotEmpty)
-                                  _buildPhotoCard('Fabric Specimen', _resolvedFabricUrl!),
+                                Icon(
+                                  Icons.inventory_2_outlined,
+                                  size: 15,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  'INVENTORY CHARGES INCLUDED:',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: theme.colorScheme.primary,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
                               ],
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
-
-                      // Invoices & Payments summary
-                      if (_isPartnerJobFromOtherShop) ...[
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Outsourcing Financial Terms',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: theme.colorScheme.onSurface,
-                                fontSize: 16,
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: AppTheme.trustGreen.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: const Text(
-                                'Agreed B2B Rate',
-                                style: TextStyle(color: AppTheme.trustGreen, fontSize: 11, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        NeoCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _infoRow(
-                                'Agreed Stitching Charge',
-                                CurrencyUtils.formatINR((_order!['delegatedCost'] ?? _order!['delegated_cost'] ?? _order!['price'] ?? 0.0 as num).toDouble()),
-                              ),
-                              const Divider(color: Colors.white10, height: 20),
-                              _infoRow(
-                                'Payable by Main Tailor',
-                                (_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Originating Tailor').toString(),
-                              ),
-                              _infoRow(
-                                'B2B Payment Settlement',
-                                'Direct Settlement with Origin Tailor',
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                      ] else ...[
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Financial Summary',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: theme.colorScheme.onSurface,
-                                fontSize: 16,
-                              ),
-                            ),
-                            TextButton.icon(
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                foregroundColor: AppTheme.brandPurple,
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              ),
-                              onPressed: _openInvoiceShare,
-                              icon: const Icon(Icons.receipt_long, size: 16),
-                              label: const Text('View Invoice', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        NeoCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // 1. Stitching Service Charge
-                              _infoRow('Stitching Charge', CurrencyUtils.formatINR(_stitchingBasePrice)),
-
-                              // 2. Inventory Material Additions (if any, matching invoice)
-                              if (_inventoryCharges.isNotEmpty) ...[
-                                const Divider(color: Colors.white10, height: 20),
-                                Row(
+                            const SizedBox(height: 8),
+                            ..._inventoryCharges.map(
+                              (inv) => Container(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.brandPurple.withValues(
+                                    alpha: 0.08,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: AppTheme.brandPurple.withValues(
+                                      alpha: 0.2,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
                                   children: [
-                                    Icon(Icons.inventory_2_outlined, size: 15, color: theme.colorScheme.primary),
-                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  inv.itemName,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: AppTheme.trustGreen
+                                                      .withValues(alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: const Text(
+                                                  'From Stock',
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: AppTheme.trustGreen,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${inv.quantity} ${inv.unit} @ ${CurrencyUtils.formatINR(inv.rate, showDecimals: false)}/${inv.unit}',
+                                            style: const TextStyle(
+                                              color: AppTheme.darkGrey,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
                                     Text(
-                                      'INVENTORY CHARGES INCLUDED:',
-                                      style: TextStyle(
-                                        fontSize: 11,
+                                      '+${CurrencyUtils.formatINR(inv.totalCharge)}',
+                                      style: const TextStyle(
                                         fontWeight: FontWeight.bold,
-                                        color: theme.colorScheme.primary,
-                                        letterSpacing: 0.5,
+                                        color: AppTheme.trustGreen,
+                                        fontSize: 13,
                                       ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 8),
-                                ..._inventoryCharges.map((inv) => Container(
-                                  margin: const EdgeInsets.only(bottom: 6),
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.brandPurple.withValues(alpha: 0.08),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: AppTheme.brandPurple.withValues(alpha: 0.2),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    inv.itemName,
-                                                    style: const TextStyle(
-                                                      fontWeight: FontWeight.w600,
-                                                      fontSize: 13,
-                                                    ),
-                                                  ),
-                                                ),
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                  decoration: BoxDecoration(
-                                                    color: AppTheme.trustGreen.withValues(alpha: 0.15),
-                                                    borderRadius: BorderRadius.circular(4),
-                                                  ),
-                                                  child: const Text(
-                                                    'From Stock',
-                                                    style: TextStyle(
-                                                      fontSize: 10,
-                                                      fontWeight: FontWeight.bold,
-                                                      color: AppTheme.trustGreen,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              '${inv.quantity} ${inv.unit} @ ${CurrencyUtils.formatINR(inv.rate, showDecimals: false)}/${inv.unit}',
-                                              style: const TextStyle(color: AppTheme.darkGrey, fontSize: 11),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '+${CurrencyUtils.formatINR(inv.totalCharge)}',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          color: AppTheme.trustGreen,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                )),
-                                if (_totalInventoryCharges > 0)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4, bottom: 2),
-                                    child: _infoRow(
-                                      'Total Inventory Added',
-                                      '+${CurrencyUtils.formatINR(_totalInventoryCharges)}',
-                                    ),
-                                  ),
-                              ],
-
-                              const Divider(color: Colors.white10, height: 20),
-
-                              // 3. Total Bill Amount (Invoice Total)
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    'Total Amount (Invoice)',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: theme.colorScheme.onSurface,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  Text(
-                                    CurrencyUtils.formatINR(_effectiveBillTotal),
-                                    style: TextStyle(
-                                      color: theme.colorScheme.onSurface,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 17,
-                                    ),
-                                  ),
-                                ],
                               ),
-                              const SizedBox(height: 8),
-
-                              // 4. Paid Amount
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  const Text('Total Paid', style: TextStyle(color: AppTheme.darkGrey)),
-                                  Text(
-                                    CurrencyUtils.formatINR(_paidAmount),
-                                    style: const TextStyle(
-                                      color: AppTheme.trustGreen,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-
-                              // 5. Balance Due
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    _balanceAmount <= 0.01 ? 'Balance (Fully Paid)' : 'Balance Due',
-                                    style: TextStyle(
-                                      color: theme.colorScheme.onSurface,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  Text(
-                                    CurrencyUtils.formatINR(_balanceAmount),
-                                    style: TextStyle(
-                                      color: _balanceAmount <= 0.01 ? AppTheme.trustGreen : AppTheme.alertRed,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 17,
-                                    ),
-                                  ),
-                                ],
-                              ),
-
-                              // 6. Record Payment Action
-                              if (_balanceAmount > 0.01) ...[
-                                const Divider(color: Colors.white10, height: 24),
-                                Center(
-                                  child: ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: AppTheme.brandPurple,
-                                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                    ),
-                                    onPressed: _recordPayment,
-                                    icon: const Icon(Icons.payment, color: Colors.white, size: 18),
-                                    label: const Text(
-                                      'Record Payment',
-                                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14),
-                                    ),
-                                  ),
+                            ),
+                            if (_totalInventoryCharges > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: 4,
+                                  bottom: 2,
                                 ),
-                              ],
+                                child: _infoRow(
+                                  'Total Inventory Added',
+                                  '+${CurrencyUtils.formatINR(_totalInventoryCharges)}',
+                                ),
+                              ),
+                          ],
+
+                          const Divider(color: Colors.white10, height: 20),
+
+                          // 3. Total Bill Amount (Invoice Total)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Total Amount (Invoice)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: theme.colorScheme.onSurface,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              Text(
+                                CurrencyUtils.formatINR(_effectiveBillTotal),
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 17,
+                                ),
+                              ),
                             ],
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
+                          const SizedBox(height: 8),
 
-                      // Notes Timeline Mapped from Backend
-                      Text('Order Notes Timeline', style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface, fontSize: 16)),
-                      const SizedBox(height: 8),
-                      NeoCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (_order!['notes'] == null || (_order!['notes'] as List).isEmpty)
-                              const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 8),
-                                child: Text('No notes or timeline events recorded.', style: TextStyle(color: AppTheme.darkGrey)),
-                              )
-                            else
-                              ListView.builder(
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
-                                itemCount: (_order!['notes'] as List).length,
-                                itemBuilder: (context, index) {
-                                  final note = _order!['notes'][index];
-                                  final dateStr = note['date'] != null
-                                      ? DateFormat('dd MMM, hh:mm a').format(DateTime.parse(note['date']))
-                                      : '';
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 8.0),
-                                    child: Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Icon(Icons.circle, size: 10, color: AppTheme.brandPurple),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(note['text'] ?? '', style: TextStyle(color: theme.colorScheme.onSurface)),
-                                              const SizedBox(height: 2),
-                                              Text(dateStr, style: const TextStyle(color: AppTheme.darkGrey, fontSize: 11)),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                },
+                          // 4. Paid Amount
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Total Paid',
+                                style: TextStyle(color: AppTheme.darkGrey),
                               ),
+                              Text(
+                                CurrencyUtils.formatINR(_paidAmount),
+                                style: const TextStyle(
+                                  color: AppTheme.trustGreen,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+
+                          // 5. Balance Due
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                _balanceAmount <= 0.01
+                                    ? 'Balance (Fully Paid)'
+                                    : 'Balance Due',
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                CurrencyUtils.formatINR(_balanceAmount),
+                                style: TextStyle(
+                                  color: _balanceAmount <= 0.01
+                                      ? AppTheme.trustGreen
+                                      : AppTheme.alertRed,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 17,
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          // 6. Record Payment Action
+                          if (_balanceAmount > 0.01) ...[
                             const Divider(color: Colors.white10, height: 24),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _noteController,
-                                    style: TextStyle(color: theme.colorScheme.onSurface),
-                                    decoration: const InputDecoration(
-                                      hintText: 'Add instruction or timeline note...',
-                                      hintStyle: TextStyle(color: AppTheme.darkGrey),
-                                      border: InputBorder.none,
-                                    ),
+                            Center(
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.brandPurple,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 20,
+                                    vertical: 10,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
                                   ),
                                 ),
-                                IconButton(
-                                  icon: const Icon(Icons.send, color: AppTheme.brandPurple),
-                                  onPressed: _addNote,
+                                onPressed: _recordPayment,
+                                icon: const Icon(
+                                  Icons.payment,
+                                  color: Colors.white,
+                                  size: 18,
                                 ),
-                              ],
+                                label: const Text(
+                                  'Record Payment',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  // Notes Timeline Mapped from Backend
+                  Text(
+                    'Order Notes Timeline',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: theme.colorScheme.onSurface,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  NeoCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_order!['notes'] == null ||
+                            (_order!['notes'] as List).isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 8),
+                            child: Text(
+                              'No notes or timeline events recorded.',
+                              style: TextStyle(color: AppTheme.darkGrey),
+                            ),
+                          )
+                        else
+                          ListView.builder(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: (_order!['notes'] as List).length,
+                            itemBuilder: (context, index) {
+                              final note = _order!['notes'][index];
+                              final dateStr = note['date'] != null
+                                  ? DateFormat(
+                                      'dd MMM, hh:mm a',
+                                    ).format(DateTime.parse(note['date']))
+                                  : '';
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8.0,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      Icons.circle,
+                                      size: 10,
+                                      color: AppTheme.brandPurple,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            note['text'] ?? '',
+                                            style: TextStyle(
+                                              color:
+                                                  theme.colorScheme.onSurface,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            dateStr,
+                                            style: const TextStyle(
+                                              color: AppTheme.darkGrey,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        const Divider(color: Colors.white10, height: 24),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _noteController,
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                                decoration: const InputDecoration(
+                                  hintText:
+                                      'Add instruction or timeline note...',
+                                  hintStyle: TextStyle(
+                                    color: AppTheme.darkGrey,
+                                  ),
+                                  border: InputBorder.none,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.send,
+                                color: AppTheme.brandPurple,
+                              ),
+                              onPressed: _addNote,
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
       bottomNavigationBar: _order == null
           ? null
           : SafeArea(
@@ -1132,9 +1416,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Widget _buildPrimaryNextStageButton(ThemeData theme) {
     final currentStatus = (_order!['status'] ?? 'Incoming').toString();
-    final stages = ['Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered'];
-    final currentIndex = stages.indexWhere((s) => s.toLowerCase() == currentStatus.toLowerCase());
-    final nextStage = (currentIndex >= 0 && currentIndex < stages.length - 1) ? stages[currentIndex + 1] : null;
+    final stages = [
+      'Incoming',
+      'Measuring',
+      'Cutting',
+      'Stitching',
+      'Checking',
+      'Ready',
+      'Delivered',
+    ];
+    final currentIndex = stages.indexWhere(
+      (s) => s.toLowerCase() == currentStatus.toLowerCase(),
+    );
+    final nextStage = (currentIndex >= 0 && currentIndex < stages.length - 1)
+        ? stages[currentIndex + 1]
+        : null;
 
     if (nextStage == null) {
       return Container(
@@ -1148,10 +1444,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.check_circle, color: AppTheme.trustGreen, size: 22),
+            const Icon(
+              Icons.check_circle,
+              color: AppTheme.trustGreen,
+              size: 22,
+            ),
             const SizedBox(width: 8),
             Text(
-              currentStatus.toLowerCase() == 'delivered' ? 'Order Delivered & Complete' : 'Order $currentStatus',
+              currentStatus.toLowerCase() == 'delivered'
+                  ? 'Order Delivered & Complete'
+                  : 'Order $currentStatus',
               style: const TextStyle(
                 color: AppTheme.trustGreen,
                 fontWeight: FontWeight.bold,
@@ -1170,14 +1472,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       label: isDeliveredNext
           ? 'Mark Delivered'
           : isReadyNext
-              ? 'Mark Ready for Pickup'
-              : 'Move to $nextStage',
+          ? 'Mark Ready for Pickup'
+          : 'Move to $nextStage',
       icon: isDeliveredNext
           ? Icons.task_alt
           : isReadyNext
-              ? Icons.check_circle_outline
-              : Icons.arrow_forward_rounded,
-      backgroundColor: isDeliveredNext ? AppTheme.trustGreen : AppTheme.brandPurple,
+          ? Icons.check_circle_outline
+          : Icons.arrow_forward_rounded,
+      backgroundColor: isDeliveredNext
+          ? AppTheme.trustGreen
+          : AppTheme.brandPurple,
       isLoading: _isLoading,
       onPressed: () => _updateStatus(nextStage),
     );
@@ -1185,7 +1489,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Widget _buildProductionStepper(ThemeData theme) {
     final currentStatus = (_order!['status'] ?? 'Incoming').toString();
-    final stages = ['Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered'];
+    final stages = [
+      'Incoming',
+      'Measuring',
+      'Cutting',
+      'Stitching',
+      'Checking',
+      'Ready',
+      'Delivered',
+    ];
     final currentIndex = stages.indexWhere(
       (s) => s.toLowerCase() == currentStatus.toLowerCase(),
     );
@@ -1199,11 +1511,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             children: [
               Text(
                 'Production Progress',
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               Text(
                 'Tap stage to update',
-                style: theme.textTheme.bodySmall?.copyWith(color: AppTheme.darkGrey),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppTheme.darkGrey,
+                ),
               ),
             ],
           ),
@@ -1214,7 +1530,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               children: stages.asMap().entries.map((entry) {
                 final index = entry.key;
                 final stage = entry.value;
-                final isCurrent = currentIndex == index || (currentIndex == -1 && index == 0);
+                final isCurrent =
+                    currentIndex == index || (currentIndex == -1 && index == 0);
                 final isPassed = currentIndex >= 0 && index < currentIndex;
 
                 return GestureDetector(
@@ -1223,7 +1540,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       context: context,
                       builder: (ctx) => AlertDialog(
                         backgroundColor: theme.cardTheme.color,
-                        title: Text('Advance to $stage?', style: TextStyle(color: theme.colorScheme.onSurface)),
+                        title: Text(
+                          'Advance to $stage?',
+                          style: TextStyle(color: theme.colorScheme.onSurface),
+                        ),
                         content: Text('Update order status to $stage?'),
                         actions: [
                           TextButton(
@@ -1244,20 +1564,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   child: Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           color: isCurrent
                               ? AppTheme.brandPurple
                               : isPassed
-                                  ? AppTheme.trustGreen.withValues(alpha: 0.15)
-                                  : theme.cardColor,
+                              ? AppTheme.trustGreen.withValues(alpha: 0.15)
+                              : theme.cardColor,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
                             color: isCurrent
                                 ? AppTheme.brandPurple
                                 : isPassed
-                                    ? AppTheme.trustGreen
-                                    : AppTheme.darkGrey.withValues(alpha: 0.3),
+                                ? AppTheme.trustGreen
+                                : AppTheme.darkGrey.withValues(alpha: 0.3),
                             width: isCurrent ? 2 : 1,
                           ),
                         ),
@@ -1265,20 +1588,30 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if (isPassed)
-                              const Icon(Icons.check, size: 14, color: AppTheme.trustGreen)
+                              const Icon(
+                                Icons.check,
+                                size: 14,
+                                color: AppTheme.trustGreen,
+                              )
                             else if (isCurrent)
-                              const Icon(Icons.radio_button_checked, size: 12, color: Colors.white),
+                              const Icon(
+                                Icons.radio_button_checked,
+                                size: 12,
+                                color: Colors.white,
+                              ),
                             if (isPassed || isCurrent) const SizedBox(width: 4),
                             Text(
                               stage,
                               style: TextStyle(
                                 fontSize: 11.5,
-                                fontWeight: isCurrent ? FontWeight.bold : FontWeight.w500,
+                                fontWeight: isCurrent
+                                    ? FontWeight.bold
+                                    : FontWeight.w500,
                                 color: isCurrent
                                     ? Colors.white
                                     : isPassed
-                                        ? AppTheme.trustGreen
-                                        : theme.colorScheme.onSurfaceVariant,
+                                    ? AppTheme.trustGreen
+                                    : theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ],
@@ -1290,7 +1623,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           child: Icon(
                             Icons.chevron_right,
                             size: 14,
-                            color: isPassed ? AppTheme.trustGreen : AppTheme.darkGrey.withValues(alpha: 0.4),
+                            color: isPassed
+                                ? AppTheme.trustGreen
+                                : AppTheme.darkGrey.withValues(alpha: 0.4),
                           ),
                         ),
                     ],
@@ -1306,23 +1641,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   bool get _isOrderCompleted {
     final status = (_order?['status'] ?? '').toString().toLowerCase();
-    return status == 'completed' || status == 'delivered' || status == 'ready' || status == 'cancelled';
+    return status == 'completed' ||
+        status == 'delivered' ||
+        status == 'ready' ||
+        status == 'cancelled';
   }
 
   bool get _isOutsourcedToPartner {
-    final name = _order?['delegatedToShopName'] ?? _order?['delegated_to_shop_name'];
+    final name =
+        _order?['delegatedToShopName'] ?? _order?['delegated_to_shop_name'];
     final status = _order?['delegationStatus'] ?? _order?['delegation_status'];
-    return name != null && name.toString().trim().isNotEmpty && status != 'revoked';
+    return name != null &&
+        name.toString().trim().isNotEmpty &&
+        status != 'revoked';
   }
 
   bool get _isPartnerJobFromOtherShop {
-    if (_order?['isPartnerJob'] == true || _order?['isOutsourcedToMe'] == true) {
+    if (_order?['isPartnerJob'] == true ||
+        _order?['isOutsourcedToMe'] == true) {
       return true;
     }
     final origin = _order?['originShopName'] ?? _order?['origin_shop_name'];
-    final delegatedTo = _order?['delegatedToShopId'] ?? _order?['delegated_to_shop_id'];
+    final delegatedTo =
+        _order?['delegatedToShopId'] ?? _order?['delegated_to_shop_id'];
     if (origin != null && origin.toString().trim().isNotEmpty) {
-      if (_currentShopId != null && delegatedTo != null && delegatedTo.toString() == _currentShopId) {
+      if (_currentShopId != null &&
+          delegatedTo != null &&
+          delegatedTo.toString() == _currentShopId) {
         return true;
       }
     }
@@ -1332,19 +1677,24 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   List<_InventoryChargeItem> _getInventoryCharges(Map<String, dynamic> order) {
     final List<_InventoryChargeItem> items = [];
 
-    final bool needsAster = order['needsAster'] == true || order['astar_required'] == 1;
+    final bool needsAster =
+        order['needsAster'] == true || order['astar_required'] == 1;
     final double asterQty = (order['asterQuantity'] as num?)?.toDouble() ?? 0.0;
-    final double asterPrice = (order['asterSellingPrice'] as num?)?.toDouble() ?? 0.0;
-    final double astarCost = (order['astar_cost'] as num?)?.toDouble() ??
+    final double asterPrice =
+        (order['asterSellingPrice'] as num?)?.toDouble() ?? 0.0;
+    final double astarCost =
+        (order['astar_cost'] as num?)?.toDouble() ??
         (order['material_cost'] as num?)?.toDouble() ??
         0.0;
 
     String itemName = 'Lining / Aster Material';
     if (order['asterInventoryItem'] is Map) {
-      itemName = order['asterInventoryItem']['itemName'] ??
+      itemName =
+          order['asterInventoryItem']['itemName'] ??
           order['asterInventoryItem']['name'] ??
           itemName;
-    } else if (order['asterItemName'] is String && (order['asterItemName'] as String).isNotEmpty) {
+    } else if (order['asterItemName'] is String &&
+        (order['asterItemName'] as String).isNotEmpty) {
       itemName = order['asterItemName'] as String;
     } else if (order['astar_source'] is String &&
         (order['astar_source'] as String).isNotEmpty &&
@@ -1353,7 +1703,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
 
     String unit = 'm';
-    if (order['asterInventoryItem'] is Map && order['asterInventoryItem']['unit'] != null) {
+    if (order['asterInventoryItem'] is Map &&
+        order['asterInventoryItem']['unit'] != null) {
       unit = order['asterInventoryItem']['unit'].toString();
     }
 
@@ -1363,31 +1714,40 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           : (astarCost > 0 ? astarCost : 0.0);
 
       if (total > 0 || asterQty > 0) {
-        items.add(_InventoryChargeItem(
-          itemName: itemName,
-          quantity: asterQty > 0 ? asterQty : 1.0,
-          unit: unit,
-          rate: asterPrice > 0 ? asterPrice : (total > 0 ? total : 0.0),
-          totalCharge: total,
-        ));
+        items.add(
+          _InventoryChargeItem(
+            itemName: itemName,
+            quantity: asterQty > 0 ? asterQty : 1.0,
+            unit: unit,
+            rate: asterPrice > 0 ? asterPrice : (total > 0 ? total : 0.0),
+            totalCharge: total,
+          ),
+        );
       }
     }
 
     // Check sub-items in multi-item orders
     if (order['items'] is List) {
       for (final it in (order['items'] as List)) {
-        if (it is Map && (it['needsAster'] == true || it['astar_required'] == 1)) {
+        if (it is Map &&
+            (it['needsAster'] == true || it['astar_required'] == 1)) {
           final q = (it['asterQuantity'] as num?)?.toDouble() ?? 0.0;
           final p = (it['asterSellingPrice'] as num?)?.toDouble() ?? 0.0;
-          final name = (it['asterItemName'] ?? it['liningName'] ?? 'Lining (${it['name'] ?? it['apparelType'] ?? 'Item'})').toString();
+          final name =
+              (it['asterItemName'] ??
+                      it['liningName'] ??
+                      'Lining (${it['name'] ?? it['apparelType'] ?? 'Item'})')
+                  .toString();
           if (q > 0 || p > 0) {
-            items.add(_InventoryChargeItem(
-              itemName: name,
-              quantity: q > 0 ? q : 1.0,
-              unit: 'm',
-              rate: p,
-              totalCharge: q * p,
-            ));
+            items.add(
+              _InventoryChargeItem(
+                itemName: name,
+                quantity: q > 0 ? q : 1.0,
+                unit: 'm',
+                rate: p,
+                totalCharge: q * p,
+              ),
+            );
           }
         }
       }
@@ -1413,7 +1773,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     if (_order == null) return 0.0;
     final raw = _rawOrderPrice;
     final totalInv = _totalInventoryCharges;
-    final bool hasExplicitAster = _order!['needsAster'] == true &&
+    final bool hasExplicitAster =
+        _order!['needsAster'] == true &&
         _order!['asterQuantity'] != null &&
         _order!['asterSellingPrice'] != null;
 
@@ -1425,7 +1786,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   double get _effectiveBillTotal {
     if (_order == null) return 0.0;
-    if (_order!['payment'] is Map && _order!['payment']['totalAmount'] != null) {
+    if (_order!['payment'] is Map &&
+        _order!['payment']['totalAmount'] != null) {
       final t = (_order!['payment']['totalAmount'] as num).toDouble();
       if (t > 0) return t;
     }
@@ -1454,10 +1816,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         order: _order!,
         onUpdated: (updatedOrder) {
           setState(() {
-            _order = {
-              ..._order!,
-              ...updatedOrder,
-            };
+            _order = {..._order!, ...updatedOrder};
           });
           final id = _order!['_id'] ?? _order!['id'];
           if (id != null) {
@@ -1470,9 +1829,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Widget _buildOutsourcingSection(ThemeData theme) {
     if (_isPartnerJobFromOtherShop) {
-      final originShop = _order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Another Tailor';
-      final originPhone = _order!['originPhone'] ?? _order!['origin_phone'] ?? '';
-      final notes = _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
+      final originShop =
+          _order!['originShopName'] ??
+          _order!['origin_shop_name'] ??
+          'Another Tailor';
+      final originPhone =
+          _order!['originPhone'] ?? _order!['origin_phone'] ?? '';
+      final notes =
+          _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
 
       return NeoCard(
         child: Column(
@@ -1486,7 +1850,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     color: AppTheme.brandPurple.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.storefront_outlined, color: AppTheme.brandPurple, size: 20),
+                  child: const Icon(
+                    Icons.storefront_outlined,
+                    color: AppTheme.brandPurple,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -1495,18 +1863,29 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     children: [
                       const Text(
                         'Job from Another Shop',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
                       ),
                       Text(
                         originShop.toString(),
-                        style: const TextStyle(color: AppTheme.brandPurple, fontWeight: FontWeight.bold, fontSize: 13),
+                        style: const TextStyle(
+                          color: AppTheme.brandPurple,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 if (originPhone.toString().isNotEmpty)
                   IconButton(
-                    icon: const Icon(Icons.phone, color: AppTheme.trustGreen, size: 20),
+                    icon: const Icon(
+                      Icons.phone,
+                      color: AppTheme.trustGreen,
+                      size: 20,
+                    ),
                     tooltip: 'Call Originating Tailor',
                     onPressed: () async {
                       final uri = Uri.parse('tel:$originPhone');
@@ -1515,11 +1894,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
               ],
             ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) != null && ((_order!['delegatedCost'] ?? _order!['delegated_cost']) as num) > 0) ...[
+            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
+                    null &&
+                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
+                        as num) >
+                    0) ...[
               const SizedBox(height: 6),
               Text(
                 'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(color: AppTheme.trustGreen, fontWeight: FontWeight.bold, fontSize: 13),
+                style: const TextStyle(
+                  color: AppTheme.trustGreen,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
               ),
             ],
             if (notes.toString().isNotEmpty) ...[
@@ -1533,28 +1920,46 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
                 child: Text(
                   'Instructions: $notes',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.darkGrey),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.darkGrey,
+                  ),
                 ),
               ),
             ],
             const SizedBox(height: 8),
             Row(
               children: [
-                const Icon(Icons.info_outline, size: 14, color: AppTheme.trustGreen),
+                const Icon(
+                  Icons.info_outline,
+                  size: 14,
+                  color: AppTheme.trustGreen,
+                ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     'Marking this order Ready will automatically notify $originShop via push notification.',
-                    style: const TextStyle(fontSize: 11, color: AppTheme.trustGreen),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.trustGreen,
+                    ),
                   ),
                 ),
               ],
             ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) != null && ((_order!['delegatedCost'] ?? _order!['delegated_cost']) as num) > 0) ...[
+            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
+                    null &&
+                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
+                        as num) >
+                    0) ...[
               const SizedBox(height: 6),
               Text(
                 'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(color: AppTheme.trustGreen, fontWeight: FontWeight.bold, fontSize: 13),
+                style: const TextStyle(
+                  color: AppTheme.trustGreen,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
               ),
             ],
           ],
@@ -1563,10 +1968,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
 
     if (_isOutsourcedToPartner) {
-      final partnerName = _order!['delegatedToShopName'] ?? _order!['delegated_to_shop_name'] ?? 'Partner Tailor';
-      final partnerPhone = _order!['delegatedToPhone'] ?? _order!['delegated_to_phone'] ?? '';
-      final delStatus = (_order!['delegationStatus'] ?? _order!['delegation_status'] ?? 'assigned').toString().toUpperCase();
-      final notes = _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
+      final partnerName =
+          _order!['delegatedToShopName'] ??
+          _order!['delegated_to_shop_name'] ??
+          'Partner Tailor';
+      final partnerPhone =
+          _order!['delegatedToPhone'] ?? _order!['delegated_to_phone'] ?? '';
+      final delStatus =
+          (_order!['delegationStatus'] ??
+                  _order!['delegation_status'] ??
+                  'assigned')
+              .toString()
+              .toUpperCase();
+      final notes =
+          _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
 
       return NeoCard(
         child: Column(
@@ -1580,7 +1995,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     color: AppTheme.brandPurple.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.handshake_outlined, color: AppTheme.brandPurple, size: 20),
+                  child: const Icon(
+                    Icons.handshake_outlined,
+                    color: AppTheme.brandPurple,
+                    size: 20,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -1589,25 +2008,41 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     children: [
                       const Text(
                         'Outsourced to Partner Tailor',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                        ),
                       ),
                       Text(
                         partnerName.toString(),
-                        style: const TextStyle(color: AppTheme.brandPurple, fontWeight: FontWeight.bold, fontSize: 13),
+                        style: const TextStyle(
+                          color: AppTheme.brandPurple,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
-                    color: (delStatus == 'COMPLETED' ? AppTheme.trustGreen : AppTheme.brandPurple).withValues(alpha: 0.15),
+                    color:
+                        (delStatus == 'COMPLETED'
+                                ? AppTheme.trustGreen
+                                : AppTheme.brandPurple)
+                            .withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
                     delStatus,
                     style: TextStyle(
-                      color: delStatus == 'COMPLETED' ? AppTheme.trustGreen : AppTheme.brandPurple,
+                      color: delStatus == 'COMPLETED'
+                          ? AppTheme.trustGreen
+                          : AppTheme.brandPurple,
                       fontWeight: FontWeight.bold,
                       fontSize: 11,
                     ),
@@ -1615,11 +2050,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
               ],
             ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) != null && ((_order!['delegatedCost'] ?? _order!['delegated_cost']) as num) > 0) ...[
+            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
+                    null &&
+                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
+                        as num) >
+                    0) ...[
               const SizedBox(height: 6),
               Text(
                 'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(color: AppTheme.trustGreen, fontWeight: FontWeight.bold, fontSize: 13),
+                style: const TextStyle(
+                  color: AppTheme.trustGreen,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
               ),
             ],
             if (notes.toString().isNotEmpty) ...[
@@ -1633,7 +2076,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
                 child: Text(
                   'Instructions: $notes',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.darkGrey),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppTheme.darkGrey,
+                  ),
                 ),
               ),
             ],
@@ -1645,17 +2091,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                       icon: const Icon(Icons.phone, size: 16),
-                      label: const Text('Call Partner', style: TextStyle(fontSize: 12)),
+                      label: const Text(
+                        'Call Partner',
+                        style: TextStyle(fontSize: 12),
+                      ),
                       onPressed: () async {
                         final uri = Uri.parse('tel:$partnerPhone');
                         if (await canLaunchUrl(uri)) await launchUrl(uri);
                       },
                     ),
                   ),
-                if (partnerPhone.toString().isNotEmpty && !_isOrderCompleted) const SizedBox(width: 10),
+                if (partnerPhone.toString().isNotEmpty && !_isOrderCompleted)
+                  const SizedBox(width: 10),
                 if (!_isOrderCompleted)
                   Expanded(
                     child: ElevatedButton.icon(
@@ -1663,20 +2115,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         backgroundColor: AppTheme.brandPurple,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                       icon: const Icon(Icons.settings, size: 16),
-                      label: const Text('Manage / Recall', style: TextStyle(fontSize: 12)),
+                      label: const Text(
+                        'Manage / Recall',
+                        style: TextStyle(fontSize: 12),
+                      ),
                       onPressed: _openOutsourceSheet,
                     ),
                   ),
               ],
             ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) != null && ((_order!['delegatedCost'] ?? _order!['delegated_cost']) as num) > 0) ...[
+            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
+                    null &&
+                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
+                        as num) >
+                    0) ...[
               const SizedBox(height: 6),
               Text(
                 'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(color: AppTheme.trustGreen, fontWeight: FontWeight.bold, fontSize: 13),
+                style: const TextStyle(
+                  color: AppTheme.trustGreen,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
               ),
             ],
           ],
@@ -1698,7 +2163,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               color: AppTheme.brandPurple.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Icon(Icons.handshake_outlined, color: AppTheme.brandPurple, size: 24),
+            child: const Icon(
+              Icons.handshake_outlined,
+              color: AppTheme.brandPurple,
+              size: 24,
+            ),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1711,13 +2180,24 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
                 Text(
                   'Assign this order as a job to another tailor',
-                  style: TextStyle(color: theme.colorScheme.onSurface.withValues(alpha: 0.6), fontSize: 11),
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                    fontSize: 11,
+                  ),
                 ),
-                if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) != null && ((_order!['delegatedCost'] ?? _order!['delegated_cost']) as num) > 0) ...[
+                if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
+                        null &&
+                    ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
+                            as num) >
+                        0) ...[
                   const SizedBox(height: 6),
                   Text(
                     'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                    style: const TextStyle(color: AppTheme.trustGreen, fontWeight: FontWeight.bold, fontSize: 13),
+                    style: const TextStyle(
+                      color: AppTheme.trustGreen,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
                   ),
                 ],
               ],
@@ -1728,10 +2208,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               backgroundColor: AppTheme.brandPurple,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             onPressed: _openOutsourceSheet,
-            child: const Text('Outsource', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+            child: const Text(
+              'Outsource',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
@@ -1740,8 +2225,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Widget _buildQuickActionBar(ThemeData theme) {
     if (_isPartnerJobFromOtherShop) {
-      final originPhone = (_order!['originPhone'] ?? _order!['origin_phone'] ?? '').toString();
-      final originShop = (_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Partner Tailor').toString();
+      final originPhone =
+          (_order!['originPhone'] ?? _order!['origin_phone'] ?? '').toString();
+      final originShop =
+          (_order!['originShopName'] ??
+                  _order!['origin_shop_name'] ??
+                  'Partner Tailor')
+              .toString();
 
       return NeoCard(
         child: Column(
@@ -1749,19 +2239,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.handshake_outlined, color: AppTheme.brandPurple, size: 20),
+                const Icon(
+                  Icons.handshake_outlined,
+                  color: AppTheme.brandPurple,
+                  size: 20,
+                ),
                 const SizedBox(width: 8),
                 Text(
                   'Partner Tailor Actions',
-                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ],
             ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) != null && ((_order!['delegatedCost'] ?? _order!['delegated_cost']) as num) > 0) ...[
+            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
+                    null &&
+                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
+                        as num) >
+                    0) ...[
               const SizedBox(height: 6),
               Text(
                 'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(color: AppTheme.trustGreen, fontWeight: FontWeight.bold, fontSize: 13),
+                style: const TextStyle(
+                  color: AppTheme.trustGreen,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
               ),
             ],
             const SizedBox(height: 8),
@@ -1778,7 +2282,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     backgroundColor: AppTheme.brandPurple,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                   ),
                   onPressed: () async {
                     final uri = Uri.parse('tel:$originPhone');
@@ -1797,7 +2303,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       );
     }
 
-    final customerPhone = (_order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '').toString();
+    final customerPhone =
+        (_order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '')
+            .toString();
     final hasPhone = customerPhone.isNotEmpty;
 
     return NeoCard(
@@ -1806,7 +2314,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         children: [
           Text(
             'Quick Actions',
-            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
           ),
           const SizedBox(height: 12),
           Row(
@@ -1815,18 +2325,29 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 Expanded(
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
                       foregroundColor: theme.colorScheme.onSurface,
-                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 4,
+                      ),
                     ),
                     onPressed: () async {
                       final uri = Uri.parse('tel:$customerPhone');
                       if (await canLaunchUrl(uri)) await launchUrl(uri);
                     },
-                    icon: const Icon(Icons.phone, size: 16, color: AppTheme.brandPurple),
+                    icon: const Icon(
+                      Icons.phone,
+                      size: 16,
+                      color: AppTheme.brandPurple,
+                    ),
                     label: const Text(
                       'Call',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
                       maxLines: 1,
                       softWrap: false,
                     ),
@@ -1839,7 +2360,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF25D366),
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 4,
+                    ),
                   ),
                   onPressed: _sendWhatsAppStatusUpdate,
                   icon: const Icon(Icons.chat, size: 16, color: Colors.white),
@@ -1861,10 +2385,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.brandPurple,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 4,
+                    ),
                   ),
                   onPressed: _openInvoiceShare,
-                  icon: const Icon(Icons.receipt_long, size: 16, color: Colors.white),
+                  icon: const Icon(
+                    Icons.receipt_long,
+                    size: 16,
+                    color: Colors.white,
+                  ),
                   label: const Text(
                     'Invoice',
                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
@@ -1887,7 +2418,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(color: AppTheme.darkGrey)),
-          Text(value, style: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.bold)),
+          Text(
+            value,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
@@ -1917,7 +2454,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     processMap(measurements);
 
     if (chips.isEmpty) {
-      chips.add(const Text('No measurement values saved', style: TextStyle(color: AppTheme.darkGrey)));
+      chips.add(
+        const Text(
+          'No measurement values saved',
+          style: TextStyle(color: AppTheme.darkGrey),
+        ),
+      );
     }
     return chips;
   }
@@ -1926,9 +2468,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final s = status.toLowerCase();
     if (s.contains('pending') || s.contains('incoming')) {
       return AppTheme.safetyOrange;
-    } else if (s.contains('progress') || s.contains('stitching') || s.contains('cutting') || s.contains('measuring')) {
+    } else if (s.contains('progress') ||
+        s.contains('stitching') ||
+        s.contains('cutting') ||
+        s.contains('measuring')) {
       return AppTheme.brandPurple;
-    } else if (s.contains('ready') || s.contains('completed') || s.contains('checking')) {
+    } else if (s.contains('ready') ||
+        s.contains('completed') ||
+        s.contains('checking')) {
       return AppTheme.trustGreen;
     } else if (s.contains('delivered')) {
       return AppTheme.brandPurple;
@@ -1953,10 +2500,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       panEnabled: true,
                       minScale: 0.8,
                       maxScale: 4.0,
-                      child: Image.network(
-                        url,
-                        fit: BoxFit.contain,
-                      ),
+                      child: Image.network(url, fit: BoxFit.contain),
                     ),
                   ),
                 ),
@@ -1979,7 +2523,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: const TextStyle(color: AppTheme.darkGrey, fontSize: 12, fontWeight: FontWeight.bold)),
+          Text(
+            title,
+            style: const TextStyle(
+              color: AppTheme.darkGrey,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           const SizedBox(height: 6),
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
@@ -1999,7 +2550,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     },
                     errorBuilder: (context, error, stackTrace) {
                       return const Center(
-                        child: Icon(Icons.broken_image_outlined, color: AppTheme.alertRed, size: 36),
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          color: AppTheme.alertRed,
+                          size: 36,
+                        ),
                       );
                     },
                   ),
@@ -2012,7 +2567,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         color: Colors.black54,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Icon(Icons.zoom_in, color: Colors.white, size: 18),
+                      child: const Icon(
+                        Icons.zoom_in,
+                        color: Colors.white,
+                        size: 18,
+                      ),
                     ),
                   ),
                 ],
@@ -2032,17 +2591,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     data['_id'] = m['id'];
     data['id'] = m['id'];
     data['customerName'] = m['customer_name'] ?? 'Walk-in Customer';
-    
+
     // Resolve customer object
     data['customer'] = {
       '_id': m['customer_id'] ?? '',
       'id': m['customer_id'] ?? '',
       'name': m['customer_name'] ?? 'Walk-in Customer',
     };
-    
+
     // Status
     data['status'] = m['status'] ?? 'Incoming';
-    
+
     // Price
     data['price'] = (m['total_amount'] as num?)?.toDouble() ?? 0.0;
     data['total_amount'] = data['price'];
@@ -2069,7 +2628,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       data['needsAster'] = true;
       data['asterQuantity'] = 1.0;
       data['asterSellingPrice'] = (m['astar_cost'] as num?)?.toDouble() ?? 0.0;
-      data['asterItemName'] = (m['astar_source'] != null && m['astar_source'] != 'Customer')
+      data['asterItemName'] =
+          (m['astar_source'] != null && m['astar_source'] != 'Customer')
           ? m['astar_source']
           : 'Lining Material';
       inventoryTotal = data['asterSellingPrice'];
@@ -2085,7 +2645,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       'paidAmount': advancePaid,
       'balanceAmount': (totalBill - advancePaid).clamp(0.0, double.infinity),
     };
-    
+
     // Default empty lists for relation population
     data['assignedKarigar'] = null;
     data['assignedMachine'] = null;
@@ -2102,7 +2662,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     data['originPhone'] = m['origin_phone'];
     data['delegatedCost'] = (m['delegated_cost'] as num?)?.toDouble() ?? 0.0;
     data['delegated_cost'] = data['delegatedCost'];
-    
+
     // Try to parse style attributes
     if (m['style_attributes_json'] != null) {
       try {
@@ -2111,7 +2671,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         data['styleAttributes'] = {};
       }
     }
-    
+
     return data;
   }
 }
@@ -2144,7 +2704,9 @@ class _EditOrderBottomSheetState extends State<_EditOrderBottomSheet> {
   void initState() {
     super.initState();
     _priceController = TextEditingController(
-      text: widget.initialPrice > 0 ? widget.initialPrice.toStringAsFixed(0) : '0',
+      text: widget.initialPrice > 0
+          ? widget.initialPrice.toStringAsFixed(0)
+          : '0',
     );
     _dueDate = widget.initialDueDate;
   }
@@ -2158,7 +2720,12 @@ class _EditOrderBottomSheetState extends State<_EditOrderBottomSheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 24,
+      ),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2166,7 +2733,11 @@ class _EditOrderBottomSheetState extends State<_EditOrderBottomSheet> {
           children: [
             const Text(
               'Edit Order Details',
-              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             const SizedBox(height: 16),
 
@@ -2182,12 +2753,21 @@ class _EditOrderBottomSheetState extends State<_EditOrderBottomSheet> {
             // Due Date Selector
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Delivery Date', style: TextStyle(color: AppTheme.darkGrey, fontSize: 12)),
+              title: const Text(
+                'Delivery Date',
+                style: TextStyle(color: AppTheme.darkGrey, fontSize: 12),
+              ),
               subtitle: Text(
                 DateFormat('dd MMMM yyyy (EEEE)').format(_dueDate),
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-              trailing: const Icon(Icons.calendar_today, color: AppTheme.brandPurple),
+              trailing: const Icon(
+                Icons.calendar_today,
+                color: AppTheme.brandPurple,
+              ),
               onTap: () async {
                 final picked = await showDatePicker(
                   context: context,
@@ -2203,12 +2783,23 @@ class _EditOrderBottomSheetState extends State<_EditOrderBottomSheet> {
             const SizedBox(height: 24),
 
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.brandPurple),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.brandPurple,
+              ),
               onPressed: () {
                 final parsed = double.tryParse(_priceController.text) ?? 0.0;
-                Navigator.pop(context, _EditOrderResult(price: parsed, dueDate: _dueDate));
+                Navigator.pop(
+                  context,
+                  _EditOrderResult(price: parsed, dueDate: _dueDate),
+                );
               },
-              child: const Text('Save Changes', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              child: const Text(
+                'Save Changes',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ),

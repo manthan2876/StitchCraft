@@ -1,5 +1,7 @@
 # ⚙️ StitchCraft — Feature & Functionality Implementation Inventory
 
+> **Current implementation note:** The feature inventory now includes seven versioned garment templates, karigar wage accrual/payout, month-end reporting, canonical sync policies, transactional inventory movements, and centralized role-sensitive serializers. Verify status against [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. Feature Catalog Overview
@@ -207,4 +209,3 @@ Allows non-English literate shopkeepers and staff to operate the software native
 - **Web Frontend**: Managed by [`src/context/LanguageContext.jsx`](file:///home/manthan/Projects/StitchCraft/stitchcraft-frontend/src/context/LanguageContext.jsx) with 558 synchronized translation keys loaded from [`src/config/locales/`](file:///home/manthan/Projects/StitchCraft/stitchcraft-frontend/src/config/locales/) (`en.json`, `gu.json`, `hi.json`).
 - **Mobile Client**: Managed via Flutter ARB files ([`lib/l10n/app_en.arb`](file:///home/manthan/Projects/StitchCraft/stitchcraft-mobile/lib/l10n/app_en.arb), `app_gu.arb`, `app_hi.arb`) providing 183 translation keys per language through generated `AppLocalizations` delegates.
 - **Implementation Status**: **Complete & Verified**.
-

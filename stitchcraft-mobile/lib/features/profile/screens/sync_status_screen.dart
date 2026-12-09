@@ -17,7 +17,6 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
   bool _isSyncing = false;
   String _syncProgressMessage = '';
   int _totalPending = 0;
-  int _failedCount = 0;
   int _conflictCount = 0;
   Map<String, int> _pendingByTable = {
     'orders': 0,
@@ -32,7 +31,8 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
   DateTime? _lastSyncTime;
   String? _syncError;
 
-  bool get _hasUnresolved => _totalPending > 0 || _failedRecords.isNotEmpty || _conflictCount > 0;
+  bool get _hasUnresolved =>
+      _totalPending > 0 || _failedRecords.isNotEmpty || _conflictCount > 0;
 
   @override
   void initState() {
@@ -47,7 +47,6 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
 
     setState(() {
       _totalPending = data['totalPending'] as int? ?? 0;
-      _failedCount = data['failedCount'] as int? ?? 0;
       _conflictCount = data['conflictCount'] as int? ?? 0;
       _pendingByTable = Map<String, int>.from(
         data['pendingByTable'] as Map? ?? {},
@@ -162,15 +161,17 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                     decoration: BoxDecoration(
                       color: _hasUnresolved
                           ? (_failedRecords.isNotEmpty
-                              ? AppTheme.alertRed.withValues(alpha: 0.12)
-                              : AppTheme.safetyOrange.withValues(alpha: 0.12))
+                                ? AppTheme.alertRed.withValues(alpha: 0.12)
+                                : AppTheme.safetyOrange.withValues(alpha: 0.12))
                           : AppTheme.trustGreen.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
                         color: _hasUnresolved
                             ? (_failedRecords.isNotEmpty
-                                ? AppTheme.alertRed.withValues(alpha: 0.3)
-                                : AppTheme.safetyOrange.withValues(alpha: 0.3))
+                                  ? AppTheme.alertRed.withValues(alpha: 0.3)
+                                  : AppTheme.safetyOrange.withValues(
+                                      alpha: 0.3,
+                                    ))
                             : AppTheme.trustGreen.withValues(alpha: 0.3),
                       ),
                     ),
@@ -179,14 +180,14 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                         Icon(
                           _hasUnresolved
                               ? (_failedRecords.isNotEmpty
-                                  ? Icons.error_outline
-                                  : Icons.cloud_upload)
+                                    ? Icons.error_outline
+                                    : Icons.cloud_upload)
                               : Icons.cloud_done,
                           size: 48,
                           color: _hasUnresolved
                               ? (_failedRecords.isNotEmpty
-                                  ? AppTheme.alertRed
-                                  : AppTheme.safetyOrange)
+                                    ? AppTheme.alertRed
+                                    : AppTheme.safetyOrange)
                               : AppTheme.trustGreen,
                         ),
                         const SizedBox(height: 12),
@@ -202,8 +203,8 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                             fontWeight: FontWeight.bold,
                             color: _hasUnresolved
                                 ? (_failedRecords.isNotEmpty
-                                    ? AppTheme.alertRed
-                                    : AppTheme.safetyOrange)
+                                      ? AppTheme.alertRed
+                                      : AppTheme.safetyOrange)
                                 : AppTheme.trustGreen,
                           ),
                         ),

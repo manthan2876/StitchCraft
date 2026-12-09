@@ -16,7 +16,7 @@ React web dashboard for the StitchCraft tailor shop management platform. Built w
 | Storage & Auth | Supabase Client (`@supabase/supabase-js` 2.118.0) |
 | Analytics | `@vercel/analytics` 2.0.1 |
 | Validation | Form validators with safe non-backtracking regexes (`src/utils/formValidators.js`) |
-| Testing | Node.js native test runner (`node --test`) for unit and validation suites (18 tests) |
+| Testing | Node.js native test runner (`node --test`) for unit and validation suites |
 | i18n | Tri-lingual `LanguageContext` with 558 synchronized translation keys (English, Hindi, Gujarati) |
 | Theme | Custom `ThemeContext` (Dark / Light mode) |
 
@@ -198,9 +198,9 @@ A streamlined 3-step creation wizard:
 - **Step 2 — Measurements**: Shirt, pant, or custom measurements + maap photo upload.
 - **Step 3 — Material & Assignment**: Fabric type, astar (lining) assignment, karigar assignment.
 
-### Public Invoice (`/invoice/share/:id`)
-- Shareable client-facing invoice link requiring no login (invokes backend `GET /api/orders/public/:id`).
-- Resolves by secure guest share token or order ID.
+### Public Invoice (`/invoice/share/:token`)
+- Shareable client-facing invoice link requiring no login (invokes backend `GET /api/orders/public/:token`).
+- Resolves strictly by opaque guest share token (enforcing expiry and revocation).
 - Strips internal wholesale costs, profit margins, and artisan assignments to present only customer-facing line items and balance.
 - Dynamically generates and displays a UPI payment QR code using the shop's configured UPI VPA for instant customer payment.
 - Handles invalid or revoked tokens with a friendly expiration message.
@@ -248,12 +248,26 @@ return <button>{t('saveDetails')}</button>;
 
 ## 🚢 Deployment (Vercel)
 
-The repository root includes [`vercel.json`](../vercel.json) configuring the frontend build command and `stitchcraft-frontend/dist` output directory.
+The repository root includes [`vercel.json`](../vercel.json) configuring the frontend build command (`npm ci && npm run build`) and `stitchcraft-frontend/dist` output directory.
 
-Set these environment variables in the Vercel Project Settings:
+### Option A: Vercel + Supabase Marketplace Integration (Recommended)
+When your Supabase project is integrated with your Vercel project, Vercel automatically injects:
+- Client-safe public vars: `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_*`)
+- Server-only vars (excluded from Vite client builds): `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`, `POSTGRES_*`
+
+[`vite.config.js`](./vite.config.js) sets `envPrefix: ['VITE_', 'NEXT_PUBLIC_']`, so the frontend automatically picks up the integration's `NEXT_PUBLIC_SUPABASE_*` variables while keeping `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`, and `POSTGRES_*` out of the browser bundle. You only need to configure:
+
+```text
+VITE_API_URL=https://stitchcraft-backend.onrender.com/api
+```
+
+### Option B: Manual Environment Variables
+If not using the Vercel–Supabase integration, set all three variables in Vercel Project Settings:
 
 ```text
 VITE_API_URL=https://stitchcraft-backend.onrender.com/api
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your_supabase_publishable_or_anon_key
 ```
+
+> Never prefix `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_JWT_SECRET` with `VITE_` or `NEXT_PUBLIC_`.

@@ -1,5 +1,7 @@
 # 🚀 StitchCraft — Technical Improvement Roadmap & Remediation Plan
 
+> **Roadmap status:** The original five-milestone roadmap has been substantially implemented through phases 1–7. Remaining work includes production-scale relational cutover verification, live database performance validation, mobile analyzer failures, and external payment/notification outcome handling. See [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md) and [DETAILED_IMPLEMENTATION_PLAN.md](../DETAILED_IMPLEMENTATION_PLAN.md).
+
 ---
 
 ## 1. Roadmap Architecture & Phasing Strategy
@@ -71,7 +73,7 @@ graph LR
   3. Push limit and offset parameters to PostgreSQL SQL queries.
 - **Affected Files**: `stitchcraft-backend/config/supabaseModel.js`, `scripts/migrate_to_relational.js`, `supabase/migrations/`.
 - **Database Migrations**: Execute `20261030150000_stitchcraft_schema.sql` on production Supabase instance.
-- **Testing Requirements**: Run `npm test` verifying all 57 backend tests pass without modification to business controller logic.
+- **Testing Requirements**: Run `npm test` and verify the current backend suite passes; the latest documented run is 150 passing tests across 55 suites.
 - **Estimated Complexity**: **High** (4–5 days).
 - **Priority**: **P1 — High**.
 
@@ -131,4 +133,3 @@ graph LR
   - 100% successful background synchronization over 2G/3G/4G cellular connections.
   - Less than 5 seconds average order creation time on Android smartphones.
   - Udhar recovery rate increased by >= 30% through one-tap WhatsApp reminders.
-

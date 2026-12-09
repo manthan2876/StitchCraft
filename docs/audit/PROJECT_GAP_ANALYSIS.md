@@ -1,5 +1,7 @@
 # 🔍 StitchCraft — Project Gap Analysis & Defect Inventory
 
+> **Current implementation update:** Several former P0/P1 gaps are implemented in phases 1–7, including sync idempotency, permission enforcement, financial/inventory integrity, sync coverage metadata, relational scalability support, garment templates, wage tracking, and reporting. Reclassify remaining gaps using [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md); do not treat the historical matrix below as current without source verification.
+
 ---
 
 ## 1. Implementation Status Matrix
@@ -99,4 +101,3 @@ The following matrix documents the verified status of every operational module a
 - **Problem**: UPI payment verification is manual. The masterji must verify their bank SMS or soundbox and manually click "Record Payment".
 - **Impact**: Operational friction; small risk of masterji forgetting to record a received payment.
 - **Remediation**: Integrate an optional automated UPI payment aggregator webhook (e.g. Cashfree / Razorpay) for automated settlement matching.
-

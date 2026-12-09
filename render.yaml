@@ -8,9 +8,12 @@ services:
         - stitchcraft-backend/**
     buildCommand: npm ci
     startCommand: node server.js
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: "22"
       - key: PORT
         value: 5000
       - key: SUPABASE_URL
@@ -19,5 +22,9 @@ services:
         sync: false
       - key: CLIENT_URL
         sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
       - key: UPLOAD_BUCKETS
         value: profile-images,maap-images
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false

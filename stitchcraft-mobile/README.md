@@ -124,9 +124,10 @@ Configure the following variables in `stitchcraft-mobile/env/dev.json`:
 
 ```json
 {
-  "BACKEND_API_URL": "http://10.0.2.2:5000/api",
+  "BACKEND_API_URL": "https://stitchcraft-backend.onrender.com/api",
   "SUPABASE_URL": "https://your-project.supabase.co",
-  "SUPABASE_ANON_KEY": "your_supabase_anon_key"
+  "SUPABASE_ANON_KEY": "your_supabase_anon_key",
+  "WEB_INVOICE_URL": "https://stitchcraft-swart.vercel.app"
 }
 ```
 
@@ -211,11 +212,11 @@ To update or add strings:
 ## 📦 Building for Production
 
 ```bash
-# Android APK
-flutter build apk --release
+# Android APK (release + Dart obfuscation)
+flutter build apk --release --dart-define-from-file=env/prod.json --obfuscate --split-debug-info=build/symbols
 
 # Android App Bundle (Google Play Store)
-flutter build appbundle --release
+flutter build appbundle --release --dart-define-from-file=env/prod.json --obfuscate --split-debug-info=build/symbols
 ```
 
 Before a release build:

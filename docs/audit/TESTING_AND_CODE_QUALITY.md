@@ -1,5 +1,7 @@
 # 🧪 StitchCraft — Testing Strategy, Code Quality & Verification Audit
 
+> **Current verification update:** Backend verification is now 150 passing tests across 55 suites; frontend verification is 31 passing tests across 15 suites and a successful production build. Flutter analysis currently fails with 34 issues, so mobile tests are not reported as passing. Details are in [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. Testing Frameworks & Execution Overview
@@ -8,15 +10,15 @@ StitchCraft maintains automated test suites across its backend, web frontend, an
 
 | Module | Test Runner | Files Inspected | Test Count | Suite Count | Execution Result |
 |---|---|---|---|---|---|
-| **Backend** | Native Node.js Test Runner (`node --test`) | 9 test files | **57 Tests** | **18 Suites** | **57 Passed, 0 Failed (435ms)** |
-| **Frontend** | Native Node.js Test Runner (`node --test`) | 2 test files | **18 Tests** | **11 Suites** | **18 Passed, 0 Failed (160ms)** |
-| **Frontend Lint** | ESLint (`npm run lint`) | Full codebase | - | - | **0 Errors, 14 Warnings** |
-| **Frontend Build** | Vite 8 (`npm run build`) | Production Rollup | - | - | **Success (884ms)** |
-| **Mobile** | Flutter Test (`flutter test`) | 2 test files | 4 Tests | 2 Suites | *Local host has Dart SDK only; CI executes on GitHub Actions* |
+| **Backend** | Native Node.js Test Runner (`node --test`) | Phase and legacy test files | **150 Tests** | **55 Suites** | **150 Passed, 0 Failed** |
+| **Frontend** | Native Node.js Test Runner (`node --test`) | 4 test files | **31 Tests** | **15 Suites** | **31 Passed, 0 Failed** |
+| **Frontend Lint** | ESLint (`npm run lint`) | Not re-run for this snapshot | - | - | Historical result only; see current status document |
+| **Frontend Build** | Vite (`npm run build`) | Production Rollup | - | - | **Passed** |
+| **Mobile** | Flutter analyzer/test | Repository mobile project | - | - | **Analyzer failed with 34 issues; tests not reached** |
 
 ---
 
-## 2. Backend Automated Test Suite Audit (57 Tests)
+## 2. Backend Automated Test Suite Audit (150 Tests)
 
 The backend test suite is located in [`stitchcraft-backend/test/`](file:///home/manthan/Projects/StitchCraft/stitchcraft-backend/test/) and executes via `npm test`:
 
@@ -84,7 +86,7 @@ The backend test suite is located in [`stitchcraft-backend/test/`](file:///home/
 
 ---
 
-## 3. Frontend Automated Test Suite Audit (18 Tests)
+## 3. Frontend Automated Test Suite Audit (31 Tests)
 
 Located in [`stitchcraft-frontend/test/`](file:///home/manthan/Projects/StitchCraft/stitchcraft-frontend/test/) and executes via `npm test`:
 
@@ -105,7 +107,7 @@ Located in [`stitchcraft-frontend/test/`](file:///home/manthan/Projects/StitchCr
 
 ## 4. Static Code Quality & Linter Audit
 
-Running `npm run lint` in `stitchcraft-frontend` reported **0 Errors and 14 Warnings**:
+The historical lint run in `stitchcraft-frontend` reported **0 Errors and 14 Warnings**. Lint was not re-run as part of the current documentation snapshot:
 - **Fast Refresh Warnings (3)**:
   - `AuthContext.jsx:4:14`: Fast refresh warning (exporting React context alongside components).
   - `LanguageContext.jsx:31:14`: Exporting context and constants from same file.
@@ -133,4 +135,3 @@ Running `npm run lint` in `stitchcraft-frontend` reported **0 Errors and 14 Warn
 | **Database Operations** | `SupabaseModel` queries execute against simulated in-memory document arrays in unit tests | High for functional correctness | Does not test actual PostgreSQL network latency, database connection pooling, or physical GIN index performance. |
 | **Mobile Background Work** | `SyncWorker` tested via unit mocks | Medium | Background execution behavior under Android Doze mode or aggressive OEM battery savers (Xiaomi/Oppo) cannot be tested in unit tests. |
 | **Hardware & Peripherals** | Untested | Low / Not Verified | Real camera autofocus on cloth, Bluetooth thermal receipt printers, and microphone speech-to-text require physical hardware testing. |
-

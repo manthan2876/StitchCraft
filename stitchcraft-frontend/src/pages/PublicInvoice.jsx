@@ -34,7 +34,12 @@ export const PublicInvoice = () => {
       } catch (err) {
         console.error('Failed to load guest invoice details:', err);
         const msg = err.response?.data?.message || err.message || '';
-        if (err.response?.status === 410 || msg.toLowerCase().includes('expired')) {
+        const status = err.status ?? err.response?.status;
+        if (
+          status === 410 ||
+          msg.toLowerCase().includes('expired') ||
+          msg.toLowerCase().includes('revoked')
+        ) {
           setIsExpired(true);
         }
         setErrorMsg(msg);

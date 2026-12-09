@@ -1,5 +1,7 @@
 # 🛡️ StitchCraft — Security, Privacy & Data Integrity Audit
 
+> **Current implementation note:** Centralized permissions, role-aware serializers, mutation idempotency, transactional financial services, inventory movements, and reconciliation checks were added after the original audit. The service-role API boundary and staged relational migration remain important risks; see [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. Security Architecture & Threat Model
@@ -115,4 +117,3 @@ Historically, public invoices could be accessed by guessing sequential order num
 | **SEC-04** | **P1 - High** | Data Integrity | Unpaid garments could be delivered accidentally without shopkeeper confirmation or record of debt reasoning. | **Fixed & Verified**: Delivery endpoint requires `creditConfirmed: true` and `creditReason` string whenever balance > 0 (`controllers/deliveryController.js:45-55`). |
 | **SEC-05** | **P2 - Medium** | Security Architecture | Supabase service-role key is utilized by the backend, bypassing PostgreSQL RLS entirely. | **Planned**: Acceptable for current single-tier API gateway architecture; direct Supabase client access is disabled. Relational cutover must define explicit RLS policies if client direct querying is introduced. |
 | **SEC-06** | **P2 - Medium** | Injection Safety | Email and phone regular expressions previously lacked bounded lengths, risking catastrophic backtracking (ReDoS). | **Fixed & Verified**: Form validators and backend middleware enforce linear-time regexes and bounded input lengths (RFC 5321 length check <= 254 characters). |
-

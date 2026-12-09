@@ -1,5 +1,6 @@
 import React, { createContext, useEffect, useState } from 'react';
 import supabase from '../services/supabase';
+import { assertApiUrl } from '../services/api';
 
 export const AuthContext = createContext();
 
@@ -19,9 +20,36 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     let active = true;
+
+    const syncProfile = async (token) => {
+      if (!token) return;
+      try {
+        const API_URL = assertApiUrl();
+        const res = await fetch(`${API_URL}/auth/profile`, {
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (res.ok) {
+          const profile = await res.json();
+          if (profile && active) {
+            setUser(prev => {
+              const updated = { ...(prev || {}), ...profile };
+              localStorage.setItem('stitchcraft_user', JSON.stringify(updated));
+              return updated;
+            });
+          }
+        }
+      } catch {
+        // Silently ignore sync failures (e.g. offline or cold start)
+      }
+    };
+
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!active || !session) return;
       localStorage.setItem('stitchcraft_token', session.access_token);
+      syncProfile(session.access_token);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
@@ -31,6 +59,7 @@ export const AuthProvider = ({ children }) => {
           return;
         }
         localStorage.setItem('stitchcraft_token', session.access_token);
+        syncProfile(session.access_token);
       },
     );
 
@@ -43,7 +72,7 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     setLoading(true);
     try {
-      const API_URL = import.meta.env.VITE_API_URL;
+      const API_URL = assertApiUrl();
       const res = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -72,7 +101,7 @@ export const AuthProvider = ({ children }) => {
   const register = async (name, email, password, shopName, phone, address) => {
     setLoading(true);
     try {
-      const API_URL = import.meta.env.VITE_API_URL;
+      const API_URL = assertApiUrl();
       const res = await fetch(`${API_URL}/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

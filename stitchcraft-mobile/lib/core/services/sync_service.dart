@@ -106,11 +106,13 @@ class SyncService {
               'title': isValidationError
                   ? 'Invalid Data: ${rec['name'] ?? rec['customer_name'] ?? rec['id']}'
                   : (rec['customerName']?.toString() ??
-                      rec['name']?.toString() ??
-                      rec['category']?.toString() ??
-                      rec['id']?.toString() ??
-                      'Pending Delete'),
-              'error': isValidationError ? 'Validation error' : 'Pending delete',
+                        rec['name']?.toString() ??
+                        rec['category']?.toString() ??
+                        rec['id']?.toString() ??
+                        'Pending Delete'),
+              'error': isValidationError
+                  ? 'Validation error'
+                  : 'Pending delete',
               'canRetry': true,
             });
           }
@@ -119,9 +121,13 @@ class SyncService {
 
       final failedMutations = await _localDb.getFailedMutations();
       for (final mut in failedMutations) {
-        final isConflict = mut['conflict_state'] == 'conflict' || mut['status'] == 'conflict';
-        if (isConflict) conflictCount++;
-        else failedCount++;
+        final isConflict =
+            mut['conflict_state'] == 'conflict' || mut['status'] == 'conflict';
+        if (isConflict) {
+          conflictCount++;
+        } else {
+          failedCount++;
+        }
 
         failedRecords.add({
           'table': mut['entity_type'] ?? mut['table_name'] ?? 'mutation_outbox',
@@ -176,15 +182,28 @@ class SyncService {
     // Strict upload ordering: Shop -> Customers/Karigars -> Measurements/Inventory -> Orders/Repairs -> Payments/Expenses -> Deliveries/Movements
     final pending = SyncRegistry.sortMutations(pendingRaw);
 
-    developer.log('Processing ${pending.length} outbox mutations grouped by dependency order...', name: 'SyncService');
+    developer.log(
+      'Processing ${pending.length} outbox mutations grouped by dependency order...',
+      name: 'SyncService',
+    );
 
     for (final mutation in pending) {
-      final mutationId = (mutation['client_mutation_id'] ?? mutation['id']).toString();
-      final table = (mutation['entity_type'] ?? mutation['table_name'] ?? '').toString();
-      final action = (mutation['operation'] ?? mutation['action'] ?? '').toString();
-      final recordId = (mutation['entity_id'] ?? mutation['record_id'] ?? '').toString();
-      final idempotencyKey = (mutation['client_mutation_id'] ?? mutation['idempotency_key'] ?? mutationId).toString();
-      final Map<String, dynamic> payload = json.decode(mutation['payload'] as String);
+      final mutationId = (mutation['client_mutation_id'] ?? mutation['id'])
+          .toString();
+      final table = (mutation['entity_type'] ?? mutation['table_name'] ?? '')
+          .toString();
+      final action = (mutation['operation'] ?? mutation['action'] ?? '')
+          .toString();
+      final recordId = (mutation['entity_id'] ?? mutation['record_id'] ?? '')
+          .toString();
+      final idempotencyKey =
+          (mutation['client_mutation_id'] ??
+                  mutation['idempotency_key'] ??
+                  mutationId)
+              .toString();
+      final Map<String, dynamic> payload = json.decode(
+        mutation['payload'] as String,
+      );
 
       if (mutation['base_version'] != null && payload['base_version'] == null) {
         payload['base_version'] = mutation['base_version'];
@@ -202,71 +221,117 @@ class SyncService {
 
       try {
         if (action == 'payment') {
-          final res = await http.post(
-            Uri.parse('$baseUrl/orders/$recordId/payments'),
-            headers: headers,
-            body: json.encode(payload),
-          ).timeout(const Duration(seconds: 15));
+          final res = await http
+              .post(
+                Uri.parse('$baseUrl/orders/$recordId/payments'),
+                headers: headers,
+                body: json.encode(payload),
+              )
+              .timeout(const Duration(seconds: 15));
 
           if (res.statusCode == 200 || res.statusCode == 201) {
             await _localDb.markMutationSuccess(mutationId);
           } else if (res.statusCode == 409) {
-            await _localDb.markMutationConflict(mutationId, 'Payment conflict: ${res.body}');
+            await _localDb.markMutationConflict(
+              mutationId,
+              'Payment conflict: ${res.body}',
+            );
           } else if (res.statusCode >= 400 && res.statusCode < 500) {
-            await _localDb.markMutationFailure(mutationId, 'Validation error: ${res.body}', terminal: true);
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Validation error: ${res.body}',
+              terminal: true,
+            );
           } else {
-            await _localDb.markMutationFailure(mutationId, 'Server error: ${res.statusCode}');
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Server error: ${res.statusCode}',
+            );
           }
         } else if (action == 'delete') {
-          final res = await http.delete(
-            Uri.parse('$baseUrl/$endpoint/$recordId'),
-            headers: headers,
-          ).timeout(const Duration(seconds: 15));
+          final res = await http
+              .delete(
+                Uri.parse('$baseUrl/$endpoint/$recordId'),
+                headers: headers,
+              )
+              .timeout(const Duration(seconds: 15));
 
-          if (res.statusCode == 200 || res.statusCode == 204 || res.statusCode == 404) {
+          if (res.statusCode == 200 ||
+              res.statusCode == 204 ||
+              res.statusCode == 404) {
             await _localDb.markMutationSuccess(mutationId);
             await _localDb.deleteRecordPermanently(table, recordId);
           } else {
-            await _localDb.markMutationFailure(mutationId, 'Delete failed: ${res.statusCode}');
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Delete failed: ${res.statusCode}',
+            );
           }
         } else if (action == 'update') {
-          final res = await http.put(
-            Uri.parse('$baseUrl/$endpoint/$recordId'),
-            headers: headers,
-            body: json.encode(payload),
-          ).timeout(const Duration(seconds: 15));
+          final res = await http
+              .put(
+                Uri.parse('$baseUrl/$endpoint/$recordId'),
+                headers: headers,
+                body: json.encode(payload),
+              )
+              .timeout(const Duration(seconds: 15));
 
           if (res.statusCode == 200) {
             await _localDb.markMutationSuccess(mutationId);
             await _localDb.updateSyncStatus(table, recordId, 0);
           } else if (res.statusCode == 409) {
-            await _localDb.markMutationConflict(mutationId, 'Conflict: concurrent modification detected');
+            await _localDb.markMutationConflict(
+              mutationId,
+              'Conflict: concurrent modification detected',
+            );
           } else if (res.statusCode >= 400 && res.statusCode < 500) {
-            await _localDb.markMutationFailure(mutationId, 'Validation error: ${res.body}', terminal: true);
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Validation error: ${res.body}',
+              terminal: true,
+            );
           } else {
-            await _localDb.markMutationFailure(mutationId, 'Server error: ${res.statusCode}');
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Server error: ${res.statusCode}',
+            );
           }
         } else {
           // create
-          final res = await http.post(
-            Uri.parse('$baseUrl/$endpoint'),
-            headers: headers,
-            body: json.encode(payload),
-          ).timeout(const Duration(seconds: 15));
+          final res = await http
+              .post(
+                Uri.parse('$baseUrl/$endpoint'),
+                headers: headers,
+                body: json.encode(payload),
+              )
+              .timeout(const Duration(seconds: 15));
 
           if (res.statusCode == 200 || res.statusCode == 201) {
             await _localDb.markMutationSuccess(mutationId);
             await _localDb.updateSyncStatus(table, recordId, 0);
           } else if (res.statusCode == 409) {
-            await _localDb.markMutationConflict(mutationId, 'Duplicate/conflict: record already exists');
+            await _localDb.markMutationConflict(
+              mutationId,
+              'Duplicate/conflict: record already exists',
+            );
           } else if (res.statusCode >= 400 && res.statusCode < 500) {
-            await _localDb.markMutationFailure(mutationId, 'Validation error: ${res.body}', terminal: true);
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Validation error: ${res.body}',
+              terminal: true,
+            );
           } else {
-            await _localDb.markMutationFailure(mutationId, 'Server error: ${res.statusCode}');
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Server error: ${res.statusCode}',
+            );
           }
         }
       } catch (e) {
-        developer.log('Outbox execution error for $mutationId: $e', name: 'SyncService');
+        developer.log(
+          'Outbox execution error for $mutationId: $e',
+          name: 'SyncService',
+        );
         await _localDb.markMutationFailure(mutationId, e.toString());
       }
     }
@@ -288,14 +353,20 @@ class SyncService {
     try {
       await _localDb.recoverInFlightMutations();
     } catch (recoverErr) {
-      developer.log('Warning: error recovering in-flight mutations: $recoverErr', name: 'SyncService');
+      developer.log(
+        'Warning: error recovering in-flight mutations: $recoverErr',
+        name: 'SyncService',
+      );
     }
 
     // 2. Process queued mutations in durable outbox first (Phase 2, 6.4)
     try {
       await processMutationOutbox(token);
     } catch (outboxErr) {
-      developer.log('Warning: error processing mutation outbox: $outboxErr', name: 'SyncService');
+      developer.log(
+        'Warning: error processing mutation outbox: $outboxErr',
+        name: 'SyncService',
+      );
     }
 
     // Strict upload ordering: Customers/Karigars -> Measurements/Inventory -> Orders/Repairs -> Payments/Expenses -> Movements
@@ -317,8 +388,12 @@ class SyncService {
         await syncTable(table, token);
       } catch (e) {
         // If 401 encountered, attempt a token refresh and retry this table once
-        if (e.toString().contains('401') || e.toString().contains('Session expired')) {
-          developer.log('Token expired during sync. Attempting session refresh...', name: 'SyncService');
+        if (e.toString().contains('401') ||
+            e.toString().contains('Session expired')) {
+          developer.log(
+            'Token expired during sync. Attempting session refresh...',
+            name: 'SyncService',
+          );
           final refreshed = await _authService.refreshToken();
           if (refreshed != null && refreshed.isNotEmpty) {
             token = refreshed;
@@ -327,7 +402,10 @@ class SyncService {
               continue; // Succeeded after refresh
             } catch (retryError) {
               errors.add('$table: $retryError');
-              developer.log('Retry failed for $table: $retryError', name: 'SyncService');
+              developer.log(
+                'Retry failed for $table: $retryError',
+                name: 'SyncService',
+              );
               continue;
             }
           }
@@ -340,11 +418,20 @@ class SyncService {
 
     if (errors.isNotEmpty) {
       // Pick the most helpful human-readable error
-      if (errors.any((e) => e.contains('Session expired') || e.contains('401'))) {
+      if (errors.any(
+        (e) => e.contains('Session expired') || e.contains('401'),
+      )) {
         throw StateError('Session expired. Please sign in again.');
       }
-      if (errors.any((e) => e.contains('Could not reach server') || e.contains('SocketException') || e.contains('TimeoutException'))) {
-        throw StateError('Unable to connect to server. Check your internet connection.');
+      if (errors.any(
+        (e) =>
+            e.contains('Could not reach server') ||
+            e.contains('SocketException') ||
+            e.contains('TimeoutException'),
+      )) {
+        throw StateError(
+          'Unable to connect to server. Check your internet connection.',
+        );
       }
       final first = errors.first
           .replaceFirst('Bad state: ', '')
@@ -382,10 +469,12 @@ class SyncService {
 
         if (syncStatus == 2) {
           try {
-            final deleteResponse = await http.delete(
-              Uri.parse('$baseUrl/$endpoint/$id'),
-              headers: {'Authorization': 'Bearer $token'},
-            ).timeout(const Duration(seconds: 15));
+            final deleteResponse = await http
+                .delete(
+                  Uri.parse('$baseUrl/$endpoint/$id'),
+                  headers: {'Authorization': 'Bearer $token'},
+                )
+                .timeout(const Duration(seconds: 15));
 
             if (deleteResponse.statusCode == 200 ||
                 deleteResponse.statusCode == 204 ||
@@ -406,9 +495,15 @@ class SyncService {
           // Mapping customizations for Node Express backend schema validation
           if (table == 'customers') {
             final rawName = (record['name'] ?? '').toString().trim();
-            final rawPhone = (record['phone'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+            final rawPhone = (record['phone'] ?? '').toString().replaceAll(
+              RegExp(r'\D'),
+              '',
+            );
             if (rawPhone.length < 10) {
-              developer.log('Skipping customer $id: invalid phone number ($rawPhone)', name: 'SyncService');
+              developer.log(
+                'Skipping customer $id: invalid phone number ($rawPhone)',
+                name: 'SyncService',
+              );
               await _localDb.updateRecord(table, id, {
                 'sync_status': 4, // 4 = validation error
                 'updated_at': DateTime.now().millisecondsSinceEpoch,
@@ -429,43 +524,61 @@ class SyncService {
             );
             if (measurements.isNotEmpty) {
               final firstMeasure = measurements.first;
-              final measurementsJson = firstMeasure['measurements_json'] as String?;
+              final measurementsJson =
+                  firstMeasure['measurements_json'] as String?;
               final Map<String, dynamic> parsedMeasurements =
                   measurementsJson != null ? json.decode(measurementsJson) : {};
 
-              final apparelType = record['apparelType'] ??
+              final apparelType =
+                  record['apparelType'] ??
                   record['item_types']?.toString().split(',').first ??
                   'Shirt';
               payload['measurementsSnapshot'] = {
                 apparelType.toString().toLowerCase().contains('pant')
-                    ? 'pant'
-                    : 'shirt': parsedMeasurements,
+                        ? 'pant'
+                        : 'shirt':
+                    parsedMeasurements,
               };
             }
 
             payload['customerName'] = record['customer_name'] ?? 'Customer';
             payload['customerId'] = record['customer_id'];
-            payload['apparelType'] = record['apparelType'] ??
+            payload['apparelType'] =
+                record['apparelType'] ??
                 record['item_types']?.toString().split(',').first ??
                 'Shirt';
 
             final dueDateVal = record['due_date'];
             if (dueDateVal is int) {
-              payload['deliveryDate'] = DateTime.fromMillisecondsSinceEpoch(dueDateVal).toUtc().toIso8601String();
+              payload['deliveryDate'] = DateTime.fromMillisecondsSinceEpoch(
+                dueDateVal,
+              ).toUtc().toIso8601String();
             } else if (dueDateVal != null) {
-              payload['deliveryDate'] = DateTime.tryParse(dueDateVal.toString())?.toUtc().toIso8601String() ??
-                  DateTime.now().add(const Duration(days: 7)).toUtc().toIso8601String();
+              payload['deliveryDate'] =
+                  DateTime.tryParse(
+                    dueDateVal.toString(),
+                  )?.toUtc().toIso8601String() ??
+                  DateTime.now()
+                      .add(const Duration(days: 7))
+                      .toUtc()
+                      .toIso8601String();
             } else {
-              payload['deliveryDate'] = DateTime.now().add(const Duration(days: 7)).toUtc().toIso8601String();
+              payload['deliveryDate'] = DateTime.now()
+                  .add(const Duration(days: 7))
+                  .toUtc()
+                  .toIso8601String();
             }
 
-            payload['price'] = (record['total_amount'] as num?)?.toDouble() ?? 0.0;
-            payload['advancePaid'] = (record['advance_amount'] as num?)?.toDouble() ?? 0.0;
+            payload['price'] =
+                (record['total_amount'] as num?)?.toDouble() ?? 0.0;
+            payload['advancePaid'] =
+                (record['advance_amount'] as num?)?.toDouble() ?? 0.0;
             payload['fabric'] = record['description'] ?? 'Customer Provided';
             payload['fabricImageUrl'] = record['fabric_photo_url'] ?? '';
             payload['status'] = record['status'] ?? 'Incoming';
             payload['needsAster'] = record['astar_required'] == 1;
-            payload['asterSellingPrice'] = (record['astar_cost'] as num?)?.toDouble() ?? 0.0;
+            payload['asterSellingPrice'] =
+                (record['astar_cost'] as num?)?.toDouble() ?? 0.0;
             payload['idempotencyKey'] = 'order_$id';
           }
 
@@ -487,9 +600,12 @@ class SyncService {
               cat = 'Other';
             }
             payload['itemType'] = cat;
-            payload['quantity'] = (record['quantity'] as num?)?.toDouble() ?? 0.0;
-            payload['costPerUnit'] = (record['unit_price'] as num?)?.toDouble() ?? 0.0;
-            payload['minQuantity'] = (record['low_stock_threshold'] as num?)?.toDouble() ?? 5.0;
+            payload['quantity'] =
+                (record['quantity'] as num?)?.toDouble() ?? 0.0;
+            payload['costPerUnit'] =
+                (record['unit_price'] as num?)?.toDouble() ?? 0.0;
+            payload['minQuantity'] =
+                (record['low_stock_threshold'] as num?)?.toDouble() ?? 5.0;
             payload['unit'] = record['unit'] ?? 'meters';
           }
 
@@ -499,9 +615,14 @@ class SyncService {
             payload['description'] = record['description'] ?? '';
             final dateVal = record['date'];
             if (dateVal is int) {
-              payload['date'] = DateTime.fromMillisecondsSinceEpoch(dateVal).toUtc().toIso8601String();
+              payload['date'] = DateTime.fromMillisecondsSinceEpoch(
+                dateVal,
+              ).toUtc().toIso8601String();
             } else if (dateVal != null) {
-              payload['date'] = DateTime.tryParse(dateVal.toString())?.toUtc().toIso8601String() ??
+              payload['date'] =
+                  DateTime.tryParse(
+                    dateVal.toString(),
+                  )?.toUtc().toIso8601String() ??
                   DateTime.now().toUtc().toIso8601String();
             } else {
               payload['date'] = DateTime.now().toUtc().toIso8601String();
@@ -518,22 +639,29 @@ class SyncService {
           try {
             if (syncStatus == 3) {
               // PUT update
-              final response = await http.put(
-                Uri.parse('$baseUrl/$endpoint/$id'),
-                headers: headers,
-                body: json.encode(payload),
-              ).timeout(const Duration(seconds: 15));
+              final response = await http
+                  .put(
+                    Uri.parse('$baseUrl/$endpoint/$id'),
+                    headers: headers,
+                    body: json.encode(payload),
+                  )
+                  .timeout(const Duration(seconds: 15));
 
               if (response.statusCode == 200) {
                 await _localDb.updateSyncStatus(table, id, 0);
-                developer.log('Successfully updated $id on server for $table', name: 'SyncService');
+                developer.log(
+                  'Successfully updated $id on server for $table',
+                  name: 'SyncService',
+                );
               } else if (response.statusCode == 404) {
                 // If not found on server, fallback to POST create
-                final postResp = await http.post(
-                  Uri.parse('$baseUrl/$endpoint'),
-                  headers: headers,
-                  body: json.encode(payload),
-                ).timeout(const Duration(seconds: 15));
+                final postResp = await http
+                    .post(
+                      Uri.parse('$baseUrl/$endpoint'),
+                      headers: headers,
+                      body: json.encode(payload),
+                    )
+                    .timeout(const Duration(seconds: 15));
 
                 if (postResp.statusCode == 200 || postResp.statusCode == 201) {
                   final respData = json.decode(postResp.body);
@@ -549,11 +677,13 @@ class SyncService {
               }
             } else {
               // POST create (syncStatus == 1)
-              final response = await http.post(
-                Uri.parse('$baseUrl/$endpoint'),
-                headers: headers,
-                body: json.encode(payload),
-              ).timeout(const Duration(seconds: 15));
+              final response = await http
+                  .post(
+                    Uri.parse('$baseUrl/$endpoint'),
+                    headers: headers,
+                    body: json.encode(payload),
+                  )
+                  .timeout(const Duration(seconds: 15));
 
               if (response.statusCode == 200 || response.statusCode == 201) {
                 final responseData = json.decode(response.body);
@@ -577,7 +707,9 @@ class SyncService {
               }
             }
           } on SocketException catch (_) {
-            throw StateError('Could not reach server. Please check your internet connection.');
+            throw StateError(
+              'Could not reach server. Please check your internet connection.',
+            );
           } catch (e) {
             if (e is StateError) rethrow;
             developer.log('Push error for $table $id: $e', name: 'SyncService');
@@ -593,15 +725,20 @@ class SyncService {
     }
 
     try {
-      final response = await http.get(
-        Uri.parse('$baseUrl/$getEndpoint'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      ).timeout(const Duration(seconds: 15));
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/$getEndpoint'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
 
-      developer.log('Pull $table status: ${response.statusCode}', name: 'SyncService');
+      developer.log(
+        'Pull $table status: ${response.statusCode}',
+        name: 'SyncService',
+      );
 
       if (response.statusCode == 401) {
         throw StateError('Session expired. Please sign in again.');
@@ -627,14 +764,20 @@ class SyncService {
 
         for (final rawRecord in remoteData) {
           if (rawRecord is! Map) continue;
-          final Map<String, dynamic> remoteRecord = Map<String, dynamic>.from(rawRecord);
-          final String id = (remoteRecord['_id'] ?? remoteRecord['id'] ?? '').toString();
+          final Map<String, dynamic> remoteRecord = Map<String, dynamic>.from(
+            rawRecord,
+          );
+          final String id = (remoteRecord['_id'] ?? remoteRecord['id'] ?? '')
+              .toString();
           if (id.isEmpty) continue;
 
           // Safe pull rule (Phase 2, 6.4): Never overwrite a local record with pending mutations!
           final hasPending = await _localDb.hasPendingMutation(table, id);
           if (hasPending) {
-            developer.log('Preserving pending local mutation for $table $id; remote pull overwrite skipped.', name: 'SyncService');
+            developer.log(
+              'Preserving pending local mutation for $table $id; remote pull overwrite skipped.',
+              name: 'SyncService',
+            );
             continue;
           }
 
@@ -643,7 +786,10 @@ class SyncService {
               (existingLocal['sync_status'] == 1 ||
                   existingLocal['sync_status'] == 2 ||
                   existingLocal['sync_status'] == 3)) {
-            developer.log('Preserving unsynced local record for $table $id; remote pull overwrite skipped.', name: 'SyncService');
+            developer.log(
+              'Preserving unsynced local record for $table $id; remote pull overwrite skipped.',
+              name: 'SyncService',
+            );
             continue;
           }
 
@@ -657,7 +803,8 @@ class SyncService {
             sqliteRecord['name'] = remoteRecord['name'] ?? 'Customer';
             sqliteRecord['phone'] = remoteRecord['phone'] ?? '';
             sqliteRecord['email'] = remoteRecord['email'] ?? '';
-            sqliteRecord['shop_id'] = remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
+            sqliteRecord['shop_id'] =
+                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
             sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
           } else if (table == 'orders') {
             sqliteRecord['customer_id'] = remoteRecord['customer'] is Map
@@ -666,10 +813,13 @@ class SyncService {
             sqliteRecord['customer_name'] =
                 remoteRecord['customerName'] ?? 'Walk-in Customer';
 
-            final dynamic rawDate = remoteRecord['date'] ??
+            final dynamic rawDate =
+                remoteRecord['date'] ??
                 remoteRecord['createdAt'] ??
                 remoteRecord['order_date'] ??
-                (remoteRecord['payment'] is Map ? remoteRecord['payment']['createdAt'] : null);
+                (remoteRecord['payment'] is Map
+                    ? remoteRecord['payment']['createdAt']
+                    : null);
             int orderDateMs = DateTime.now().millisecondsSinceEpoch;
             if (rawDate is int) {
               orderDateMs = rawDate;
@@ -681,13 +831,18 @@ class SyncService {
 
             final rawDue = remoteRecord['deliveryDate'];
             sqliteRecord['due_date'] = rawDue != null
-                ? (DateTime.tryParse(rawDue.toString())?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch)
+                ? (DateTime.tryParse(
+                        rawDue.toString(),
+                      )?.millisecondsSinceEpoch ??
+                      DateTime.now().millisecondsSinceEpoch)
                 : DateTime.now().millisecondsSinceEpoch;
 
             sqliteRecord['status'] = remoteRecord['status'] ?? 'Incoming';
-            sqliteRecord['total_amount'] = (remoteRecord['price'] as num?)?.toDouble() ?? 0.0;
-            
-            final bool isPartnerJob = remoteRecord['isPartnerJob'] == true ||
+            sqliteRecord['total_amount'] =
+                (remoteRecord['price'] as num?)?.toDouble() ?? 0.0;
+
+            final bool isPartnerJob =
+                remoteRecord['isPartnerJob'] == true ||
                 remoteRecord['isOutsourcedToMe'] == true ||
                 (remoteRecord['delegatedToShopId'] != null &&
                     remoteRecord['delegatedToShopId'].toString() == shopId &&
@@ -698,8 +853,10 @@ class SyncService {
               // Partner tailors must never inherit another tailor's customer advance
               sqliteRecord['advance_amount'] = 0.0;
             } else {
-              final double paid = (remoteRecord['payment'] is Map
-                      ? (remoteRecord['payment']['paidAmount'] as num?)?.toDouble()
+              final double paid =
+                  (remoteRecord['payment'] is Map
+                      ? (remoteRecord['payment']['paidAmount'] as num?)
+                            ?.toDouble()
                       : null) ??
                   (remoteRecord['advancePaid'] as num?)?.toDouble() ??
                   (remoteRecord['advance_amount'] as num?)?.toDouble() ??
@@ -707,57 +864,93 @@ class SyncService {
               sqliteRecord['advance_amount'] = paid;
             }
 
-            sqliteRecord['payment_method'] = (remoteRecord['payment'] is Map
+            sqliteRecord['payment_method'] =
+                (remoteRecord['payment'] is Map
                     ? remoteRecord['payment']['paymentType']
                     : null) ??
                 remoteRecord['paymentMethod'] ??
                 'Cash';
             sqliteRecord['description'] = remoteRecord['fabric'] ?? '';
-            sqliteRecord['fabric_photo_url'] = remoteRecord['fabricImageUrl'] ?? '';
-            sqliteRecord['delegated_to_shop_id'] = remoteRecord['delegatedToShopId'] ?? remoteRecord['delegated_to_shop_id'];
-            sqliteRecord['delegated_to_shop_name'] = remoteRecord['delegatedToShopName'] ?? remoteRecord['delegated_to_shop_name'];
-            sqliteRecord['delegated_to_phone'] = remoteRecord['delegatedToPhone'] ?? remoteRecord['delegated_to_phone'];
-            sqliteRecord['delegation_status'] = remoteRecord['delegationStatus'] ?? remoteRecord['delegation_status'] ?? 'none';
-            sqliteRecord['origin_shop_name'] = remoteRecord['originShopName'] ?? remoteRecord['origin_shop_name'];
-            sqliteRecord['origin_phone'] = remoteRecord['originPhone'] ?? remoteRecord['origin_phone'];
-            sqliteRecord['delegated_notes'] = remoteRecord['delegatedNotes'] ?? remoteRecord['delegated_notes'];
-            sqliteRecord['delegated_cost'] = (remoteRecord['delegatedCost'] as num?)?.toDouble() ??
+            sqliteRecord['fabric_photo_url'] =
+                remoteRecord['fabricImageUrl'] ?? '';
+            sqliteRecord['delegated_to_shop_id'] =
+                remoteRecord['delegatedToShopId'] ??
+                remoteRecord['delegated_to_shop_id'];
+            sqliteRecord['delegated_to_shop_name'] =
+                remoteRecord['delegatedToShopName'] ??
+                remoteRecord['delegated_to_shop_name'];
+            sqliteRecord['delegated_to_phone'] =
+                remoteRecord['delegatedToPhone'] ??
+                remoteRecord['delegated_to_phone'];
+            sqliteRecord['delegation_status'] =
+                remoteRecord['delegationStatus'] ??
+                remoteRecord['delegation_status'] ??
+                'none';
+            sqliteRecord['origin_shop_name'] =
+                remoteRecord['originShopName'] ??
+                remoteRecord['origin_shop_name'];
+            sqliteRecord['origin_phone'] =
+                remoteRecord['originPhone'] ?? remoteRecord['origin_phone'];
+            sqliteRecord['delegated_notes'] =
+                remoteRecord['delegatedNotes'] ??
+                remoteRecord['delegated_notes'];
+            sqliteRecord['delegated_cost'] =
+                (remoteRecord['delegatedCost'] as num?)?.toDouble() ??
                 (remoteRecord['delegated_cost'] as num?)?.toDouble() ??
                 0.0;
-            sqliteRecord['shop_id'] = remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
+            sqliteRecord['shop_id'] =
+                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
             sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
           } else if (table == 'expenses') {
             sqliteRecord['category'] = remoteRecord['category'] ?? 'General';
-            sqliteRecord['amount'] = (remoteRecord['amount'] as num?)?.toDouble() ?? 0.0;
+            sqliteRecord['amount'] =
+                (remoteRecord['amount'] as num?)?.toDouble() ?? 0.0;
             sqliteRecord['description'] = remoteRecord['description'] ?? '';
-            sqliteRecord['shop_id'] = remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
+            sqliteRecord['shop_id'] =
+                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
 
             final rawDate = remoteRecord['date'] ?? remoteRecord['createdAt'];
             sqliteRecord['date'] = rawDate != null
-                ? (DateTime.tryParse(rawDate.toString())?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch)
+                ? (DateTime.tryParse(
+                        rawDate.toString(),
+                      )?.millisecondsSinceEpoch ??
+                      DateTime.now().millisecondsSinceEpoch)
                 : DateTime.now().millisecondsSinceEpoch;
 
             sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
           } else if (table == 'inventory') {
             sqliteRecord['name'] = remoteRecord['itemName'] ?? 'Inventory Item';
-            sqliteRecord['category'] = remoteRecord['itemType'] ?? 'Accessories';
-            sqliteRecord['quantity'] = (remoteRecord['quantity'] as num?)?.toDouble() ?? 0.0;
-            sqliteRecord['unit_price'] = (remoteRecord['costPerUnit'] as num?)?.toDouble() ?? 0.0;
-            sqliteRecord['low_stock_threshold'] = (remoteRecord['minQuantity'] as num?)?.toDouble() ?? 5.0;
-            sqliteRecord['shop_id'] = remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
+            sqliteRecord['category'] =
+                remoteRecord['itemType'] ?? 'Accessories';
+            sqliteRecord['quantity'] =
+                (remoteRecord['quantity'] as num?)?.toDouble() ?? 0.0;
+            sqliteRecord['unit_price'] =
+                (remoteRecord['costPerUnit'] as num?)?.toDouble() ?? 0.0;
+            sqliteRecord['low_stock_threshold'] =
+                (remoteRecord['minQuantity'] as num?)?.toDouble() ?? 5.0;
+            sqliteRecord['shop_id'] =
+                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
             sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
           }
 
-          await _localDb.insertRecord(table, sqliteRecord, fromRepository: true);
+          await _localDb.insertRecord(
+            table,
+            sqliteRecord,
+            fromRepository: true,
+          );
           if (table == 'orders') DatabaseService.orderSignal.add(null);
           if (table == 'customers') DatabaseService.customerSignal.add(null);
           if (table == 'expenses') DatabaseService.expenseSignal.add(null);
         }
       } else {
-        throw StateError('Failed to pull $table records: HTTP ${response.statusCode}');
+        throw StateError(
+          'Failed to pull $table records: HTTP ${response.statusCode}',
+        );
       }
     } on SocketException catch (_) {
-      throw StateError('Could not reach server. Please check your internet connection.');
+      throw StateError(
+        'Could not reach server. Please check your internet connection.',
+      );
     } catch (e) {
       if (e is StateError) rethrow;
       developer.log('Pull error for $table: $e', name: 'SyncService');

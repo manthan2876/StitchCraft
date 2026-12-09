@@ -1,5 +1,7 @@
 # 🏛️ StitchCraft Architecture
 
+> **Current implementation note:** This document predates the Phase 2–7 implementation work. The current source-synchronized architecture, sync registries, financial/inventory services, permission model, relational migration, and verification results are maintained in [`audit/CURRENT_IMPLEMENTATION_STATUS.md`](./audit/CURRENT_IMPLEMENTATION_STATUS.md).
+
 This document describes the high-level architecture, multi-tenant boundaries, security posture, validation layers, data patterns, and testing strategy for StitchCraft.
 
 ---
@@ -216,7 +218,7 @@ Payments are **never updated directly**.
 
 StitchCraft maintains automated test suites across all three modules:
 
-### Backend (`node --test`) — 57 Automated Tests Across 18 Suites
+### Backend (`node --test`) — 150 Automated Tests Across 55 Suites
 - **`financial_integrity.test.js`**: Payment idempotency, duplicate transaction prevention, immutable refund records, and credit delivery checks.
 - **`idempotency_and_inventory.test.js`**: Order and customer idempotency keys, single-fire aster stock deduction/restoration, Indian currency formatting, and inventory adjustments.
 - **`ledger_and_expenses.test.js`**: Khata financial summaries, running cash book balance, and category reporting.

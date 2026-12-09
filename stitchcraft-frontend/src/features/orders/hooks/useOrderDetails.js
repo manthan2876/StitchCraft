@@ -8,6 +8,7 @@ export const useOrderDetails = () => {
   const navigate = useNavigate();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [maapSignedUrl, setMaapSignedUrl] = useState('');
 
   // Payment Modal states
@@ -29,11 +30,13 @@ export const useOrderDetails = () => {
 
   const fetchOrderDetails = async () => {
     setLoading(true);
+    setFetchError('');
     try {
       const data = await api.get(`/orders/${id}`);
       setOrder(data);
     } catch (err) {
       console.error('Failed to fetch order details:', err);
+      setFetchError(err.message || 'Failed to fetch order details');
     } finally {
       setLoading(false);
     }
@@ -181,6 +184,8 @@ export const useOrderDetails = () => {
     noteLoading,
     noteError,
     handleAddNote,
+    fetchError,
+    refetchOrder: fetchOrderDetails,
   };
 };
 

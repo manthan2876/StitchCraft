@@ -3,7 +3,6 @@ import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:stitchcraft/core/services/auth_service.dart';
-import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/repositories/order_repository.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
@@ -24,7 +23,6 @@ class OutsourceOrderSheet extends StatefulWidget {
 
 class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
   final _authService = AuthService();
-  final _localDb = LocalDatabaseService();
 
   final _searchController = TextEditingController();
   final _manualShopNameController = TextEditingController();
@@ -43,11 +41,13 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
   void initState() {
     super.initState();
     _fetchPartnerTailors();
-    final existingCost = widget.order['delegated_cost'] ?? widget.order['delegatedCost'];
+    final existingCost =
+        widget.order['delegated_cost'] ?? widget.order['delegatedCost'];
     if (existingCost != null && (existingCost as num) > 0) {
       _agreedCostController.text = existingCost.toString();
     }
-    final existingNotes = widget.order['delegated_notes'] ?? widget.order['delegatedNotes'];
+    final existingNotes =
+        widget.order['delegated_notes'] ?? widget.order['delegatedNotes'];
     if (existingNotes != null && existingNotes.toString().isNotEmpty) {
       _notesController.text = existingNotes.toString();
     }
@@ -71,8 +71,10 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
   }
 
   bool get _isCurrentlyDelegated {
-    final status = widget.order['delegation_status'] ?? widget.order['delegationStatus'];
-    final targetShop = widget.order['delegated_to_shop_name'] ??
+    final status =
+        widget.order['delegation_status'] ?? widget.order['delegationStatus'];
+    final targetShop =
+        widget.order['delegated_to_shop_name'] ??
         widget.order['delegatedToShopName'] ??
         widget.order['delegated_to_shop_id'] ??
         widget.order['delegatedToShopId'];
@@ -83,7 +85,10 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
 
   bool get _isOrderCompleted {
     final status = (widget.order['status'] ?? '').toString().toLowerCase();
-    return status == 'completed' || status == 'delivered' || status == 'ready' || status == 'cancelled';
+    return status == 'completed' ||
+        status == 'delivered' ||
+        status == 'ready' ||
+        status == 'cancelled';
   }
 
   Future<void> _fetchPartnerTailors([String query = '']) async {
@@ -91,22 +96,27 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
     try {
       final token = await _authService.getToken();
       if (token != null) {
-        final uri = Uri.parse('${AuthService.baseUrl}/shops/partners')
-            .replace(queryParameters: query.isNotEmpty ? {'query': query} : null);
-        final response = await http.get(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        ).timeout(const Duration(seconds: 8));
+        final uri = Uri.parse(
+          '${AuthService.baseUrl}/shops/partners',
+        ).replace(queryParameters: query.isNotEmpty ? {'query': query} : null);
+        final response = await http
+            .get(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200) {
           final decoded = json.decode(response.body);
           if (decoded is List) {
             if (mounted) {
               setState(() {
-                _partnerTailors = decoded.map((e) => Map<String, dynamic>.from(e)).toList();
+                _partnerTailors = decoded
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList();
                 _isLoading = false;
               });
               return;
@@ -122,7 +132,10 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
 
   Future<void> _handleDelegate() async {
     if (_isOrderCompleted) {
-      _showSnack('Cannot outsource an order that is already completed or cancelled', AppTheme.alertRed);
+      _showSnack(
+        'Cannot outsource an order that is already completed or cancelled',
+        AppTheme.alertRed,
+      );
       return;
     }
 
@@ -140,20 +153,33 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
       targetShopId = 'partner_${targetPhone.replaceAll(RegExp(r'\D'), '')}';
     } else {
       if (_selectedTailor == null) {
-        _showSnack('Please select a tailor from the list or use manual input', AppTheme.alertRed);
+        _showSnack(
+          'Please select a tailor from the list or use manual input',
+          AppTheme.alertRed,
+        );
         return;
       }
-      targetShopId = (_selectedTailor!['_id'] ?? _selectedTailor!['id'] ?? '').toString();
-      targetShopName = (_selectedTailor!['shopName'] ?? _selectedTailor!['name'] ?? 'Partner Tailor').toString();
+      targetShopId = (_selectedTailor!['_id'] ?? _selectedTailor!['id'] ?? '')
+          .toString();
+      targetShopName =
+          (_selectedTailor!['shopName'] ??
+                  _selectedTailor!['name'] ??
+                  'Partner Tailor')
+              .toString();
       targetPhone = (_selectedTailor!['phone'] ?? '').toString();
     }
 
-    final orderId = (widget.order['id'] ?? widget.order['_id'] ?? '').toString();
+    final orderId = (widget.order['id'] ?? widget.order['_id'] ?? '')
+        .toString();
     final notes = _notesController.text.trim();
-    final agreedCost = double.tryParse(_agreedCostController.text.trim()) ?? 0.0;
+    final agreedCost =
+        double.tryParse(_agreedCostController.text.trim()) ?? 0.0;
 
     if (agreedCost <= 0) {
-      _showSnack('Please enter a valid agreed outsourcing cost (₹)', AppTheme.alertRed);
+      _showSnack(
+        'Please enter a valid agreed outsourcing cost (₹)',
+        AppTheme.alertRed,
+      );
       return;
     }
 
@@ -164,20 +190,22 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
       Map<String, dynamic>? updatedFromServer;
 
       if (token != null) {
-        final resp = await http.post(
-          Uri.parse('${AuthService.baseUrl}/orders/$orderId/delegate'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: json.encode({
-            'targetShopId': targetShopId,
-            'targetShopName': targetShopName,
-            'targetPhone': targetPhone,
-            'notes': notes,
-            'agreedCost': agreedCost,
-          }),
-        ).timeout(const Duration(seconds: 10));
+        final resp = await http
+            .post(
+              Uri.parse('${AuthService.baseUrl}/orders/$orderId/delegate'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: json.encode({
+                'targetShopId': targetShopId,
+                'targetShopName': targetShopName,
+                'targetPhone': targetPhone,
+                'notes': notes,
+                'agreedCost': agreedCost,
+              }),
+            )
+            .timeout(const Duration(seconds: 10));
 
         if (resp.statusCode == 200) {
           updatedFromServer = json.decode(resp.body) as Map<String, dynamic>?;
@@ -233,23 +261,31 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
 
   Future<void> _handleRevoke() async {
     if (_isOrderCompleted) {
-      _showSnack('Cannot recall an order that is already completed or cancelled', AppTheme.alertRed);
+      _showSnack(
+        'Cannot recall an order that is already completed or cancelled',
+        AppTheme.alertRed,
+      );
       return;
     }
 
-    final orderId = (widget.order['id'] ?? widget.order['_id'] ?? '').toString();
+    final orderId = (widget.order['id'] ?? widget.order['_id'] ?? '')
+        .toString();
     setState(() => _isSubmitting = true);
 
     try {
       final token = await _authService.getToken();
       if (token != null) {
-        await http.post(
-          Uri.parse('${AuthService.baseUrl}/orders/$orderId/revoke-delegation'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        ).timeout(const Duration(seconds: 8));
+        await http
+            .post(
+              Uri.parse(
+                '${AuthService.baseUrl}/orders/$orderId/revoke-delegation',
+              ),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 8));
       }
 
       final now = DateTime.now().millisecondsSinceEpoch;
@@ -278,7 +314,10 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
 
       if (mounted) {
         Navigator.pop(context);
-        _showSnack('Delegation recalled. Order returned to in-house shop.', AppTheme.brandPurple);
+        _showSnack(
+          'Delegation recalled. Order returned to in-house shop.',
+          AppTheme.brandPurple,
+        );
       }
     } catch (e) {
       _showSnack('Error revoking delegation: $e', AppTheme.alertRed);
@@ -289,9 +328,9 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
 
   void _showSnack(String msg, Color color) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: color),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(msg), backgroundColor: color));
     }
   }
 
@@ -300,10 +339,24 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    final customerName = widget.order['customer_name'] ?? widget.order['customerName'] ?? 'Customer';
-    final garment = widget.order['garment_type'] ?? widget.order['apparelType'] ?? widget.order['item_types'] ?? 'Garment';
-    final displayId = (widget.order['orderId'] ?? widget.order['id'] ?? widget.order['_id'] ?? '').toString();
-    final shortId = displayId.length > 8 ? displayId.substring(0, 8) : displayId;
+    final customerName =
+        widget.order['customer_name'] ??
+        widget.order['customerName'] ??
+        'Customer';
+    final garment =
+        widget.order['garment_type'] ??
+        widget.order['apparelType'] ??
+        widget.order['item_types'] ??
+        'Garment';
+    final displayId =
+        (widget.order['orderId'] ??
+                widget.order['id'] ??
+                widget.order['_id'] ??
+                '')
+            .toString();
+    final shortId = displayId.length > 8
+        ? displayId.substring(0, 8)
+        : displayId;
 
     return Container(
       constraints: BoxConstraints(
@@ -377,14 +430,20 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
               decoration: BoxDecoration(
                 color: AppTheme.brandPurple.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.brandPurple.withValues(alpha: 0.3)),
+                border: Border.all(
+                  color: AppTheme.brandPurple.withValues(alpha: 0.3),
+                ),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.handshake_outlined, color: AppTheme.brandPurple, size: 20),
+                      const Icon(
+                        Icons.handshake_outlined,
+                        color: AppTheme.brandPurple,
+                        size: 20,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -397,46 +456,74 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
                           color: AppTheme.brandPurple,
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: const Text(
                           'ACTIVE JOB',
-                          style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    (widget.order['delegated_to_shop_name'] ?? widget.order['delegatedToShopName'] ?? 'Partner Shop').toString(),
+                    (widget.order['delegated_to_shop_name'] ??
+                            widget.order['delegatedToShopName'] ??
+                            'Partner Shop')
+                        .toString(),
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
                       color: theme.colorScheme.primary,
                     ),
                   ),
-                  if (widget.order['delegated_to_phone'] != null && widget.order['delegated_to_phone'].toString().isNotEmpty) ...[
+                  if (widget.order['delegated_to_phone'] != null &&
+                      widget.order['delegated_to_phone']
+                          .toString()
+                          .isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(
                       'Phone: ${widget.order['delegated_to_phone']}',
-                      style: const TextStyle(color: AppTheme.darkGrey, fontSize: 12),
+                      style: const TextStyle(
+                        color: AppTheme.darkGrey,
+                        fontSize: 12,
+                      ),
                     ),
                   ],
-                  if (widget.order['delegated_cost'] != null || widget.order['delegatedCost'] != null) ...[
+                  if (widget.order['delegated_cost'] != null ||
+                      widget.order['delegatedCost'] != null) ...[
                     const SizedBox(height: 4),
                     Text(
                       'Agreed Partner Cost: ₹${widget.order['delegated_cost'] ?? widget.order['delegatedCost']}',
-                      style: const TextStyle(color: AppTheme.trustGreen, fontWeight: FontWeight.bold, fontSize: 13),
+                      style: const TextStyle(
+                        color: AppTheme.trustGreen,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
                     ),
                   ],
-                  if (widget.order['delegated_notes'] != null && widget.order['delegated_notes'].toString().isNotEmpty) ...[
+                  if (widget.order['delegated_notes'] != null &&
+                      widget.order['delegated_notes']
+                          .toString()
+                          .isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Text(
                       'Instructions: "${widget.order['delegated_notes']}"',
-                      style: const TextStyle(color: AppTheme.darkGrey, fontSize: 12, fontStyle: FontStyle.italic),
+                      style: const TextStyle(
+                        color: AppTheme.darkGrey,
+                        fontSize: 12,
+                        fontStyle: FontStyle.italic,
+                      ),
                     ),
                   ],
                 ],
@@ -449,18 +536,28 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                   foregroundColor: AppTheme.alertRed,
                   side: const BorderSide(color: AppTheme.alertRed),
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
                 onPressed: _isSubmitting ? null : _handleRevoke,
                 icon: const Icon(Icons.cancel_outlined, size: 18),
-                label: Text(_isSubmitting ? 'Recalling...' : 'Recall Order to My Shop (પાછો ખેંચો)'),
+                label: Text(
+                  _isSubmitting
+                      ? 'Recalling...'
+                      : 'Recall Order to My Shop (પાછો ખેંચો)',
+                ),
               ),
               const SizedBox(height: 14),
               const Divider(),
               const SizedBox(height: 8),
               Text(
                 'Or Reassign to Another Partner Tailor:',
-                style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface, fontSize: 14),
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: theme.colorScheme.onSurface,
+                  fontSize: 14,
+                ),
               ),
               const SizedBox(height: 8),
             ],
@@ -474,11 +571,17 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                 decoration: BoxDecoration(
                   color: isDark ? AppTheme.darkBg : Colors.grey.shade100,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.2)),
+                  border: Border.all(
+                    color: theme.colorScheme.outline.withValues(alpha: 0.2),
+                  ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.check_circle_outline, color: AppTheme.trustGreen, size: 28),
+                    const Icon(
+                      Icons.check_circle_outline,
+                      color: AppTheme.trustGreen,
+                      size: 28,
+                    ),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Text(
@@ -541,33 +644,52 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                                   },
                                 )
                               : null,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                         onChanged: (val) => _fetchPartnerTailors(val),
                       ),
                       const SizedBox(height: 10),
 
                       if (_isLoading)
-                        const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+                        const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: CircularProgressIndicator(),
+                          ),
+                        )
                       else if (_partnerTailors.isEmpty)
                         Container(
                           padding: const EdgeInsets.all(20),
                           decoration: BoxDecoration(
-                            color: isDark ? AppTheme.darkBg : Colors.grey.shade100,
+                            color: isDark
+                                ? AppTheme.darkBg
+                                : Colors.grey.shade100,
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Column(
                             children: [
-                              const Icon(Icons.storefront_outlined, color: AppTheme.darkGrey, size: 36),
+                              const Icon(
+                                Icons.storefront_outlined,
+                                color: AppTheme.darkGrey,
+                                size: 36,
+                              ),
                               const SizedBox(height: 6),
                               const Text(
                                 'No registered partner tailors found.',
-                                style: TextStyle(color: AppTheme.darkGrey, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                  color: AppTheme.darkGrey,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                               const SizedBox(height: 4),
                               TextButton(
-                                onPressed: () => setState(() => _isManualInput = true),
-                                child: const Text('Enter Partner Phone Directly →'),
+                                onPressed: () =>
+                                    setState(() => _isManualInput = true),
+                                child: const Text(
+                                  'Enter Partner Phone Directly →',
+                                ),
                               ),
                             ],
                           ),
@@ -575,8 +697,10 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                       else
                         ...List.generate(_partnerTailors.length, (idx) {
                           final tailor = _partnerTailors[idx];
-                          final isSelected = _selectedTailor != null &&
-                              (_selectedTailor!['_id'] ?? _selectedTailor!['id']) ==
+                          final isSelected =
+                              _selectedTailor != null &&
+                              (_selectedTailor!['_id'] ??
+                                      _selectedTailor!['id']) ==
                                   (tailor['_id'] ?? tailor['id']);
                           final shopName = tailor['shopName'] ?? 'Tailor Shop';
                           final phone = tailor['phone'] ?? '';
@@ -585,53 +709,76 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: InkWell(
-                              onTap: () => setState(() => _selectedTailor = tailor),
+                              onTap: () =>
+                                  setState(() => _selectedTailor = tailor),
                               borderRadius: BorderRadius.circular(10),
                               child: Container(
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
                                   color: isSelected
-                                      ? AppTheme.brandPurple.withValues(alpha: 0.15)
-                                      : (isDark ? AppTheme.darkBg : Colors.grey.shade100),
+                                      ? AppTheme.brandPurple.withValues(
+                                          alpha: 0.15,
+                                        )
+                                      : (isDark
+                                            ? AppTheme.darkBg
+                                            : Colors.grey.shade100),
                                   borderRadius: BorderRadius.circular(10),
                                   border: Border.all(
-                                    color: isSelected ? AppTheme.brandPurple : Colors.transparent,
+                                    color: isSelected
+                                        ? AppTheme.brandPurple
+                                        : Colors.transparent,
                                     width: 1.5,
                                   ),
                                 ),
                                 child: Row(
                                   children: [
                                     CircleAvatar(
-                                      backgroundColor: AppTheme.brandPurple.withValues(alpha: 0.2),
-                                      child: const Icon(Icons.store, color: AppTheme.brandPurple, size: 20),
+                                      backgroundColor: AppTheme.brandPurple
+                                          .withValues(alpha: 0.2),
+                                      child: const Icon(
+                                        Icons.store,
+                                        color: AppTheme.brandPurple,
+                                        size: 20,
+                                      ),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(
                                       child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Text(
                                             shopName,
                                             style: TextStyle(
                                               fontWeight: FontWeight.bold,
-                                              color: theme.colorScheme.onSurface,
+                                              color:
+                                                  theme.colorScheme.onSurface,
                                             ),
                                           ),
                                           if (phone.isNotEmpty)
                                             Text(
                                               phone,
-                                              style: const TextStyle(color: AppTheme.darkGrey, fontSize: 12),
+                                              style: const TextStyle(
+                                                color: AppTheme.darkGrey,
+                                                fontSize: 12,
+                                              ),
                                             ),
                                           if (address.isNotEmpty)
                                             Text(
                                               address,
-                                              style: const TextStyle(color: AppTheme.darkGrey, fontSize: 11),
+                                              style: const TextStyle(
+                                                color: AppTheme.darkGrey,
+                                                fontSize: 11,
+                                              ),
                                             ),
                                         ],
                                       ),
                                     ),
                                     if (isSelected)
-                                      const Icon(Icons.check_circle, color: AppTheme.brandPurple),
+                                      const Icon(
+                                        Icons.check_circle,
+                                        color: AppTheme.brandPurple,
+                                      ),
                                   ],
                                 ),
                               ),
@@ -645,7 +792,9 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                         decoration: InputDecoration(
                           labelText: 'Partner Tailor / Shop Name *',
                           hintText: 'e.g. Ramesh Tailors',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -655,7 +804,9 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                         decoration: InputDecoration(
                           labelText: 'Partner Tailor Phone Number *',
                           hintText: 'e.g. 9876543210',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                       ),
                     ],
@@ -664,12 +815,17 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                     // Agreed Outsourcing Cost (₹)
                     TextField(
                       controller: _agreedCostController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       decoration: InputDecoration(
-                        labelText: 'Agreed Outsourcing Cost / Rate (₹) * (સોંપવાનો ભાવ)',
+                        labelText:
+                            'Agreed Outsourcing Cost / Rate (₹) * (સોંપવાનો ભાવ)',
                         hintText: 'e.g. 500 (Payable to partner tailor)',
                         prefixIcon: const Icon(Icons.currency_rupee, size: 20),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -678,9 +834,13 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
                       controller: _notesController,
                       maxLines: 2,
                       decoration: InputDecoration(
-                        labelText: 'Instructions for Partner Tailor (વિશેષ સૂચના)',
-                        hintText: 'e.g. Please finish collar and sleeves first, urgent delivery...',
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                        labelText:
+                            'Instructions for Partner Tailor (વિશેષ સૂચના)',
+                        hintText:
+                            'e.g. Please finish collar and sleeves first, urgent delivery...',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                     ),
                   ],
@@ -693,7 +853,9 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
             PrimaryButton(
               text: _isSubmitting
                   ? 'Assigning Order...'
-                  : (_isCurrentlyDelegated ? 'Reassign to This Tailor' : 'Give Order to Tailor (ઓર્ડર સોંપો)'),
+                  : (_isCurrentlyDelegated
+                        ? 'Reassign to This Tailor'
+                        : 'Give Order to Tailor (ઓર્ડર સોંપો)'),
               onPressed: _isSubmitting ? () {} : _handleDelegate,
               isLoading: _isSubmitting,
             ),
@@ -703,4 +865,3 @@ class _OutsourceOrderSheetState extends State<OutsourceOrderSheet> {
     );
   }
 }
-

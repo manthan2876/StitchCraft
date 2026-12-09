@@ -1,5 +1,7 @@
 # 🧭 StitchCraft — End-to-End User Journeys & Workflows
 
+> **Current implementation note:** User journeys should distinguish backend/web success from mobile verification. The current mobile analyzer reports compile errors in `deliveries_screen.dart`; therefore mobile delivery/sync parity is not currently verified. New garment-template, karigar wage, reporting, and sync flows are listed in [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. Overview of Evaluated Journeys
@@ -210,4 +212,3 @@ sequenceDiagram
 1. **Full Offline Autonomy**: Masterji books orders, measures clients, and records cash advances while completely disconnected.
 2. **Durable Outbox**: Mutations are recorded in `mutation_outbox` with per-operation `idempotency_key` values.
 3. **Automatic Reconnection Sync**: When network connectivity returns, `SyncService` drains the outbox queue, retries any transient failures with exponential backoff, and pulls remote cloud changes without deleting local un-synced data.
-

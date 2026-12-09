@@ -92,7 +92,8 @@ class LocalDatabaseService {
       final db = await openDatabase(
         path,
         password: secureKey,
-        version: 9, // Incremented to 9 for mutation outbox and sync durability (P0-04)
+        version:
+            9, // Incremented to 9 for mutation outbox and sync durability (P0-04)
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onConfigure: (db) async {
@@ -103,7 +104,8 @@ class LocalDatabaseService {
       return db;
     } catch (e) {
       final errStr = e.toString().toLowerCase();
-      final isDecryptionError = errStr.contains('not a database') ||
+      final isDecryptionError =
+          errStr.contains('not a database') ||
           errStr.contains('code 26') ||
           errStr.contains('file is not a database') ||
           errStr.contains('hmac check failed');
@@ -133,7 +135,8 @@ class LocalDatabaseService {
         final recoveredDb = await openDatabase(
           path,
           password: secureKey,
-          version: 9, // Incremented to 9 for mutation outbox and sync durability (P0-04)
+          version:
+              9, // Incremented to 9 for mutation outbox and sync durability (P0-04)
           onCreate: _onCreate,
           onUpgrade: _onUpgrade,
           onConfigure: (db) async {
@@ -262,25 +265,55 @@ class LocalDatabaseService {
       ''');
 
       // Ensure versioning columns for optimistic concurrency (Phase 2, 6.3)
-      await _ensureColumnExists(db, 'customers', 'version', 'INTEGER DEFAULT 1');
+      await _ensureColumnExists(
+        db,
+        'customers',
+        'version',
+        'INTEGER DEFAULT 1',
+      );
       await _ensureColumnExists(db, 'orders', 'version', 'INTEGER DEFAULT 1');
-      await _ensureColumnExists(db, 'inventory', 'version', 'INTEGER DEFAULT 1');
+      await _ensureColumnExists(
+        db,
+        'inventory',
+        'version',
+        'INTEGER DEFAULT 1',
+      );
       await _ensureColumnExists(db, 'expenses', 'version', 'INTEGER DEFAULT 1');
-      await _ensureColumnExists(db, 'order_payments', 'version', 'INTEGER DEFAULT 1');
+      await _ensureColumnExists(
+        db,
+        'order_payments',
+        'version',
+        'INTEGER DEFAULT 1',
+      );
 
       // Ensure mutation_outbox schema columns
       await _ensureColumnExists(db, 'mutation_outbox', 'shop_id', 'TEXT');
       await _ensureColumnExists(db, 'mutation_outbox', 'entity_type', 'TEXT');
       await _ensureColumnExists(db, 'mutation_outbox', 'entity_id', 'TEXT');
       await _ensureColumnExists(db, 'mutation_outbox', 'operation', 'TEXT');
-      await _ensureColumnExists(db, 'mutation_outbox', 'client_mutation_id', 'TEXT');
-      await _ensureColumnExists(db, 'mutation_outbox', 'retry_count', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(
+        db,
+        'mutation_outbox',
+        'client_mutation_id',
+        'TEXT',
+      );
+      await _ensureColumnExists(
+        db,
+        'mutation_outbox',
+        'retry_count',
+        'INTEGER DEFAULT 0',
+      );
 
       // 2. Ensure shop_id on all tenant-isolated tables
       await _ensureColumnExists(db, 'orders', 'shop_id', 'TEXT');
       await _ensureColumnExists(db, 'customers', 'shop_id', 'TEXT');
       await _ensureColumnExists(db, 'expenses', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'expenses', 'type', "TEXT DEFAULT 'expense'");
+      await _ensureColumnExists(
+        db,
+        'expenses',
+        'type',
+        "TEXT DEFAULT 'expense'",
+      );
       await _ensureColumnExists(db, 'order_payments', 'shop_id', 'TEXT');
       await _ensureColumnExists(db, 'inventory', 'shop_id', 'TEXT');
       await _ensureColumnExists(db, 'repair_jobs', 'shop_id', 'TEXT');
@@ -301,9 +334,19 @@ class LocalDatabaseService {
       await _ensureColumnExists(db, 'orders', 'origin_shop_name', 'TEXT');
       await _ensureColumnExists(db, 'orders', 'origin_phone', 'TEXT');
       await _ensureColumnExists(db, 'orders', 'delegated_notes', 'TEXT');
-      await _ensureColumnExists(db, 'orders', 'delegated_cost', 'REAL DEFAULT 0.0');
+      await _ensureColumnExists(
+        db,
+        'orders',
+        'delegated_cost',
+        'REAL DEFAULT 0.0',
+      );
       await _ensureColumnExists(db, 'orders', 'fabric_photo_url', 'TEXT');
-      await _ensureColumnExists(db, 'orders', 'astar_required', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(
+        db,
+        'orders',
+        'astar_required',
+        'INTEGER DEFAULT 0',
+      );
       await _ensureColumnExists(db, 'orders', 'astar_source', 'TEXT');
       await _ensureColumnExists(db, 'orders', 'astar_cost', 'REAL DEFAULT 0.0');
 
@@ -313,9 +356,19 @@ class LocalDatabaseService {
       await _ensureColumnExists(db, 'customers', 'ltv', 'REAL DEFAULT 0.0');
 
       // 5. Ensure measurement columns
-      await _ensureColumnExists(db, 'measurements', 'measurement_mode', 'TEXT DEFAULT "body"');
+      await _ensureColumnExists(
+        db,
+        'measurements',
+        'measurement_mode',
+        'TEXT DEFAULT "body"',
+      );
       await _ensureColumnExists(db, 'measurements', 'garment_type', 'TEXT');
-      await _ensureColumnExists(db, 'measurements', 'stretch_factor', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(
+        db,
+        'measurements',
+        'stretch_factor',
+        'INTEGER DEFAULT 0',
+      );
     } catch (e) {
       developer.log(
         'Warning: _ensureAllRequiredColumns encountered an error: $e',
@@ -381,13 +434,20 @@ class LocalDatabaseService {
         name: 'LocalDatabaseService',
       );
       if (enforceRepositoryWritePath) {
-        assert(false, 'Direct write to "$table" outside repository write path is disallowed.');
+        assert(
+          false,
+          'Direct write to "$table" outside repository write path is disallowed.',
+        );
       }
     }
   }
 
   // ============== GENERIC CRUD HELPERS ==============
-  Future<void> insertRecord(String table, Map<String, dynamic> data, {bool fromRepository = false}) async {
+  Future<void> insertRecord(
+    String table,
+    Map<String, dynamic> data, {
+    bool fromRepository = false,
+  }) async {
     if (!fromRepository) _reportWritePathViolation('insert', table);
     if (kIsWeb) {
       await _initWebDb();
@@ -400,12 +460,21 @@ class LocalDatabaseService {
     }
     final db = await database;
     try {
-      await db!.insert(table, data, conflictAlgorithm: ConflictAlgorithm.replace);
+      await db!.insert(
+        table,
+        data,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     } catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('no such column') || msg.contains('has no column named')) {
+      if (msg.contains('no such column') ||
+          msg.contains('has no column named')) {
         await _ensureAllRequiredColumns(db!);
-        await db.insert(table, data, conflictAlgorithm: ConflictAlgorithm.replace);
+        await db.insert(
+          table,
+          data,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
         return;
       }
       rethrow;
@@ -435,22 +504,13 @@ class LocalDatabaseService {
     }
     final db = await database;
     try {
-      await db!.update(
-        table,
-        data,
-        where: '$idColumn = ?',
-        whereArgs: [id],
-      );
+      await db!.update(table, data, where: '$idColumn = ?', whereArgs: [id]);
     } catch (e) {
       final msg = e.toString().toLowerCase();
-      if (msg.contains('no such column') || msg.contains('has no column named')) {
+      if (msg.contains('no such column') ||
+          msg.contains('has no column named')) {
         await _ensureAllRequiredColumns(db!);
-        await db.update(
-          table,
-          data,
-          where: '$idColumn = ?',
-          whereArgs: [id],
-        );
+        await db.update(table, data, where: '$idColumn = ?', whereArgs: [id]);
         return;
       }
       rethrow;
@@ -590,6 +650,7 @@ class LocalDatabaseService {
     }
     return getRecords('customers');
   }
+
   Future<List<Map<String, dynamic>>> getAllCustomers({String? shopId}) =>
       getCustomers(shopId: shopId);
   Future<Map<String, dynamic>?> getCustomer(String id) =>
@@ -640,12 +701,15 @@ class LocalDatabaseService {
         _webDb['orders']!.where((r) => r['sync_status'] != 2),
       );
       if (shopId != null && shopId.isNotEmpty) {
-        orders = orders.where((o) =>
-          o['shop_id'] == null ||
-          o['shop_id'].toString().isEmpty ||
-          o['shop_id'].toString() == shopId ||
-          o['delegated_to_shop_id']?.toString() == shopId
-        ).toList();
+        orders = orders
+            .where(
+              (o) =>
+                  o['shop_id'] == null ||
+                  o['shop_id'].toString().isEmpty ||
+                  o['shop_id'].toString() == shopId ||
+                  o['delegated_to_shop_id']?.toString() == shopId,
+            )
+            .toList();
       }
       for (int i = 0; i < orders.length; i++) {
         final custId = orders[i]['customer_id'];
@@ -666,7 +730,8 @@ class LocalDatabaseService {
       final String whereClause;
       final List<dynamic> whereArgs;
       if (shopId != null && shopId.isNotEmpty) {
-        whereClause = 'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = "" OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
+        whereClause =
+            'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = "" OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
         whereArgs = [shopId, shopId];
       } else {
         whereClause = 'WHERE orders.sync_status != 2';
@@ -694,7 +759,8 @@ class LocalDatabaseService {
           final String whereClause;
           final List<dynamic> whereArgs;
           if (shopId != null && shopId.isNotEmpty) {
-            whereClause = 'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = "" OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
+            whereClause =
+                'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = "" OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
             whereArgs = [shopId, shopId];
           } else {
             whereClause = 'WHERE orders.sync_status != 2';
@@ -736,11 +802,13 @@ class LocalDatabaseService {
     }
     return getRecords('expenses', orderBy: 'date DESC');
   }
+
   Future<void> deleteExpense(String id) => softDeleteRecord('expenses', id);
   Future<void> insertIncome(Map<String, dynamic> income) {
     income['type'] = 'income';
     return insertRecord('expenses', income);
   }
+
   Future<void> deleteIncome(String id) => softDeleteRecord('expenses', id);
 
   // ============== REPAIR JOBS CRUD ==============
@@ -757,6 +825,7 @@ class LocalDatabaseService {
     }
     return getRecords('repair_jobs', orderBy: 'created_date DESC');
   }
+
   Future<void> deleteRepairJob(String id) =>
       softDeleteRecord('repair_jobs', id);
 
@@ -782,6 +851,7 @@ class LocalDatabaseService {
     }
     return getRecords('gallery_items', orderBy: 'updated_at DESC');
   }
+
   Future<void> deleteGalleryItem(String id) =>
       softDeleteRecord('gallery_items', id);
 
@@ -807,11 +877,14 @@ class LocalDatabaseService {
         _webDb['order_payments']!.where((r) => r['sync_status'] != 2),
       );
       if (shopId != null && shopId.isNotEmpty) {
-        payments = payments.where((p) =>
-          p['shop_id'] == null ||
-          p['shop_id'].toString().isEmpty ||
-          p['shop_id'].toString() == shopId
-        ).toList();
+        payments = payments
+            .where(
+              (p) =>
+                  p['shop_id'] == null ||
+                  p['shop_id'].toString().isEmpty ||
+                  p['shop_id'].toString() == shopId,
+            )
+            .toList();
       }
       return payments;
     }
@@ -820,7 +893,8 @@ class LocalDatabaseService {
       if (shopId != null && shopId.isNotEmpty) {
         return await db!.query(
           'order_payments',
-          where: 'sync_status != 2 AND (shop_id IS NULL OR shop_id = "" OR shop_id = ?)',
+          where:
+              'sync_status != 2 AND (shop_id IS NULL OR shop_id = "" OR shop_id = ?)',
           whereArgs: [shopId],
           orderBy: 'date DESC',
         );
@@ -834,6 +908,7 @@ class LocalDatabaseService {
       return getRecords('order_payments', orderBy: 'date DESC');
     }
   }
+
   Future<List<Map<String, dynamic>>> getPaymentsByOrder(String orderId) =>
       getRecords('order_payments', where: 'order_id = ?', whereArgs: [orderId]);
   Future<void> deletePayment(String id) =>
@@ -970,9 +1045,11 @@ class LocalDatabaseService {
   }) async {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final nowIso = DateTime.now().toUtc().toIso8601String();
-    final mutationId = clientMutationId ?? 'mut_${nowMs}_${Random().nextInt(999999)}';
+    final mutationId =
+        clientMutationId ?? 'mut_${nowMs}_${Random().nextInt(999999)}';
 
-    final effectiveBaseVersion = baseVersion ?? (entityData['version'] as int?) ?? 1;
+    final effectiveBaseVersion =
+        baseVersion ?? (entityData['version'] as int?) ?? 1;
 
     final outboxData = {
       'id': mutationId,
@@ -1047,10 +1124,7 @@ class LocalDatabaseService {
       if (operation == 'delete') {
         await txn.update(
           entityType,
-          {
-            'sync_status': 2,
-            'updated_at': nowMs,
-          },
+          {'sync_status': 2, 'updated_at': nowMs},
           where: 'id = ?',
           whereArgs: [entityId],
         );
@@ -1098,13 +1172,15 @@ class LocalDatabaseService {
   /// Check whether an entity has any unresolved local mutations
   Future<bool> hasPendingMutation(String table, String recordId) async {
     if (kIsWeb) {
-      return (_webDb['mutation_outbox'] ?? []).any((m) =>
-          ((m['table_name'] == table || m['entity_type'] == table) &&
-              (m['record_id'] == recordId || m['entity_id'] == recordId)) &&
-          (m['status'] == 'pending' ||
-              m['status'] == 'processing' ||
-              m['status'] == 'conflict' ||
-              m['status'] == 'failed'));
+      return (_webDb['mutation_outbox'] ?? []).any(
+        (m) =>
+            ((m['table_name'] == table || m['entity_type'] == table) &&
+                (m['record_id'] == recordId || m['entity_id'] == recordId)) &&
+            (m['status'] == 'pending' ||
+                m['status'] == 'processing' ||
+                m['status'] == 'conflict' ||
+                m['status'] == 'failed'),
+      );
     }
     final db = await database;
     if (db == null) return false;
@@ -1112,7 +1188,16 @@ class LocalDatabaseService {
       'mutation_outbox',
       where:
           '(table_name = ? OR entity_type = ?) AND (record_id = ? OR entity_id = ?) AND status IN (?, ?, ?, ?)',
-      whereArgs: [table, table, recordId, recordId, 'pending', 'processing', 'conflict', 'failed'],
+      whereArgs: [
+        table,
+        table,
+        recordId,
+        recordId,
+        'pending',
+        'processing',
+        'conflict',
+        'failed',
+      ],
       limit: 1,
     );
     return results.isNotEmpty;
@@ -1178,7 +1263,7 @@ class LocalDatabaseService {
     final now = DateTime.now().millisecondsSinceEpoch;
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final mutationId = 'mut_${Random().nextInt(99999999)}_$now';
-    final effectiveIdemKey = idempotencyKey ?? 'idem_${mutationId}';
+    final effectiveIdemKey = idempotencyKey ?? 'idem_$mutationId';
 
     final data = {
       'id': mutationId,
@@ -1212,7 +1297,11 @@ class LocalDatabaseService {
 
     final db = await database;
     if (db != null) {
-      await db.insert('mutation_outbox', data, conflictAlgorithm: ConflictAlgorithm.replace);
+      await db.insert(
+        'mutation_outbox',
+        data,
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     }
     return mutationId;
   }
@@ -1224,9 +1313,11 @@ class LocalDatabaseService {
 
     if (kIsWeb) {
       pending = (_webDb['mutation_outbox'] ?? [])
-          .where((m) =>
-              m['status'] == 'pending' &&
-              ((m['next_retry'] as num?)?.toInt() ?? 0) <= now)
+          .where(
+            (m) =>
+                m['status'] == 'pending' &&
+                ((m['next_retry'] as num?)?.toInt() ?? 0) <= now,
+          )
           .toList();
     } else {
       final db = await database;
@@ -1241,8 +1332,12 @@ class LocalDatabaseService {
 
     // Sort by dependency priority: customers -> inventory -> orders -> payments -> expenses
     int getPriority(Map<String, dynamic> m) {
-      final type = (m['entity_type'] ?? m['table_name'] ?? '').toString().toLowerCase();
-      final action = (m['operation'] ?? m['action'] ?? '').toString().toLowerCase();
+      final type = (m['entity_type'] ?? m['table_name'] ?? '')
+          .toString()
+          .toLowerCase();
+      final action = (m['operation'] ?? m['action'] ?? '')
+          .toString()
+          .toLowerCase();
       if (action == 'payment') return 4;
       if (type.contains('cust')) return 1;
       if (type.contains('inv')) return 2;
@@ -1337,16 +1432,24 @@ class LocalDatabaseService {
       final list = _webDb['mutation_outbox'] ?? [];
       for (final m in list) {
         if (m['id'] == mutationId || m['client_mutation_id'] == mutationId) {
-          final attempts = ((m['attempts'] as int?) ?? (m['retry_count'] as int?) ?? 0) + 1;
+          final attempts =
+              ((m['attempts'] as int?) ?? (m['retry_count'] as int?) ?? 0) + 1;
           final maxAttempts = (m['max_attempts'] as int?) ?? 5;
           final isTerminal = terminal || attempts >= maxAttempts;
           // Exponential backoff with jitter (Phase 2, 6.4)
-          final delaySec = min(pow(2, attempts).toInt() * 3 + Random().nextInt(3), 3600);
+          final delaySec = min(
+            pow(2, attempts).toInt() * 3 + Random().nextInt(3),
+            3600,
+          );
           m['attempts'] = attempts;
           m['retry_count'] = attempts;
           m['last_error'] = error;
-          m['conflict_state'] = conflict ? 'conflict' : (m['conflict_state'] ?? 'none');
-          m['status'] = conflict ? 'conflict' : (isTerminal ? 'failed' : 'pending');
+          m['conflict_state'] = conflict
+              ? 'conflict'
+              : (m['conflict_state'] ?? 'none');
+          m['status'] = conflict
+              ? 'conflict'
+              : (isTerminal ? 'failed' : 'pending');
           m['next_retry'] = now + (delaySec * 1000);
           m['updated_at'] = nowIso;
         }
@@ -1365,10 +1468,15 @@ class LocalDatabaseService {
     if (records.isEmpty) return;
 
     final record = records.first;
-    final attempts = ((record['attempts'] as int?) ?? (record['retry_count'] as int?) ?? 0) + 1;
+    final attempts =
+        ((record['attempts'] as int?) ?? (record['retry_count'] as int?) ?? 0) +
+        1;
     final maxAttempts = (record['max_attempts'] as int?) ?? 5;
     final isTerminal = terminal || attempts >= maxAttempts;
-    final delaySec = min(pow(2, attempts).toInt() * 3 + Random().nextInt(3), 3600);
+    final delaySec = min(
+      pow(2, attempts).toInt() * 3 + Random().nextInt(3),
+      3600,
+    );
 
     await db.update(
       'mutation_outbox',
@@ -1376,7 +1484,9 @@ class LocalDatabaseService {
         'attempts': attempts,
         'retry_count': attempts,
         'last_error': error,
-        'conflict_state': conflict ? 'conflict' : (record['conflict_state'] ?? 'none'),
+        'conflict_state': conflict
+            ? 'conflict'
+            : (record['conflict_state'] ?? 'none'),
         'status': conflict ? 'conflict' : (isTerminal ? 'failed' : 'pending'),
         'next_retry': now + (delaySec * 1000),
         'updated_at': nowIso,
@@ -1390,7 +1500,9 @@ class LocalDatabaseService {
   Future<List<Map<String, dynamic>>> getFailedMutations() async {
     if (kIsWeb) {
       return (_webDb['mutation_outbox'] ?? [])
-          .where((m) => m['status'] == 'failed' || m['conflict_state'] == 'conflict')
+          .where(
+            (m) => m['status'] == 'failed' || m['conflict_state'] == 'conflict',
+          )
           .toList();
     }
     final db = await database;

@@ -1,5 +1,7 @@
 # 🔄 StitchCraft — Offline-First Architecture & Data Synchronization Audit
 
+> **Current implementation note:** The former four-table sync description is superseded by canonical backend/mobile registries, dependency priorities, transactional repository writes, server mutation idempotency, and status reporting. See [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md) for the current registry and verification boundary.
+
 ---
 
 ## 1. Offline-First Philosophy & Design Goals
@@ -126,7 +128,7 @@ In addition to table-level `sync_status` flags, high-value mutations (payments, 
   ```dart
   final tables = ['customers', 'orders', 'expenses', 'inventory'];
   ```
-- **Analysis**: The synchronization loop synchronizes **only 4 tables**.
+- **Historical analysis:** The original synchronization loop synchronized **only 4 tables**. This finding is superseded by the canonical backend/mobile sync registries and expanded dependency-aware sync implementation described in [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
 - **Omitted Entities**:
   - `measurements` — Synchronized only indirectly if embedded inside an order payload (`measurementsSnapshot`). Standalone customer measurements taken without creating an immediate order are not synced to the cloud.
   - `karigars` — Mobile karigar directory is stored in SQLite but has no dedicated push/pull sync handler in `SyncService`.
@@ -141,4 +143,3 @@ In addition to table-level `sync_status` flags, high-value mutations (payments, 
   ```
 - **Analysis**: If the Phase 1 push fails due to a network drop halfway through, the subsequent pull phase could execute `insertRecord` with `ConflictAlgorithm.replace`. If the remote server sends an older version of that record, it could theoretically overwrite the local offline edits.
 - **Remediation**: Before executing `insertRecord` during a remote pull, the local database service must verify that `localRecord['sync_status'] == 0`. If `sync_status != 0`, the local modification must be preserved and flagged as a conflict.
-

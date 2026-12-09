@@ -1,5 +1,6 @@
 /* routes/index.js */
 import { Router } from 'express';
+import { supabase } from '../config/supabase.js';
 import authRoutes from './authRoutes.js';
 import dashboardRoutes from './dashboardRoutes.js';
 import shopRoutes from './shopRoutes.js';
@@ -29,6 +30,27 @@ router.use((req, res, next) => (
 router.get('/status', (req, res) => {
   res.json({ status: "Tailor's App API is running smoothly" });
 });
+
+export const createHealthHandler = (client = supabase) => async (req, res) => {
+  const timestamp = new Date().toISOString();
+  try {
+    const { error } = await client
+      .from('app_records')
+      .select('source_id')
+      .limit(1);
+
+    if (error) {
+      return res.status(503).json({ status: 'degraded', timestamp });
+    }
+
+    return res.status(200).json({ status: 'ok', timestamp });
+  } catch {
+    return res.status(503).json({ status: 'degraded', timestamp });
+  }
+};
+
+// Lightweight keep-alive & DB connectivity check (GET + HEAD via Express)
+router.get('/health', createHealthHandler());
 
 // Mount modular sub-routes
 router.use('/auth', authRoutes);

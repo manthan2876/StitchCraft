@@ -1,5 +1,7 @@
 # 📑 StitchCraft — Comprehensive Technical Audit Index & Executive Summary
 
+> **Current implementation update:** The original audit described commit `95d43854ed9ec058a13d6c05d8a24e898fc404ce`. The repository is now documented at commit `796ebe7ec5d1a2e4c5f7525f6bc78eefadc44da`. See [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md) for verified changes, current test results, and remaining risks.
+
 ---
 
 ## 1. Audit Overview & Metadata
@@ -9,18 +11,17 @@ This technical audit and architectural evaluation was conducted by an independen
 | Audit Parameter | Specification / Result |
 |---|---|
 | **Repository URL** | `https://github.com/manthan2876/StitchCraft` |
-| **Audited Git Commit Hash** | `95d43854ed9ec058a13d6c05d8a24e898fc404ce` |
+| **Current Documentation Commit Hash** | `796ebe7ec5d1a2e4c5f7525f6bc78eefadc44da4` |
+| **Previous Audit Baseline** | `95d43854ed9ec058a13d6c05d8a24e898fc404ce` |
 | **Branch** | `main` |
 | **Audited Applications** | 3 Applications: `stitchcraft-backend`, `stitchcraft-frontend`, `stitchcraft-mobile` |
 | **Database Systems** | Supabase PostgreSQL 15+ (`app_records` JSONB + relational) & Local Encrypted SQLite (`sqflite_sqlcipher`) |
-| **Total API Endpoints Discovered** | **70 Endpoints** across 15 router modules |
-| **Total Database Entities Audited** | **15 Cloud Collections** & **13 Local SQLite Tables** |
-| **Total Features Audited** | **25 Distinct Capabilities** across 11 operational domains |
-| **Backend Test Execution** | `npm test` → **57 Passed, 0 Failed** across 18 suites (435ms) |
-| **Frontend Test Execution** | `npm test` → **18 Passed, 0 Failed** across 11 suites (160ms) |
-| **Frontend Linter Check** | `npm run lint` → **0 Errors, 14 Warnings** |
-| **Frontend Production Build** | `npm run build` → **Compiled successfully** in 884ms |
-| **Mobile Verification** | Standalone Dart SDK 3.13.7 verified; Flutter CLI executed on GitHub Actions CI |
+| **API Surface** | Modular routers for auth, shops, customers, orders, deliveries, ledger, notifications, karigars, machines, inventory, staff, uploads, repairs, sync, and reports |
+| **Database Architecture** | `app_records` plus staged relational tables, sync mutation ledger, inventory movement ledger, shop memberships, and encrypted local SQLite |
+| **Backend Test Execution** | `npm test` → **150 Passed, 0 Failed** across 55 suites |
+| **Frontend Test Execution** | `npm test` → **31 Passed, 0 Failed** across 15 suites |
+| **Frontend Production Build** | `npm run build` → **Passed** |
+| **Mobile Verification** | `flutter analyze` → **34 issues**, including compile errors in `deliveries_screen.dart`; mobile checks are not passing |
 
 ---
 
@@ -32,17 +33,18 @@ All audit documentation deliverables have been generated and structured inside [
 |---|---|---|
 | **[1. PROJECT_OVERVIEW.md](./PROJECT_OVERVIEW.md)** | Business Problem Statement & User Personas | Indian bespoke tailoring context, real-world pain points, user personas (Masterji, Manager, Staff, Karigar, Customer), role-permission matrix, functional & non-functional baseline. |
 | **[2. SYSTEM_ARCHITECTURE.md](./SYSTEM_ARCHITECTURE.md)** | System Architecture & Component Design | Multi-tier architecture topology, technology stack matrix, component decomposition, and 5 Mermaid architectural sequence & data-flow diagrams. |
-| **[3. DATABASE_ARCHITECTURE.md](./DATABASE_ARCHITECTURE.md)** | Database Design, Schema & Data Dictionary | Complete 15-entity data dictionary, Mermaid Entity Relationship Diagram (ERD), JSONB adapter analysis, SQLite on-device schema, SQLCipher AES encryption, and relational cutover strategy. |
-| **[4. API_REFERENCE.md](./API_REFERENCE.md)** | Complete API Catalog & Security Audit | 70 discovered endpoints cataloged with HTTP methods, auth guards, validation schemas, controllers, and frontend route mapping. Multi-tier rate limiting and security findings. |
+| **[3. DATABASE_ARCHITECTURE.md](./DATABASE_ARCHITECTURE.md)** | Database Design, Schema & Data Dictionary | Hybrid document/relational model, SQLCipher local storage, sync mutation and inventory movement ledgers, indexes, constraints, and staged relational cutover. |
+| **[4. API_REFERENCE.md](./API_REFERENCE.md)** | API Catalog & Security Audit | Modular endpoint catalog including synchronization, inventory reconciliation, karigar wages, reports, payment proof, and media authorization. |
 | **[5. FEATURE_IMPLEMENTATION.md](./FEATURE_IMPLEMENTATION.md)** | Feature & Functionality Inventory | Deep code-level trace across 11 functional modules: Auth, Customers, Measurements, Orders (8 stages), Inventory & Astar auto-deduction, Payments, Khata/Udhar, Public Invoices, WhatsApp engine, and Localization. |
-| **[6. USER_FLOWS.md](./USER_FLOWS.md)** | End-to-End User Journeys | 8 comprehensive user journeys with step-by-step walkthroughs, decision trees, offline behavior, and Mermaid flowcharts (Onboarding, Order Wizard, Udhar recovery, Credit delivery, Guest invoices). |
+| **[6. USER_FLOWS.md](./USER_FLOWS.md)** | End-to-End User Journeys | Core onboarding, order, Udhar, delivery, invoice, synchronization, reporting, garment-template, and karigar workflows with verified/partial status. |
 | **[7. INTEGRATIONS_AND_DEPLOYMENT.md](./INTEGRATIONS_AND_DEPLOYMENT.md)** | Integrations, Config & Deployment | Technical specs for Supabase (Auth, Postgres, Storage), Firebase FCM, WhatsApp deep links, UPI VPA protocol, complete environment variable reference, Render/Vercel specs, and CI/CD pipelines. |
 | **[8. SECURITY_AND_DATA_INTEGRITY_AUDIT.md](./SECURITY_AND_DATA_INTEGRITY_AUDIT.md)** | Security, Privacy & Financial Integrity | Threat model, multi-tenant scoping (`shopId`), public invoice hardening (`P0-01`), rate limiting, immutable transaction math, refund handling, and vulnerability matrix. |
-| **[9. OFFLINE_SYNC_ARCHITECTURE.md](./OFFLINE_SYNC_ARCHITECTURE.md)** | Offline Persistence & Synchronization | Local SQLite schema, SQLCipher AES key management, `mutation_outbox` queuing, 15-min background sync worker, push/pull phases, conflict resolution, and data loss risk analysis. |
-| **[10. TESTING_AND_CODE_QUALITY.md](./TESTING_AND_CODE_QUALITY.md)** | Testing Strategy & Static Code Quality | Verification results of backend (57 tests) and frontend (18 tests), suite breakdowns, static linter warnings analysis, and mock vs. live integration test gap analysis. |
-| **[11. PROJECT_GAP_ANALYSIS.md](./PROJECT_GAP_ANALYSIS.md)** | Gap Analysis & Defect Inventory | Comprehensive implementation matrix, prioritized defect log (P0 to P3), missing mobile machine screens, single-role bottlenecks, and verified code evidence. |
+| **[9. OFFLINE_SYNC_ARCHITECTURE.md](./OFFLINE_SYNC_ARCHITECTURE.md)** | Offline Persistence & Synchronization | SQLCipher storage, transactional outbox, server idempotency, canonical entity registries, dependency ordering, conflict policies, and current mobile verification status. |
+| **[10. TESTING_AND_CODE_QUALITY.md](./TESTING_AND_CODE_QUALITY.md)** | Testing Strategy & Static Code Quality | Current backend/frontend execution results, mobile analyzer failures, phase regression suites, and remaining live-database/load-test gaps. |
+| **[11. PROJECT_GAP_ANALYSIS.md](./PROJECT_GAP_ANALYSIS.md)** | Gap Analysis & Defect Inventory | Historical defect matrix reconciled against implemented phases, remaining mobile/build, migration verification, and external-outcome risks. |
 | **[12. PROJECT_IMPROVEMENT_ROADMAP.md](./PROJECT_IMPROVEMENT_ROADMAP.md)** | Technical Improvement Roadmap | 5 shippable remediation milestones covering sync pull overwrite prevention, full entity synchronization, relational SQL cutover, mobile machines UI, ESLint cleanup, and real-shop pilot plan. |
 | **[13. AUDIT_INDEX.md](./AUDIT_INDEX.md)** | Audit Index & Executive Summary | Master executive summary, audit scope, verified execution results, and limitations. |
+| **[14. CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md)** | Current Implementation Status | Source-synchronized changes since the previous audit, current verification results, and remaining risks. |
 
 ---
 
@@ -68,4 +70,3 @@ All audit documentation deliverables have been generated and structured inside [
 1. **Host Environment Flutter Tooling**: The local audit environment contains the standalone Dart SDK (`v3.13.7`), but does not have the Flutter SDK binary in `$PATH`. Flutter static analysis and widget test execution were verified through the GitHub Actions CI pipeline configuration ([`.github/workflows/ci.yml`](file:///home/manthan/Projects/StitchCraft/.github/workflows/ci.yml)), which uses `subosito/flutter-action@v2`.
 2. **Physical Hardware Integrations**: Real-world hardware behaviors—including live Bluetooth ESC/POS thermal receipt printing, physical Android Doze mode battery throttling during multi-day background sync, and microphone speech-to-text accuracy in noisy workshop environments—require physical device pilot testing.
 3. **Supabase Live Service Integration**: Automated unit tests execute using in-memory model simulators and mocked Supabase clients. Live database roundtrips, PostgREST connection pooling, and live storage uploads require active cloud Supabase credentials.
-

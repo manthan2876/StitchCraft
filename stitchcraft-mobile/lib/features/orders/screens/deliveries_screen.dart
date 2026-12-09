@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
@@ -7,14 +6,10 @@ import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/widgets/state_views.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
-import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/core/widgets/record_payment_sheet.dart';
 import 'package:stitchcraft/core/services/notification_service.dart';
-import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/repositories/order_repository.dart';
-import 'package:uuid/uuid.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DeliveriesScreen extends StatefulWidget {
@@ -26,7 +21,6 @@ class DeliveriesScreen extends StatefulWidget {
 
 class _DeliveriesScreenState extends State<DeliveriesScreen> {
   final _localDb = LocalDatabaseService();
-  final _authService = AuthService();
 
   bool _isLoading = true;
   String _filter = 'today'; // 'today', 'late', 'unpaid', 'all'
@@ -87,13 +81,17 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
       }).toList();
     } else if (_filter == 'unpaid') {
       result = result.where((o) {
-        final bool isPartnerJob = o['isPartnerJob'] == true ||
+        final bool isPartnerJob =
+            o['isPartnerJob'] == true ||
             o['isOutsourcedToMe'] == true ||
-            (o['origin_shop_name'] != null && o['origin_shop_name'].toString().isNotEmpty) ||
-            (o['delegation_status'] == 'assigned' && o['origin_shop_name'] != null);
+            (o['origin_shop_name'] != null &&
+                o['origin_shop_name'].toString().isNotEmpty) ||
+            (o['delegation_status'] == 'assigned' &&
+                o['origin_shop_name'] != null);
         if (isPartnerJob) return false;
 
-        final total = (o['total_amount'] as num?)?.toDouble() ??
+        final total =
+            (o['total_amount'] as num?)?.toDouble() ??
             (o['price'] as num?)?.toDouble() ??
             0.0;
         final advance = (o['advance_amount'] as num?)?.toDouble() ?? 0.0;
@@ -112,26 +110,28 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
 
   Future<void> _confirmAndDeliver(Map<String, dynamic> order) async {
     final orderId = (order['id'] ?? order['_id'] ?? '').toString();
-    final total = (order['total_amount'] as num?)?.toDouble() ??
+    final total =
+        (order['total_amount'] as num?)?.toDouble() ??
         (order['price'] as num?)?.toDouble() ??
         0.0;
     final advance = (order['advance_amount'] as num?)?.toDouble() ?? 0.0;
     final balance = (total - advance).clamp(0.0, double.infinity);
 
-    if (balance > 0) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     String? creditReason;
     if (balance > 0.01) {
-      final reasonController = TextEditingController(text: 'Customer promised to settle by next visit');
+      final reasonController = TextEditingController(
+        text: 'Customer promised to settle by next visit',
+      );
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Row(
             children: [
-              const Icon(Icons.warning_amber_rounded, color: AppTheme.warmAmber, size: 28),
+              const Icon(
+                Icons.warning_amber_rounded,
+                color: AppTheme.warmAmber,
+                size: 28,
+              ),
               const SizedBox(width: 8),
               Text(context.loc.deliver_unpaid_warning),
             ],
@@ -170,16 +170,23 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
                 creditReason = reasonController.text.trim();
                 Navigator.pop(ctx, true);
               },
-              child: const Text('Confirm Delivery on Credit', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: const Text(
+                'Confirm Delivery on Credit',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
           ],
         ),
       );
       if (confirmed != true || creditReason == null || creditReason!.isEmpty) {
-        if (mounted && confirmed == true && (creditReason == null || creditReason!.isEmpty)) {
+        if (mounted &&
+            confirmed == true &&
+            (creditReason == null || creditReason!.isEmpty)) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('A reason is required to approve delivery on credit (Udhar).'),
+              content: Text(
+                'A reason is required to approve delivery on credit (Udhar).',
+              ),
               backgroundColor: AppTheme.warmAmber,
             ),
           );
@@ -220,7 +227,10 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
     }
   }
 
-  Future<void> _recordPayment(Map<String, dynamic> order, double balance) async {
+  Future<void> _recordPayment(
+    Map<String, dynamic> order,
+    double balance,
+  ) async {
     final orderId = (order['id'] ?? order['_id'] ?? '').toString();
     final customerName = order['customer_name']?.toString() ?? 'Customer';
 
@@ -231,10 +241,8 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => RecordPaymentSheet(
-        customerName: customerName,
-        balance: balance,
-      ),
+      builder: (ctx) =>
+          RecordPaymentSheet(customerName: customerName, balance: balance),
     );
 
     if (result == null || result.amount <= 0) return;
@@ -252,7 +260,9 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Payment of ${CurrencyUtils.formatINR(result.amount)} recorded!'),
+          content: Text(
+            'Payment of ${CurrencyUtils.formatINR(result.amount)} recorded!',
+          ),
           backgroundColor: AppTheme.trustGreen,
         ),
       );
@@ -291,127 +301,170 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
             child: _isLoading
                 ? const LoadingView()
                 : _filteredOrders.isEmpty
-                    ? EmptyStateView(
-                        icon: Icons.local_shipping_outlined,
-                        title: 'No pending deliveries',
-                        subtitle: 'All orders matching this filter have been processed.',
-                      )
-                    : RefreshIndicator(
-                        onRefresh: _loadDeliveries,
-                        color: AppTheme.brandPurple,
-                        child: ListView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          itemCount: _filteredOrders.length,
-                          itemBuilder: (context, index) {
-                            final order = _filteredOrders[index];
-                            final id = (order['id'] ?? order['_id'] ?? '').toString();
-                            final displayId = id.length > 8 ? id.substring(0, 8) : id;
-                            final bool isPartnerJob = order['isPartnerJob'] == true ||
-                                order['isOutsourcedToMe'] == true ||
-                                (order['origin_shop_name'] != null && order['origin_shop_name'].toString().isNotEmpty) ||
-                                (order['delegation_status'] == 'assigned' && order['origin_shop_name'] != null);
-                            final customer = isPartnerJob && order['origin_shop_name'] != null
-                                ? '${order['origin_shop_name']} (Outsourced)'
-                                : (order['customer_name'] ?? 'Customer').toString();
-                            final garment = (order['garment_type'] ?? 'Garment').toString();
-                            final total = (order['total_amount'] as num?)?.toDouble() ??
-                                (order['price'] as num?)?.toDouble() ??
-                                0.0;
-                            final advance = (order['advance_amount'] as num?)?.toDouble() ?? 0.0;
-                            final balance = (total - advance).clamp(0.0, double.infinity);
-                            final dueDate = _parseDate(order['due_date']);
-                            final dueStr = dueDate == null ? '' : 'Due: ${dueDate.day}/${dueDate.month}';
+                ? EmptyStateView(
+                    icon: Icons.local_shipping_outlined,
+                    title: 'No pending deliveries',
+                    subtitle:
+                        'All orders matching this filter have been processed.',
+                  )
+                : RefreshIndicator(
+                    onRefresh: _loadDeliveries,
+                    color: AppTheme.brandPurple,
+                    child: ListView.builder(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      itemCount: _filteredOrders.length,
+                      itemBuilder: (context, index) {
+                        final order = _filteredOrders[index];
+                        final id = (order['id'] ?? order['_id'] ?? '')
+                            .toString();
+                        final displayId = id.length > 8
+                            ? id.substring(0, 8)
+                            : id;
+                        final bool isPartnerJob =
+                            order['isPartnerJob'] == true ||
+                            order['isOutsourcedToMe'] == true ||
+                            (order['origin_shop_name'] != null &&
+                                order['origin_shop_name']
+                                    .toString()
+                                    .isNotEmpty) ||
+                            (order['delegation_status'] == 'assigned' &&
+                                order['origin_shop_name'] != null);
+                        final customer =
+                            isPartnerJob && order['origin_shop_name'] != null
+                            ? '${order['origin_shop_name']} (Outsourced)'
+                            : (order['customer_name'] ?? 'Customer').toString();
+                        final garment = (order['garment_type'] ?? 'Garment')
+                            .toString();
+                        final total =
+                            (order['total_amount'] as num?)?.toDouble() ??
+                            (order['price'] as num?)?.toDouble() ??
+                            0.0;
+                        final advance =
+                            (order['advance_amount'] as num?)?.toDouble() ??
+                            0.0;
+                        final balance = (total - advance).clamp(
+                          0.0,
+                          double.infinity,
+                        );
+                        final dueDate = _parseDate(order['due_date']);
+                        final dueStr = dueDate == null
+                            ? ''
+                            : 'Due: ${dueDate.day}/${dueDate.month}';
 
-                            return NeoCard(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                        return NeoCard(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          '$customer • $garment',
-                                          style: theme.textTheme.titleMedium?.copyWith(
+                                  Expanded(
+                                    child: Text(
+                                      '$customer • $garment',
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
                                             fontWeight: FontWeight.bold,
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      const StatusBadge(status: 'Ready', compact: true),
-                                    ],
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                  const SizedBox(height: 6),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Order #$displayId ${dueStr.isNotEmpty ? '• $dueStr' : ''}',
-                                          style: const TextStyle(color: AppTheme.darkGrey, fontSize: 13),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        balance > 0
-                                            ? 'Balance: ${CurrencyUtils.formatINR(balance)}'
-                                            : 'Fully Paid',
-                                        style: TextStyle(
-                                          color: balance > 0 ? AppTheme.alertRed : AppTheme.trustGreen,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 14),
-                                  Row(
-                                    children: [
-                                      if (balance > 0 && !isPartnerJob) ...[
-                                        Expanded(
-                                          child: OutlinedButton(
-                                            style: OutlinedButton.styleFrom(
-                                              minimumSize: const Size(0, 46),
-                                              shape: RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.circular(12),
-                                              ),
-                                            ),
-                                            onPressed: () => _recordPayment(order, balance),
-                                            child: const Text('Record Payment'),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                      ],
-                                      Expanded(
-                                        child: ElevatedButton.icon(
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: AppTheme.trustGreen,
-                                            foregroundColor: Colors.white,
-                                            minimumSize: const Size(0, 46),
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(12),
-                                            ),
-                                          ),
-                                          onPressed: () => _confirmAndDeliver(order),
-                                          icon: const Icon(Icons.task_alt, size: 18),
-                                          label: Text(
-                                            isPartnerJob ? 'Handover' : 'Deliver',
-                                            style: const TextStyle(fontWeight: FontWeight.bold),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                  const StatusBadge(
+                                    status: 'Ready',
+                                    compact: true,
                                   ),
                                 ],
                               ),
-                            );
-                          },
-                        ),
-                      ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Order #$displayId ${dueStr.isNotEmpty ? '• $dueStr' : ''}',
+                                      style: const TextStyle(
+                                        color: AppTheme.darkGrey,
+                                        fontSize: 13,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    balance > 0
+                                        ? 'Balance: ${CurrencyUtils.formatINR(balance)}'
+                                        : 'Fully Paid',
+                                    style: TextStyle(
+                                      color: balance > 0
+                                          ? AppTheme.alertRed
+                                          : AppTheme.trustGreen,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  if (balance > 0 && !isPartnerJob) ...[
+                                    Expanded(
+                                      child: OutlinedButton(
+                                        style: OutlinedButton.styleFrom(
+                                          minimumSize: const Size(0, 46),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                        ),
+                                        onPressed: () =>
+                                            _recordPayment(order, balance),
+                                        child: const Text('Record Payment'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                  ],
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppTheme.trustGreen,
+                                        foregroundColor: Colors.white,
+                                        minimumSize: const Size(0, 46),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            12,
+                                          ),
+                                        ),
+                                      ),
+                                      onPressed: () =>
+                                          _confirmAndDeliver(order),
+                                      icon: const Icon(
+                                        Icons.task_alt,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        isPartnerJob ? 'Handover' : 'Deliver',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),
@@ -437,4 +490,3 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
     );
   }
 }
-

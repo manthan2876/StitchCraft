@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
+import { isServiceRoleKey } from './env.js';
+
 dotenv.config();
 
 const isTest = process.env.NODE_ENV === 'test' ||
@@ -12,18 +14,6 @@ const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || (isTest ? 'placehol
 if (!supabaseUrl || !supabaseKey) {
   throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required');
 }
-
-const isServiceRoleKey = (key) => {
-  if (key.startsWith('sb_secret_')) return true;
-  if (!key.startsWith('eyJ')) return false;
-
-  try {
-    const payload = JSON.parse(Buffer.from(key.split('.')[1], 'base64url').toString('utf8'));
-    return payload.role === 'service_role';
-  } catch {
-    return false;
-  }
-};
 
 if (!isTest && !isServiceRoleKey(supabaseKey)) {
   throw new Error(

@@ -1,6 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
+import { pathToFileURL } from 'node:url';
 import connectDB from './config/db.js';
 import corsMiddleware from './config/cors.js';
 import apiRouter from './routes/index.js';
@@ -19,7 +20,15 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 app.use(corsMiddleware);
-app.use(express.json());
+
+const defaultJsonParser = express.json({ limit: '256kb' });
+const importJsonParser = express.json({ limit: '2mb' });
+app.use((req, res, next) => (
+  req.path.startsWith('/api/auth/account/')
+    ? importJsonParser(req, res, next)
+    : defaultJsonParser(req, res, next)
+));
+
 app.use('/api', apiLimiter);
 
 // API Routes
@@ -30,16 +39,35 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 
-const startServer = async () => {
-  await connectDB();
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+export const startServer = async () => {
+  const config = await connectDB();
+  const listenPort = config?.port || PORT;
+  const server = app.listen(listenPort, '0.0.0.0', () => {
+    console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${listenPort}`);
   });
+
+  const shutdown = (signal) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => {
+      process.exit(1);
+    }, 10000).unref();
+  };
+
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+
+  return server;
 };
 
-startServer().catch((error) => {
-  console.error(`Server startup failed: ${error.message}`);
-  process.exitCode = 1;
-});
+const isMainModule = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMainModule) {
+  startServer().catch((error) => {
+    console.error(`Server startup failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}
 
 export default app;

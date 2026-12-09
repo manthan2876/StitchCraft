@@ -42,6 +42,8 @@ export const OrderDetails = () => {
     noteLoading,
     noteError,
     handleAddNote,
+    fetchError,
+    refetchOrder,
   } = useOrderDetails();
 
   // Translation helper with fallback
@@ -55,13 +57,25 @@ export const OrderDetails = () => {
   }
 
   if (!order) {
+    const isForbidden = fetchError?.toLowerCase().includes('forbidden') || fetchError?.toLowerCase().includes('karigar');
     return (
       <Card className="flex flex-col items-center justify-center py-12 text-center gap-4">
-        <h4 className="text-sm font-bold text-text-main">{tf('recordNotFound', 'Record Not Found')}</h4>
-        <p className="text-xs text-text-muted font-semibold">{tf('orderNotFoundDesc', 'Order details could not be found.')}</p>
-        <button onClick={() => navigate('/orders')} className="btn-tactile cursor-pointer">
-          <span className="text-white-forced">{tf('backToRegistry', 'Back to Registry')}</span>
-        </button>
+        <h4 className="text-sm font-bold text-text-main">
+          {isForbidden ? (tf('accessDenied', 'Access Denied')) : tf('recordNotFound', 'Record Not Found')}
+        </h4>
+        <p className="text-xs text-text-muted font-semibold max-w-md">
+          {fetchError || tf('orderNotFoundDesc', 'Order details could not be found.')}
+        </p>
+        <div className="flex items-center gap-2">
+          {refetchOrder && (
+            <button onClick={refetchOrder} className="px-4 py-2 rounded-xl text-xs font-bold border border-border-subtle bg-bg-card hover:bg-bg-hover text-text-main cursor-pointer transition-all">
+              <span>{tf('retry', 'Retry')}</span>
+            </button>
+          )}
+          <button onClick={() => navigate('/orders')} className="btn-tactile cursor-pointer">
+            <span className="text-white-forced">{tf('backToRegistry', 'Back to Registry')}</span>
+          </button>
+        </div>
       </Card>
     );
   }

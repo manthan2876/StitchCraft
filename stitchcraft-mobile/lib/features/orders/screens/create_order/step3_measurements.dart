@@ -34,18 +34,27 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
         backgroundColor: theme.cardTheme.color,
         title: Text(
           'Select Photo Source',
-          style: TextStyle(color: theme.colorScheme.onSurface, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            color: theme.colorScheme.onSurface,
+            fontWeight: FontWeight.bold,
+          ),
         ),
         actions: [
           TextButton.icon(
             onPressed: () => Navigator.pop(context, ImageSource.camera),
             icon: const Icon(Icons.camera_alt, color: AppTheme.brandPurple),
-            label: Text('Camera', style: TextStyle(color: theme.colorScheme.onSurface)),
+            label: Text(
+              'Camera',
+              style: TextStyle(color: theme.colorScheme.onSurface),
+            ),
           ),
           TextButton.icon(
             onPressed: () => Navigator.pop(context, ImageSource.gallery),
             icon: const Icon(Icons.photo_library, color: AppTheme.brandPurple),
-            label: Text('Gallery', style: TextStyle(color: theme.colorScheme.onSurface)),
+            label: Text(
+              'Gallery',
+              style: TextStyle(color: theme.colorScheme.onSurface),
+            ),
           ),
         ],
       ),
@@ -78,10 +87,28 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
     final garment =
         _wizardData?['garmentType']?.toString().toLowerCase() ?? 'shirt';
     if (garment.contains('blouse')) {
-      _fields = ['Length', 'Chest', 'Waist', 'Shoulder', 'Sleeve', 'Front Neck', 'Back Neck'];
+      _fields = [
+        'Length',
+        'Chest',
+        'Waist',
+        'Shoulder',
+        'Sleeve',
+        'Front Neck',
+        'Back Neck',
+      ];
     } else if (garment.contains('kurti') || garment.contains('kameez')) {
-      _fields = ['Length', 'Chest', 'Waist', 'Hip', 'Shoulder', 'Sleeve', 'Armhole'];
-    } else if (garment.contains('salwar') || garment.contains('chudidar') || garment.contains('palazzo')) {
+      _fields = [
+        'Length',
+        'Chest',
+        'Waist',
+        'Hip',
+        'Shoulder',
+        'Sleeve',
+        'Armhole',
+      ];
+    } else if (garment.contains('salwar') ||
+        garment.contains('chudidar') ||
+        garment.contains('palazzo')) {
       _fields = ['Length', 'Waist', 'Hip', 'Thigh', 'Knee', 'Bottom'];
     } else if (garment.contains('lehenga') || garment.contains('skirt')) {
       _fields = ['Length', 'Waist', 'Hip', 'Flare'];
@@ -107,7 +134,10 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
         sourceMap = raw[cleanKey] as Map;
       } else if (cleanKey.contains('shirt') && raw['shirt'] is Map) {
         sourceMap = raw['shirt'] as Map;
-      } else if ((cleanKey.contains('pant') || cleanKey.contains('salwar') || cleanKey.contains('trouser')) && raw['pant'] is Map) {
+      } else if ((cleanKey.contains('pant') ||
+              cleanKey.contains('salwar') ||
+              cleanKey.contains('trouser')) &&
+          raw['pant'] is Map) {
         sourceMap = raw['pant'] as Map;
       } else if (cleanKey.contains('blouse') && raw['blouse'] is Map) {
         sourceMap = raw['blouse'] as Map;
@@ -116,7 +146,8 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
       } else {
         // Search inside submaps
         for (final entry in raw.entries) {
-          if (entry.value is Map && cleanKey.contains(entry.key.toString().toLowerCase())) {
+          if (entry.value is Map &&
+              cleanKey.contains(entry.key.toString().toLowerCase())) {
             sourceMap = entry.value as Map;
             break;
           }
@@ -125,7 +156,10 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
       }
 
       sourceMap.forEach((k, v) {
-        final normK = k.toString().replaceAll(RegExp(r'[\s\-_]'), '').toLowerCase();
+        final normK = k
+            .toString()
+            .replaceAll(RegExp(r'[\s\-_]'), '')
+            .toLowerCase();
         final fieldKey = _fields.firstWhere(
           (f) => f.replaceAll(RegExp(r'[\s\-_]'), '').toLowerCase() == normK,
           orElse: () => '',
@@ -185,6 +219,24 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
     return double.tryParse(normalized);
   }
 
+  String _canonicalFieldKey(String garment, String field) {
+    final normalizedGarment = garment.replaceAll(RegExp(r'[\s\-_]'), '');
+    final normalizedField = field.toLowerCase();
+    if (normalizedField == 'hip') return 'hips';
+    if (normalizedField == 'sleeve') {
+      return normalizedGarment.contains('blouse') ||
+              normalizedGarment.contains('kurti') ||
+              normalizedGarment.contains('kameez') ||
+              normalizedGarment.contains('suit') ||
+              normalizedGarment.contains('safari')
+          ? 'sleeveLength'
+          : 'sleeve';
+    }
+    if (normalizedField == 'collar') return 'collar';
+    if (normalizedField == 'neck') return 'neck';
+    return normalizedField;
+  }
+
   void _onNext() {
     if (_wizardData == null) return;
 
@@ -203,9 +255,9 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
           return;
         }
 
-        String key = f.toLowerCase();
-        if (key == 'hip') key = 'hips';
-        if (key == 'sleeve') key = 'sleeves';
+        final garment =
+            _wizardData?['garmentType']?.toString().toLowerCase() ?? 'shirt';
+        final key = _canonicalFieldKey(garment, f);
         values[key] = val;
       }
 
@@ -216,6 +268,20 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
         structured['shirt'] = values;
       } else if (garment.contains('pant') || garment.contains('trouser')) {
         structured['pant'] = values;
+      } else if (garment.contains('blouse')) {
+        structured['blouse'] = values;
+      } else if (garment.contains('kurti') || garment.contains('kameez')) {
+        structured['kurti'] = values;
+      } else if (garment.contains('salwar') ||
+          garment.contains('chudidar') ||
+          garment.contains('palazzo')) {
+        structured['salwar'] = values;
+      } else if (garment.contains('suit') ||
+          garment.contains('safari') ||
+          garment.contains('blazer')) {
+        structured['suit'] = values;
+      } else if (garment.contains('lehenga') || garment.contains('skirt')) {
+        structured['lehenga'] = values;
       } else {
         structured['others'] = values.entries
             .map((e) => '${e.key}: ${e.value}')
@@ -270,7 +336,9 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                   decoration: BoxDecoration(
                     color: theme.cardTheme.color,
                     borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.3)),
+                    border: Border.all(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.3),
+                    ),
                   ),
                   child: Row(
                     children: [
@@ -297,7 +365,10 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                           value: 'in',
                           label: Text(
                             'Inches (in)',
-                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
                           ),
                           icon: Icon(Icons.straighten, size: 16),
                         ),
@@ -305,7 +376,10 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                           value: 'cm',
                           label: Text(
                             'Centimeters (cm)',
-                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
                           ),
                           icon: Icon(Icons.square_foot, size: 16),
                         ),
@@ -323,14 +397,23 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                       child: Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
                             decoration: BoxDecoration(
-                              color: AppTheme.brandPurple.withValues(alpha: 0.1),
+                              color: AppTheme.brandPurple.withValues(
+                                alpha: 0.1,
+                              ),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: const Row(
                               children: [
-                                Icon(Icons.add, size: 14, color: AppTheme.brandPurple),
+                                Icon(
+                                  Icons.add,
+                                  size: 14,
+                                  color: AppTheme.brandPurple,
+                                ),
                                 SizedBox(width: 3),
                                 Text(
                                   'Fraction:',
@@ -344,15 +427,26 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          ...['1/8', '1/4', '3/8', '1/2', '5/8', '3/4', '7/8'].map((fraction) {
+                          ...[
+                            '1/8',
+                            '1/4',
+                            '3/8',
+                            '1/2',
+                            '5/8',
+                            '3/4',
+                            '7/8',
+                          ].map((fraction) {
                             return Padding(
                               padding: const EdgeInsets.only(right: 6),
                               child: ActionChip(
                                 visualDensity: VisualDensity.compact,
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
                                 backgroundColor: theme.cardTheme.color,
                                 side: BorderSide(
-                                  color: AppTheme.brandPurple.withValues(alpha: 0.3),
+                                  color: AppTheme.brandPurple.withValues(
+                                    alpha: 0.3,
+                                  ),
                                   width: 1,
                                 ),
                                 label: Text(
@@ -363,8 +457,12 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                                     color: theme.colorScheme.onSurface,
                                   ),
                                 ),
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-                                onPressed: () => _applyFractionToActiveField(fraction),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 0,
+                                ),
+                                onPressed: () =>
+                                    _applyFractionToActiveField(fraction),
                               ),
                             );
                           }),
@@ -380,7 +478,10 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
           Expanded(
             child: _isBodyMeasurement
                 ? ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     itemCount: _fields.length,
                     itemBuilder: (context, index) {
                       final f = _fields[index];
@@ -400,7 +501,9 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                           child: VoiceTextField(
                             label: '$f ($_unit)',
                             controller: _controllers[f]!,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
                             hint: 'Enter $f measurement (e.g. 34 1/2)',
                             onChanged: (_) {
                               if (_activeField != f) {
@@ -436,7 +539,11 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                               decoration: BoxDecoration(
                                 color: theme.cardTheme.color,
                                 borderRadius: BorderRadius.circular(16),
-                                border: Border.all(color: theme.colorScheme.outline.withValues(alpha: 0.3)),
+                                border: Border.all(
+                                  color: theme.colorScheme.outline.withValues(
+                                    alpha: 0.3,
+                                  ),
+                                ),
                               ),
                               child: _samplePhotoPath != null
                                   ? ClipRRect(
@@ -452,7 +559,8 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                                             ),
                                     )
                                   : Column(
-                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
                                       children: [
                                         const Icon(
                                           Icons.camera_alt_outlined,
@@ -463,7 +571,9 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                                         Text(
                                           'Tap to Take or Upload Photo',
                                           style: TextStyle(
-                                            color: theme.colorScheme.onSurfaceVariant,
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
                                             fontWeight: FontWeight.w500,
                                           ),
                                         ),
@@ -481,7 +591,10 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
                               ),
                               label: const Text(
                                 'Change Photo',
-                                style: TextStyle(color: AppTheme.brandPurple, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                  color: AppTheme.brandPurple,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ],

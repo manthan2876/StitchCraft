@@ -1,5 +1,7 @@
 # 🏛️ StitchCraft — System Architecture Specification
 
+> **Current implementation note:** The architecture now includes centralized permission/serialization services, sync registries, financial/inventory domain services, query metrics, and an additive relational scalability migration. See [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md) before relying on older component counts or cutover statements.
+
 ---
 
 ## 1. High-Level Architecture Topology
@@ -22,7 +24,7 @@ graph TB
     end
 
     subgraph BackendAPI["Backend Core (Express 5 / Node.js 22)"]
-        Routes["Modular Routers (15 Routers / 70 Endpoints)"]
+        Routes["Modular Routers (15 Domain Areas; endpoint catalog is source-synchronized)"]
         Controllers["Controllers (15 Domain Controllers)"]
         Services["Domain Services (Order, Ledger, Customer, Notification, Account)"]
         ModelAdapter["SupabaseModel Document Adapter (config/supabaseModel.js)"]
@@ -293,4 +295,3 @@ sequenceDiagram
 | | Object Storage | Supabase Storage | Encrypted image storage (signed URLs) |
 | **Hosting** | Web Deployment | Vercel | Global CDN edge hosting |
 | | API Deployment | Render Web Service | Node.js container hosting |
-

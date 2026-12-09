@@ -54,7 +54,7 @@ cd stitchcraft-backend
 npm ci
 cp .env.example .env
 npm run dev     # Starts server on http://localhost:5000
-npm test        # Runs 57 automated tests across 18 test suites
+npm test        # Runs automated backend test suites
 ```
 
 ### 2. Web Dashboard (`stitchcraft-frontend`)
@@ -64,7 +64,7 @@ cd stitchcraft-frontend
 npm ci
 cp .env.example .env
 npm run dev     # Starts Vite dev server on http://localhost:5173
-npm test        # Runs 18 validation and formatter unit tests
+npm test        # Runs validation, formatter, and deployment unit tests
 npm run build   # Validates production build
 ```
 
@@ -72,10 +72,10 @@ npm run build   # Validates production build
 
 ```bash
 cd stitchcraft-mobile
-cp .env.example .env
+cp env/env.example.json env/dev.json
 cp lib/firebase_options.dart.example lib/firebase_options.dart
 flutter pub get
-flutter run     # Launches on connected emulator or device
+flutter run --dart-define-from-file=env/dev.json
 flutter test    # Runs unit and widget tests
 ```
 
@@ -86,12 +86,12 @@ flutter test    # Runs unit and widget tests
 All pull requests run automated CI workflows defined in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml). Run these commands locally before submitting:
 
 ```bash
-# 1. Backend verification (syntax check + 57 automated tests across 18 suites)
+# 1. Backend verification (syntax check + automated test suites)
 cd stitchcraft-backend
 find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check
 npm test
 
-# 2. Frontend verification (ESLint + 18 unit tests + production build)
+# 2. Frontend verification (ESLint + unit tests + production build)
 cd ../stitchcraft-frontend
 npm run lint
 npm test

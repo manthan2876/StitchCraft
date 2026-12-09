@@ -236,29 +236,26 @@ class AuthService {
         throw Exception('Email and password cannot be empty');
       }
 
-      // 1. Authenticate with Supabase Auth
-      final sbResponse = await Supabase.instance.client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-
-      final String? token = sbResponse.session?.accessToken;
-      if (token == null) {
-        throw Exception('Failed to obtain authentication token from Supabase');
-      }
-
-      // 2. Fetch the corresponding application profile
+      // Authenticate through the deployed API, which owns Supabase Auth.
+      // This also provides the application profile in the same request.
       final response = await http.post(
         Uri.parse('$baseUrl/auth/login'),
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
         },
+        body: json.encode({
+          'email': email.trim().toLowerCase(),
+          'password': password,
+        }),
       );
 
       final data = json.decode(response.body);
 
       if (response.statusCode == 200) {
+        final String? token = data['token'];
+        if (token == null || token.isEmpty) {
+          throw Exception('The server did not return an authentication token');
+        }
         final String userId = data['_id'] ?? data['id'] ?? '';
         final String userName = data['name'] ?? '';
         final String userEmail = data['email'] ?? email;

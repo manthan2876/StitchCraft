@@ -106,9 +106,11 @@ flutter run --dart-define-from-file=env/dev.json
 
 ## 🧪 Testing & Verification
 
+> **Current verification snapshot (6 November 2026):** Backend `npm test` passed with 150 tests across 55 suites. Frontend `npm test` passed with 31 tests across 15 suites and `npm run build` completed successfully. `flutter analyze` currently reports 34 issues, including compile errors in `deliveries_screen.dart`; do not treat mobile checks as passing until those errors are fixed.
+
 Always run the verification commands for the modules you touched before submitting a pull request:
 
-### Backend Checks (57 Automated Tests across 18 Test Suites + Syntax Check)
+### Backend Checks (150 Automated Tests across 55 Test Suites + Syntax Check)
 ```bash
 cd stitchcraft-backend
 

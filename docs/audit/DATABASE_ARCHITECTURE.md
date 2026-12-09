@@ -1,5 +1,7 @@
 # 🗄️ StitchCraft — Database Architecture & Data Dictionary
 
+> **Current implementation note:** `app_records` remains active, while `20261106180000_phase6_relational_scalability.sql` adds typed columns, indexes, `sync_mutations`, `inventory_movements`, and `shop_memberships`. The migration is staged; it is not a claim that all runtime reads have moved to relational tables. See [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. Database Overview & Technology
@@ -357,4 +359,3 @@ The repository contains an automated migration script: [`stitchcraft-backend/scr
   *Mitigation*: The cutover must switch the backend model adapter (`config/supabaseModel.js`) to query the domain table directly (`supabase.from(collection)`).
 - **Risk 2 (In-Memory Pagination & Sorting)**: `supabaseModel.js` currently loads all shop records and sorts/limits in memory.
   *Mitigation*: Relational cutover enables true SQL-level `.order('created_at', { ascending: false }).range(start, end)` pagination, eliminating backend memory bloat as shop volume grows.
-

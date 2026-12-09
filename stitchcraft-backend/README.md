@@ -141,8 +141,10 @@ Set the required values in `.env`:
 PORT=5000
 NODE_ENV=development
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+SUPABASE_SERVICE_ROLE_KEY=replace-with-server-only-service-role-key
+UPLOAD_BUCKETS=profile-images,maap-images
 CLIENT_URL=http://localhost:5173
+# ALLOWED_ORIGINS=https://stitchcraft-swart.vercel.app
 ```
 
 *(Optional for push notifications)*:
@@ -186,7 +188,7 @@ Configured using `express-rate-limit` to prevent abuse and denial-of-service:
 ### 3. Multi-Tenant Shop Isolation & Role Enforcement
 All operational collections (`Order`, `Customer`, `Karigar`, `Inventory`, `Machine`, `LedgerEntry`, `Payment`, `Transaction`, `Delivery`) enforce strict tenant boundaries by filtering on `shopId: req.user.shopId`. The `protect` middleware ensures users can only access records belonging to their active shop. Users can switch their active shop context via `PUT /api/auth/switch-shop/:id`.
 
-*Role Enforcement Status*: While 4 explicit user roles (`owner`, `manager`, `staff`, `karigar`) are architecturally modeled and verified in unit tests, `authMiddleware.js` currently restricts sensitive write and administrative routes to `owner` with HTTP 403 for non-owners, pending persistent tenant role assignment rollout.
+*Role Enforcement Status*: Multi-role authentication (`owner`, `manager`, `staff`, `karigar`) is active in `authMiddleware.js` and `authController.js`, while owner-only actions (such as deletions, shop account export/deletion, and staff role assignment/removal) require `owner` (or `owner`/`manager` where specified) via `authorize(...)`.
 
 ### 4. Safe Regular Expressions (ReDoS Protection)
 All regex patterns (such as email and phone validation) use bounded lengths and deterministic, non-backtracking patterns:
@@ -204,7 +206,8 @@ All protected routes require an `Authorization: Bearer <token>` header.
 ### System & Health Check
 | Method | Path | Description | Access | Rate Limit |
 |---|---|---|---|---|
-| `GET` | `/api/status` | Health check endpoint returning API operational status | Public | 300 / 15m |
+| `GET` | `/api/status` | Basic API status endpoint | Public | 300 / 15m |
+| `GET` / `HEAD` | `/api/health` | Keep-alive health check with lightweight `app_records` ping | Public | 300 / 15m |
 
 ### Auth & Account — `/api/auth`
 | Method | Path | Description | Access | Rate Limit |
@@ -228,7 +231,7 @@ All protected routes require an `Authorization: Bearer <token>` header.
 ### Orders — `/api/orders`
 | Method | Path | Description | Access | Rate Limit |
 |---|---|---|---|---|
-| `GET` | `/public/:id` | Public order receipt/invoice (lookup by shareToken or order ID; strips internal costs) | Public | 300 / 15m |
+| `GET` | `/public/:token` | Public order receipt/invoice (opaque `shareToken` / `shareTokenHash` only; strips internal costs) | Public | 60 / 15m |
 | `GET` | `/` | List all orders (filters: status, urgency, search) | Protected | 300 / 15m |
 | `POST` | `/` | Create new order (validates schema + snapshots measurements) | Protected | 300 / 15m |
 | `GET` | `/:id` | Get order details (payment, measurements, notes, transactions) | Protected | 300 / 15m |
@@ -349,7 +352,7 @@ When an order moves into active production stages defined by `ASTAR_DEDUCT_STATU
 The `/api/customers/pending-balances` endpoint aggregates outstanding balances across all unpaid or partially paid orders grouped by customer. It calculates the total shop receivable and formats WhatsApp reminder links for quick collection.
 
 ### Tokenized Public Guest Invoices
-Guest invoices accessible via `/api/orders/public/:id` (using shareToken or Order ID) strictly strip wholesale fabric costs, profit margins, internal karigar assignments, and audit logs. The response provides sanitized customer-facing order items, financial balances, and shop UPI details for instant QR settlement.
+Guest invoices accessible via `/api/orders/public/:token` (using opaque `shareToken` / `shareTokenHash` only, enforcing revocation and 30-day expiry with HTTP 410) strictly strip wholesale fabric costs, profit margins, internal karigar assignments, and audit logs. The response provides sanitized customer-facing order items, financial balances, and shop UPI details for instant QR settlement.
 
 ### JSONB Document Storage & Relational Migration
 The backend currently stores documents in a centralized PostgreSQL `app_records` table via the `SupabaseModel` adapter (`config/supabaseModel.js`). Each record stores `shop_id`, `collection_name`, and a `data` JSONB payload with GIN indexing. A transition script (`scripts/migrate_to_relational.js`) and database migrations (`supabase/migrations/`) are available for normalizing records into dedicated typed relational tables.

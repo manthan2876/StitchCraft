@@ -6,7 +6,11 @@ import User from '../models/User.js';
 // @access  Private
 export const getShops = async (req, res) => {
   try {
-    const shops = await Shop.find({ ownerId: req.user._id });
+    const isOwner = (req.user.role || '').toLowerCase() === 'owner';
+    const query = isOwner && req.user.shopId
+      ? { $or: [{ ownerId: req.user._id }, { _id: req.user.shopId }] }
+      : { ownerId: req.user._id };
+    const shops = await Shop.find(query);
     res.json(shops);
   } catch (error) {
     console.error('Get shops error:', error);
@@ -59,7 +63,11 @@ export const createShop = async (req, res) => {
 // @access  Private
 export const getShopById = async (req, res) => {
   try {
-    const shop = await Shop.findOne({ _id: req.params.id, ownerId: req.user._id });
+    const isOwnerOfShop = (req.user.role || '').toLowerCase() === 'owner' && String(req.user.shopId) === String(req.params.id);
+    const filter = isOwnerOfShop
+      ? { _id: req.params.id }
+      : { _id: req.params.id, ownerId: req.user._id };
+    const shop = await Shop.findOne(filter);
 
     if (!shop) {
       return res.status(404).json({ message: 'Shop not found or access denied' });
@@ -77,7 +85,11 @@ export const getShopById = async (req, res) => {
 // @access  Private
 export const updateShop = async (req, res) => {
   try {
-    const shop = await Shop.findOne({ _id: req.params.id, ownerId: req.user._id });
+    const isOwnerOfShop = (req.user.role || '').toLowerCase() === 'owner' && String(req.user.shopId) === String(req.params.id);
+    const filter = isOwnerOfShop
+      ? { _id: req.params.id }
+      : { _id: req.params.id, ownerId: req.user._id };
+    const shop = await Shop.findOne(filter);
 
     if (!shop) {
       return res.status(404).json({ message: 'Shop not found or access denied' });

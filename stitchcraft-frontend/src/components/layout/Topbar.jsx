@@ -52,14 +52,19 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
   const [showDropdown, setShowDropdown] = useState(false);
   const [loadingNotifications, setLoadingNotifications] = useState(false);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (isRetry = false) => {
     setLoadingNotifications(true);
     try {
       const data = await api.get('/notifications');
       setNotifications(data || []);
       setUnreadCount((data || []).filter(n => !n.read).length);
     } catch (err) {
-      console.error('Failed to fetch notifications in topbar:', err);
+      if (!isRetry && (err?.name === 'TypeError' || err?.message?.includes('NetworkError') || err?.message?.includes('Failed to fetch'))) {
+        console.warn('Backend service cold-starting, retrying notifications in 3s...');
+        setTimeout(() => fetchNotifications(true), 3000);
+      } else {
+        console.warn('Could not fetch notifications in topbar:', err?.message || err);
+      }
     } finally {
       setLoadingNotifications(false);
     }

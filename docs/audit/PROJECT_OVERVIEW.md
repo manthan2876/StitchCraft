@@ -1,5 +1,7 @@
 # 🧵 StitchCraft — Project Overview & Business Problem Statement
 
+> **Current implementation note:** Product scope now includes versioned garment templates, karigar wage tracking, month-end reporting, dependency-aware synchronization, and staged relational persistence. The current implementation and verification boundary are summarized in [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. Executive Summary
@@ -143,4 +145,3 @@ The platform defines a four-role hierarchy (`owner`, `manager`, `staff`, `kariga
 2. **Payment Gateway Integration**: Payment tracking is purely ledger-based. The application generates UPI payment links (`upi://pay?pa=...`) and QR codes, but does not integrate an automated bank webhook (e.g., Razorpay/Cashfree) for automated transaction settlement. The masterji manually marks the payment as received.
 3. **Push Notification Infrastructure**: Firebase Cloud Messaging (FCM) is integrated on the backend (`services/notificationService.js`) and mobile (`notification_service.dart`), but runs in graceful fallback mode if Google Service Account credentials are not supplied in the environment.
 4. **Mobile Platform Target**: Full offline SQLite persistence is supported on Android and iOS. The web build of the mobile app uses an in-memory compatibility store that does not persist across browser reloads.
-

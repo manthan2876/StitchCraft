@@ -1,5 +1,7 @@
 # 📡 StitchCraft — Complete API Reference & Security Audit
 
+> **Current implementation note:** Current routes include synchronization (`/api/sync`), inventory movements/reconciliation, karigar wages, month-end reports, public payment-proof submission, payment-proof reconciliation, and media deletion. Route-level authorization and response serialization also changed after the original endpoint catalog. See [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. API Architecture & Conventions
@@ -39,7 +41,9 @@ graph LR
 
 ---
 
-## 2. Comprehensive Endpoint Catalog (70 Endpoints)
+## 2. Comprehensive Endpoint Catalog
+
+The route surface has expanded since the previous audit. In addition to the original domain routes, the current implementation includes synchronization, inventory movement/reconciliation, karigar wages, month-end reports, public payment proof, payment-proof reconciliation, and media deletion. Treat route files under `stitchcraft-backend/routes/` as the authoritative endpoint list.
 
 ### 2.1 System & Health (`/api`)
 | Method | Endpoint | Auth | Role | Controller & Service | Collections Affected | Frontend Usage | Status |
@@ -243,4 +247,3 @@ graph LR
 | **P1 - High** | Self-assigned role escalation on signup | `authController.js:35-42` | Users could submit `{ role: 'owner' }` | **Fixed**: Server-side role assignment defaults strictly to `owner` on primary shop setup, requiring owner delegation for staff. |
 | **P1 - High** | Non-owner access to staff and shop deletion | `staffRoutes.js:16`, `shopRoutes.js:24` | Lacked explicit role guard | **Fixed**: Applied `authorize('owner')` middleware. Non-owners receive HTTP 403. |
 | **P2 - Medium** | In-memory sorting and pagination | `supabaseModel.js:131-147` | `values.sort()` and `values.slice()` execute in Node.js heap | Causes excessive memory usage on large collections. Must push sorting to SQL during relational cutover. |
-

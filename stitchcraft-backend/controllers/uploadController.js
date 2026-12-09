@@ -1,19 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import 'dotenv/config';
-
-const isTest = process.env.NODE_ENV === 'test' ||
-  process.env.npm_lifecycle_event === 'test' ||
-  process.argv.some(arg => arg.includes('test'));
-
-const supabaseUrl = process.env.SUPABASE_URL || (isTest ? 'https://placeholder.supabase.co' : 'https://placeholder.supabase.co');
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || (isTest ? 'placeholder-key-for-test-suite' : 'placeholder-key');
-
-const supabaseAdmin = createClient(
-  supabaseUrl,
-  supabaseKey
-);
+import { supabase as supabaseAdmin } from '../config/supabase.js';
 
 export const ALLOWED_BUCKETS = new Set(
   (process.env.UPLOAD_BUCKETS || 'profile-images,maap-images')
@@ -194,13 +181,18 @@ export const deleteMediaFile = async (req, res) => {
       return res.status(403).json({ message: 'Forbidden: only owners and managers can delete media' });
     }
 
+    const targetBucket = bucket || 'profile-images';
+    if (!ALLOWED_BUCKETS.has(targetBucket)) {
+      return res.status(400).json({ message: 'Invalid or unauthorized bucket' });
+    }
+
     const ownerPrefix = `${shopId}/`;
     if (!filePath || !filePath.startsWith(ownerPrefix)) {
       return res.status(403).json({ message: 'Forbidden: cannot delete files belonging to other shops' });
     }
 
     const { error } = await supabaseAdmin.storage
-      .from(bucket || 'profile-images')
+      .from(targetBucket)
       .remove([filePath]);
 
     if (error) throw error;

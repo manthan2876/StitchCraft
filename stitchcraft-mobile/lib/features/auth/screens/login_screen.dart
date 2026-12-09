@@ -50,6 +50,20 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (e) {
       if (!mounted) return;
       final errorMsg = e.toString().toLowerCase();
+      if (errorMsg.contains('socketexception') ||
+          errorMsg.contains('failed host lookup') ||
+          errorMsg.contains('authretryablefetchexception') ||
+          errorMsg.contains('clientexception')) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Cannot reach the server. Check mobile data/Wi-Fi and try again.',
+            ),
+            backgroundColor: AppTheme.alertRed,
+          ),
+        );
+        return;
+      }
       if (errorMsg.contains('not confirmed') || errorMsg.contains('email_not_confirmed')) {
         final email = _emailController.text.trim();
         ScaffoldMessenger.of(context).showSnackBar(

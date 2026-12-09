@@ -1,5 +1,7 @@
 # 🔌 StitchCraft — Integrations, Environment Configuration & Deployment Architecture
 
+> **Current implementation note:** SPA rewrites and configurable CORS are now covered by the current web/deployment implementation. The relational migration, dual-write service, query metrics, and current verification results are documented in [CURRENT_IMPLEMENTATION_STATUS.md](./CURRENT_IMPLEMENTATION_STATUS.md).
+
 ---
 
 ## 1. External Services & Cloud Integrations
@@ -170,7 +172,7 @@ Automated pull request and push verification is configured in [`.github/workflow
 1. **Backend Verification Job**:
    - Node.js version matrix: `22.x`.
    - Syntax validation: `find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check`.
-   - Automated tests: `npm test` executing 57 automated tests across 18 test suites.
+   - Automated tests: `npm test` currently executes 150 backend tests across 55 suites; see the current verification status for the latest run.
 2. **Frontend Verification Job**:
    - Linting check: `npm run lint` (ESLint across all React components).
    - Formatter & validator tests: `npm test` (18 unit tests).
@@ -182,4 +184,3 @@ Automated pull request and push verification is configured in [`.github/workflow
 4. **CodeQL Security Analysis**:
    - Scans JavaScript/TypeScript codebases for security vulnerabilities, injection flaws, and unsafe dependencies.
    - Zero open alerts currently verified.
-
