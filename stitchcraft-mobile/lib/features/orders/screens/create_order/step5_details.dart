@@ -60,6 +60,10 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
       final token = await _authService.getToken();
       if (token == null) return null;
 
+      if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
+        throw Exception('File size must be between 1 byte and 10MB');
+      }
+
       // 1. Get signed upload URL from backend
       final urlResponse = await http.post(
         Uri.parse('${AuthService.baseUrl}/upload/get-upload-url'),
@@ -67,7 +71,12 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
         },
-        body: json.encode({'bucketName': bucketName, 'fileName': fileName}),
+        body: json.encode({
+          'bucketName': bucketName,
+          'fileName': fileName,
+          'mimeType': 'image/jpeg',
+          'fileSize': bytes.length,
+        }),
       );
 
       if (urlResponse.statusCode != 200 && urlResponse.statusCode != 201) {

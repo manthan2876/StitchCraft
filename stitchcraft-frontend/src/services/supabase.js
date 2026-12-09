@@ -25,12 +25,23 @@ const supabase = createClient(
     supabaseAnonKey
 );
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
 export const uploadToPrivateBucket = async (bucket, file) => {
+    if (!file || typeof file.size !== 'number' || file.size <= 0) {
+        throw new Error('Invalid file selected for upload');
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+        throw new Error('File size exceeds the 10MB upload limit');
+    }
+
     const fileName = `${crypto.randomUUID()}-${file.name}`;
 
     const { signedUrl, path } = await api.post('/upload/get-upload-url', {
         bucketName: bucket,
-        fileName
+        fileName,
+        mimeType: file.type,
+        fileSize: file.size,
     });
 
     const response = await fetch(signedUrl, {

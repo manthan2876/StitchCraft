@@ -84,6 +84,10 @@ class ProfileService {
       final token = await _authService.getToken();
       if (token == null) return null;
 
+      if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
+        throw Exception('Profile photo size must be between 1 byte and 10MB');
+      }
+
       // 1. Get signed upload URL from backend
       final urlResponse = await http.post(
         Uri.parse('${AuthService.baseUrl}/upload/get-upload-url'),
@@ -94,6 +98,8 @@ class ProfileService {
         body: json.encode({
           'bucketName': 'profile-images',
           'fileName': fileName,
+          'mimeType': 'image/jpeg',
+          'fileSize': bytes.length,
         }),
       );
 

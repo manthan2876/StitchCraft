@@ -70,10 +70,11 @@ export const recordInventoryMovement = async ({
     throw err;
   }
 
-  // Update item balance transactionally
+  // Update item balance with optimistic version check to prevent read-modify-write races
+  const expectedVersion = item.version ?? 1;
   item.quantity = newBalance;
-  item.version = (item.version || 1) + 1;
-  const updatedItem = await item.save();
+  item.version = Number(expectedVersion) + 1;
+  const updatedItem = await item.save({ expectedVersion });
 
   // Create immutable movement record
   const movement = await InventoryMovement.create({

@@ -10,7 +10,8 @@ import {
   getInventoryItemMovements,
   reconcileInventoryItem,
 } from '../controllers/inventoryController.js';
-import { protect, authorize } from '../middleware/authMiddleware.js';
+import { protect, authorize, requirePermission } from '../middleware/authMiddleware.js';
+import { PERMISSIONS } from '../config/permissions.js';
 import { validateInventoryRequest } from '../middleware/validationMiddleware.js';
 import { enforceMutationIdempotency } from '../middleware/mutationMiddleware.js';
 
@@ -18,16 +19,16 @@ router.use(protect); // Require auth for all inventory endpoints
 router.use(enforceMutationIdempotency('inventory'));
 
 router.route('/')
-  .post(validateInventoryRequest, createInventoryItem)
-  .get(getInventory);
+  .post(requirePermission(PERMISSIONS.INVENTORY_MANAGE), validateInventoryRequest, createInventoryItem)
+  .get(requirePermission(PERMISSIONS.INVENTORY_READ), getInventory);
 
 router.route('/:id')
-  .get(getInventoryItemById)
-  .put(validateInventoryRequest, updateInventoryItem)
+  .get(requirePermission(PERMISSIONS.INVENTORY_READ), getInventoryItemById)
+  .put(requirePermission(PERMISSIONS.INVENTORY_MANAGE), validateInventoryRequest, updateInventoryItem)
   .delete(authorize('owner'), deleteInventoryItem);
 
-router.post('/:id/adjust', adjustInventoryItem);
-router.get('/:id/movements', getInventoryItemMovements);
-router.get('/:id/reconciliation', reconcileInventoryItem);
+router.post('/:id/adjust', requirePermission(PERMISSIONS.INVENTORY_MANAGE), adjustInventoryItem);
+router.get('/:id/movements', requirePermission(PERMISSIONS.INVENTORY_READ), getInventoryItemMovements);
+router.get('/:id/reconciliation', requirePermission(PERMISSIONS.INVENTORY_READ), reconcileInventoryItem);
 
 export default router;
