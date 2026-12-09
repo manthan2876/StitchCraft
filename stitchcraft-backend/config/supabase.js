@@ -21,8 +21,34 @@ if (!isTest && !isServiceRoleKey(supabaseKey)) {
   );
 }
 
+const serverAuthOptions = {
+  autoRefreshToken: false,
+  persistSession: false,
+  detectSessionInUrl: false,
+};
+
+// Dedicated service-role DB/Storage client: accessToken prevents any user session
+// from ever overriding the server Authorization header and hitting RLS failures.
 export const supabase = createClient(
   supabaseUrl,
   supabaseKey,
-  { auth: { autoRefreshToken: false, persistSession: false } },
+  {
+    auth: serverAuthOptions,
+    accessToken: async () => (supabaseKey.startsWith('sb_secret_') ? null : supabaseKey),
+  },
+);
+
+// Stateless Auth Admin client for getUser(), admin.updateUserById(), resend(), resetPasswordForEmail().
+export const supabaseAuthAdmin = createClient(
+  supabaseUrl,
+  supabaseKey,
+  { auth: serverAuthOptions },
+);
+
+// Fresh per-request Auth client for signInWithPassword(), signUp(), and verifyOtp()
+// so end-user sessions are never shared across requests or persisted in memory.
+export const createAuthClient = () => createClient(
+  supabaseUrl,
+  supabaseKey,
+  { auth: serverAuthOptions },
 );

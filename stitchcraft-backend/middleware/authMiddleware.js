@@ -1,4 +1,4 @@
-import { supabase } from '../config/supabase.js';
+import { supabaseAuthAdmin } from '../config/supabase.js';
 import User from '../models/User.js';
 import Shop from '../models/Shop.js';
 import { PERMISSIONS, ROLE_PERMISSIONS, hasPermission } from '../config/permissions.js';
@@ -20,7 +20,7 @@ export const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
 
       // Get user profile from Supabase Auth using the access token
-      const { data: { user: supabaseUser }, error } = await supabase.auth.getUser(token);
+      const { data: { user: supabaseUser }, error } = await supabaseAuthAdmin.auth.getUser(token);
 
       if (error || !supabaseUser) {
         return res.status(401).json({ message: 'Not authorized, Supabase token failed: ' + (error?.message || 'Invalid user') });

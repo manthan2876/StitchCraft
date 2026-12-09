@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { supabase, supabaseAuthAdmin, createAuthClient } from '../config/supabase.js';
 import { validateRuntimeEnv, isServiceRoleKey } from '../config/env.js';
 import { errorHandler } from '../middleware/errorMiddleware.js';
 import { createHealthHandler } from '../routes/index.js';
@@ -187,6 +188,18 @@ describe('Task 1 & Task 3: Production Deployment & Health Hardening', () => {
       await deleteMediaFile(req, res);
       assert.equal(res.getStatusCode(), 400);
       assert.match(res.getBody().message, /invalid or unauthorized bucket/i);
+    });
+  });
+
+  describe('Service-role client isolation from user auth sessions', () => {
+    it('keeps DB client locked to service-role accessToken and separates ephemeral auth clients', () => {
+      assert.equal(typeof supabase.accessToken, 'function');
+      assert.throws(() => supabase.auth.signInWithPassword, /accessToken/i);
+      assert.equal(typeof supabaseAuthAdmin.auth.getUser, 'function');
+      const ephemeralA = createAuthClient();
+      const ephemeralB = createAuthClient();
+      assert.notEqual(ephemeralA, ephemeralB);
+      assert.notEqual(ephemeralA, supabase);
     });
   });
 });

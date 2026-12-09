@@ -1,6 +1,6 @@
 import User from '../models/User.js';
 import Shop from '../models/Shop.js';
-import { supabase } from '../config/supabase.js';
+import { supabaseAuthAdmin, createAuthClient } from '../config/supabase.js';
 
 // @desc    Register a new shop owner and create a shop
 // @route   POST /api/auth/register
@@ -12,7 +12,7 @@ export const registerUser = async (req, res) => {
     let supabaseUser;
 
     if (token) {
-      const { data: { user }, error } = await supabase.auth.getUser(token);
+      const { data: { user }, error } = await supabaseAuthAdmin.auth.getUser(token);
       if (error || !user) {
         return res.status(401).json({ message: 'Invalid Supabase token: ' + (error?.message || 'Invalid user') });
       }
@@ -21,7 +21,7 @@ export const registerUser = async (req, res) => {
       if (!email || !password) {
         return res.status(400).json({ message: 'Email and password are required' });
       }
-      const { data, error } = await supabase.auth.signUp({
+      const { data, error } = await createAuthClient().auth.signUp({
         email,
         password,
         options: {
@@ -98,7 +98,7 @@ export const loginUser = async (req, res) => {
     let supabaseUser;
 
     if (token) {
-      const { data: { user }, error } = await supabase.auth.getUser(token);
+      const { data: { user }, error } = await supabaseAuthAdmin.auth.getUser(token);
       if (error || !user) {
         return res.status(401).json({ message: 'Invalid Supabase token: ' + (error?.message || 'Invalid user') });
       }
@@ -107,7 +107,7 @@ export const loginUser = async (req, res) => {
       if (!email || !password) {
         return res.status(400).json({ message: 'Supabase authorization token in header or Email & Password in body required' });
       }
-      const { data, error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await createAuthClient().auth.signInWithPassword({
         email,
         password,
       });
@@ -121,7 +121,7 @@ export const loginUser = async (req, res) => {
     let user = await User.findOne({
       $or: [
         { supabaseId: supabaseUser.id },
-        { email: supabaseUser.email.toLowerCase() }
+        ...(supabaseUser.email ? [{ email: supabaseUser.email.toLowerCase() }] : []),
       ]
     });
 
@@ -195,13 +195,13 @@ export const updatePassword = async (req, res) => {
       return res.status(400).json({ message: 'Please provide current and new passwords' });
     }
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
+    const { error: signInError } = await createAuthClient().auth.signInWithPassword({
       email: req.user.email,
       password: currentPassword,
     });
     if (signInError) return res.status(400).json({ message: 'Incorrect current password' });
 
-    const { error } = await supabase.auth.admin.updateUserById(
+    const { error } = await supabaseAuthAdmin.auth.admin.updateUserById(
       req.user.supabaseId,
       { password: newPassword },
     );
@@ -222,7 +222,7 @@ export const verifyPasswordOnly = async (req, res) => {
     const { password } = req.body;
     if (!password) return res.status(400).json({ message: 'Password is required' });
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { error } = await createAuthClient().auth.signInWithPassword({
       email: req.user.email,
       password,
     });
@@ -273,7 +273,7 @@ export const verifyEmail = async (req, res) => {
       };
     }
 
-    const { data, error } = await supabase.auth.verifyOtp(verificationParams);
+    const { data, error } = await createAuthClient().auth.verifyOtp(verificationParams);
 
     if (error) {
       // Fallback: Check if user is already verified or provisioned in system
@@ -365,7 +365,7 @@ export const resendVerification = async (req, res) => {
     if (!email) {
       return res.status(400).json({ message: 'Email address is required' });
     }
-    const { error } = await supabase.auth.resend({
+    const { error } = await supabaseAuthAdmin.auth.resend({
       type: 'signup',
       email: email.trim().toLowerCase(),
       options: {
@@ -398,7 +398,7 @@ export const forgotPassword = async (req, res) => {
       options.redirectTo = redirectTo;
     }
 
-    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, options);
+    const { error } = await supabaseAuthAdmin.auth.resetPasswordForEmail(cleanEmail, options);
     if (error) {
       return res.status(400).json({ message: error.message });
     }
@@ -433,7 +433,7 @@ export const resetPassword = async (req, res) => {
         : accessToken;
 
       if (token) {
-        const { data: { user: supabaseUser }, error } = await supabase.auth.getUser(token);
+        const { data: { user: supabaseUser }, error } = await supabaseAuthAdmin.auth.getUser(token);
         if (error || !supabaseUser) {
           return res.status(401).json({ message: 'Invalid or expired password reset token' });
         }
@@ -445,7 +445,7 @@ export const resetPassword = async (req, res) => {
       return res.status(401).json({ message: 'Recovery session token or authorization required to reset password' });
     }
 
-    const { error } = await supabase.auth.admin.updateUserById(
+    const { error } = await supabaseAuthAdmin.auth.admin.updateUserById(
       targetUserId,
       { password }
     );

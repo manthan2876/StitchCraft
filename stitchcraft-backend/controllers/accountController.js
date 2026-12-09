@@ -1,6 +1,6 @@
 /* controllers/accountController.js */
 import User from '../models/User.js';
-import { supabase } from '../config/supabase.js';
+import { createAuthClient } from '../config/supabase.js';
 import {
   exportAllDataService,
   purgeAllDataService,
@@ -13,7 +13,7 @@ import {
 const authenticateUser = async (userId, password) => {
   const user = await User.findById(userId);
   if (!user) throw new Error('User not found');
-  const { error } = await supabase.auth.signInWithPassword({
+  const { error } = await createAuthClient().auth.signInWithPassword({
     email: user.email,
     password,
   });
