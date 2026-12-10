@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { supabase, supabaseAuthAdmin, createAuthClient } from '../config/supabase.js';
-import { validateRuntimeEnv, isServiceRoleKey } from '../config/env.js';
+import { validateRuntimeEnv, isServiceRoleKey, isTestRuntime } from '../config/env.js';
 import { errorHandler } from '../middleware/errorMiddleware.js';
 import { createHealthHandler } from '../routes/index.js';
 import { deleteMediaFile } from '../controllers/uploadController.js';
@@ -31,6 +32,42 @@ const makeJwtWithRole = (role) => {
 
 describe('Task 1 & Task 3: Production Deployment & Health Hardening', () => {
   describe('validateRuntimeEnv', () => {
+    it('recognizes only Node test-runner context as test mode', () => {
+      assert.ok(process.env.NODE_TEST_CONTEXT);
+      assert.equal(isTestRuntime(process.env), true);
+      assert.equal(isTestRuntime({ NODE_ENV: 'test' }), false);
+      assert.equal(isTestRuntime({ NODE_ENV: 'development' }), false);
+      assert.equal(isTestRuntime({ NODE_ENV: 'production', NODE_TEST_CONTEXT: 'child-v8' }), false);
+    });
+
+    it('rejects an anon key when argv contains a test-like path', () => {
+      const supabaseConfigUrl = new URL('../config/supabase.js', import.meta.url).href;
+      const script = `process.argv.push('/projects/stitchcraft-test/server.js'); await import(${JSON.stringify(supabaseConfigUrl)});`;
+      const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: 'development',
+          SUPABASE_URL: 'https://example.supabase.co',
+          SUPABASE_SERVICE_ROLE_KEY: makeJwtWithRole('anon'),
+        },
+      });
+
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /service-role\/secret key/i);
+    });
+
+    it('does not treat NODE_ENV=test alone as a test-runner context', () => {
+      assert.throws(
+        () => validateRuntimeEnv({
+          NODE_ENV: 'test',
+          SUPABASE_URL: 'https://example.supabase.co',
+          SUPABASE_SERVICE_ROLE_KEY: makeJwtWithRole('anon'),
+        }),
+        /service-role\/secret key/i,
+      );
+    });
+
     it('accepts valid production environment configuration', () => {
       const result = validateRuntimeEnv({
         NODE_ENV: 'production',

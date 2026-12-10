@@ -16,8 +16,8 @@
 
 | Area | Pass | Fail | Skipped | Status |
 |---|---:|---:|---:|---|
-| Backend unit baseline | 168 | 0 | 0 | Passing |
-| Backend live integration | 5 (previous run) | 0 | 0 | Last run passed; not rerun after final changes because `.env.test` target is non-local and credentials should be rotated |
+| Backend unit baseline | 172 | 0 | 0 | Passing |
+| Backend live integration | 2 (latest local run) | 3 | 0 | Login-dependent checks blocked by local backend Supabase RLS configuration |
 | Frontend unit tests | 32 | 0 | 0 | Passing |
 | Frontend lint/build | Build passed; 0 lint errors | 0 | 0 | Passing with 15 pre-existing warnings |
 | Web Playwright smoke | 2 | 0 | 2 | Public flows passed; credential-based checks skipped pending password rotation |
@@ -31,11 +31,11 @@
 - `cd stitchcraft-backend && npm ci`
   - Exit 0. 246 packages added; 0 vulnerabilities.
 - `cd stitchcraft-backend && npm test`
-  - Exit 0. 168 tests passed, 0 failed, 0 skipped.
+  - Exit 0. 172 tests passed, 0 failed, 0 skipped.
 - `cd stitchcraft-backend && npm run test:live` with `API_URL=http://127.0.0.1:5000/api`
   - Exit 0. 5 passed, 0 failed, 0 skipped.
   - Live suite is isolated in `integration/live.js`; it is not part of `npm test` and rejects non-local API URLs.
-  - After the follow-up changes, `npm run test:live` using the `.env.test` API target was stopped by the non-local target guard before sending requests. The prior 5/5 result predates the date-boundary and cleanup-assertion changes.
+  - Latest local rerun: 2 passed, 3 failed. Login-dependent tests returned HTTP 500 because the backend connected with a Supabase anon key and RLS rejected writes to `app_records`. The backend startup mode and environment used for that run were not captured, so the exact cause is unconfirmed. No QA customer was created. `.env.test` has no test-only service-role key; do not substitute a production key.
 
 ### Frontend
 
@@ -85,7 +85,7 @@
 | Sync | Backend unit coverage | Partial |
 | Public invoice | Backend unit coverage + live unknown-token smoke | Partial |
 | Dashboard | Live stats smoke | Partial |
-| Reports | Unit date validation + live default month-end report | Passing after fix |
+| Reports | Unit validation and timezone boundary tests; live report blocked by local Supabase RLS | Partial |
 | Account export/import/wipe | Route inventory only | Untested; destructive actions excluded |
 | Web UI | 4 Playwright tests (2 passed, 2 skipped without credentials) | Partial |
 | Mobile | 39 unit/widget tests | Partial |
@@ -111,12 +111,26 @@ Mobile routes discovered in `main.dart`: onboarding, auth, role selection, shop 
 - Evidence:
   - Route: [reportRoutes.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/routes/reportRoutes.js:8)
   - Controller: [reportController.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/controllers/reportController.js:6)
-  - Service: [reportService.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/services/reportService.js:76)
+  - Service: [reportService.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/services/reportService.js:113)
   - Regression tests: [report_service_validation.test.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/test/report_service_validation.test.js:1)
   - Live test: [live.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/integration/live.js:39)
 - Secrets: response contained no credentials or tokens; Authorization token was redacted and not printed.
 - Fix: omitted month now defaults to the current month; invalid month/date ranges return HTTP 400; the controller propagates the client error status. Regression cases cover no parameters, month 13, and an invalid custom date.
 - The default year/month now use the `Asia/Kolkata` calendar. A deterministic regression test freezes time at `2026-12-31T20:00:00Z` and expects January 2027, covering the IST month boundary.
+- Monthly and date-only custom range bounds use IST midnight/end-of-day instants. A regression test includes an order and payment at 23:30 IST on the end date, excludes records after that date, and checks expense date strings.
+
+### SC-QA-002 — Test-mode detection could bypass the service-role startup check
+
+- Severity: P1
+- Module: Backend startup / Supabase configuration
+- Steps:
+  1. Start the backend with an anon key while an argument or script path contains `test`, or with `NODE_ENV=test`.
+  2. Make an API request that writes to `app_records`.
+- Expected: backend refuses to start unless configured with a service-role/secret key.
+- Actual before hardening: argv substrings, npm lifecycle name, or `NODE_ENV=test` could activate placeholder test mode and skip key validation, allowing startup with an anon key and resulting in RLS failures on writes.
+- Fix: placeholder test mode now requires Node's `NODE_TEST_CONTEXT` marker and is disabled in production. Arbitrary argv text, npm lifecycle names, and `NODE_ENV=test` alone do not enable it. Tests verify the marker on Node `v24.21.0`, verify a test-like argv cannot bypass Supabase key validation, and verify `NODE_ENV=test` alone is rejected.
+- Evidence: [env.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/config/env.js:1), [supabase.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/config/supabase.js:1), [deploy_hardening.test.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/test/deploy_hardening.test.js:1).
+- The prior live-test failure's exact process environment was not captured; this finding is a confirmed startup-safety defect, but not a confirmed cause of that specific run.
 
 ## Playwright results
 
@@ -127,8 +141,8 @@ Mobile routes discovered in `main.dart`: onboarding, auth, role selection, shop 
 
 ## Tenant isolation
 
-- Live login succeeded for both dedicated test accounts.
-- A QA-prefixed customer was created in account A, then account B was denied read/update/delete access and denied `x-shop-id` override. Account A's cleanup call archives the QA record.
+- A prior live run logged in both dedicated test accounts; account B was denied read/update/delete access to account A's QA customer and denied `x-shop-id` override.
+- The latest live run could not authenticate against app records because the local backend used the anon key. It did not create another QA customer.
 - Order, payment, inventory, upload, and invoice mutation-level isolation remain unverified.
 
 ## Flaky tests and left-behind data
@@ -182,4 +196,4 @@ Mobile routes discovered in `main.dart`: onboarding, auth, role selection, shop 
 5. Run mobile integration tests on a real Android emulator/device.
 6. Obtain explicit deployed-target confirmation before any Render/Vercel testing.
 
-The `/machines` route is still mounted and dashboard stats still carry machine performance data; it was not removed as part of this QA follow-up because available evidence does not establish that the backend functionality is dead.
+Decision: keep `/machines` mounted as an API/backend module. There is no standalone machines route in the current web or mobile route tables, but dashboard stats still carry machine-performance data, so removing the module is not justified by current evidence.
