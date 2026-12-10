@@ -17,6 +17,11 @@ build/
 .env.test.local
 .env.production.local
 *.env
+.env.test
+.env.*.local
+test-results/
+playwright-report/
+e2e/.auth/
 
 # Debug logs
 npm-debug.log*
