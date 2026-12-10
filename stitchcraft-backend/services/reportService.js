@@ -77,11 +77,37 @@ const getIndianCalendarDate = (date) => {
     timeZone: 'Asia/Kolkata',
     year: 'numeric',
     month: 'numeric',
+    day: 'numeric',
   }).formatToParts(date);
   return {
     year: Number(parts.find((part) => part.type === 'year')?.value),
     month: Number(parts.find((part) => part.type === 'month')?.value),
+    day: Number(parts.find((part) => part.type === 'day')?.value),
   };
+};
+
+const parseRangeBoundary = (value, endOfDay) => {
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!dateOnly) return new Date(value);
+
+  const date = new Date(`${value}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+05:30`);
+  if (!Number.isFinite(date.getTime())) return date;
+
+  const calendarDate = getIndianCalendarDate(date);
+  const [, year, month, day] = dateOnly;
+  if (
+    calendarDate.year !== Number(year) ||
+    calendarDate.month !== Number(month) ||
+    calendarDate.day !== Number(day)
+  ) {
+    return new Date(Number.NaN);
+  }
+  return date;
+};
+
+const formatIndianCalendarDate = (date) => {
+  const { year, month, day } = getIndianCalendarDate(date);
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 };
 
 export const generateMonthEndReport = async ({ shopId, year, month, startDate, endDate }) => {
@@ -96,8 +122,8 @@ export const generateMonthEndReport = async ({ shopId, year, month, startDate, e
       throw error;
     }
 
-    periodStart = new Date(startDate);
-    periodEnd = new Date(endDate);
+    periodStart = parseRangeBoundary(startDate, false);
+    periodEnd = parseRangeBoundary(endDate, true);
     if (!Number.isFinite(periodStart.getTime()) || !Number.isFinite(periodEnd.getTime())) {
       const error = new Error('startDate and endDate must be valid dates');
       error.status = 400;
@@ -124,9 +150,11 @@ export const generateMonthEndReport = async ({ shopId, year, month, startDate, e
       throw error;
     }
 
-    periodStart = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
-    // Last day of month
-    periodEnd = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
+    const monthStart = `${y}-${String(m).padStart(2, '0')}-01`;
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const monthEnd = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+    periodStart = parseRangeBoundary(monthStart, false);
+    periodEnd = parseRangeBoundary(monthEnd, true);
     const monthNames = [
       'January', 'February', 'March', 'April', 'May', 'June',
       'July', 'August', 'September', 'October', 'November', 'December',
@@ -136,8 +164,8 @@ export const generateMonthEndReport = async ({ shopId, year, month, startDate, e
 
   const startIso = periodStart.toISOString();
   const endIso = periodEnd.toISOString();
-  const startDateStr = startIso.slice(0, 10);
-  const endDateStr = endIso.slice(0, 10);
+  const startDateStr = formatIndianCalendarDate(periodStart);
+  const endDateStr = formatIndianCalendarDate(periodEnd);
 
   // Fetch orders, transactions, ledger entries in parallel
   const [orders, transactions, expenses, allShopPayments] = await Promise.all([
