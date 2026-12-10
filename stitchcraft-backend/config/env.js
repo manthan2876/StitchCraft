@@ -1,11 +1,6 @@
-const isPlaceholderTestEnv = (env) => {
-  if (env.NODE_ENV === 'production') return false;
-  return (
-    env.NODE_ENV === 'test' ||
-    env.npm_lifecycle_event === 'test' ||
-    process.argv.some((arg) => arg.includes('test'))
-  );
-};
+export const isTestRuntime = (env = process.env) => (
+  env.NODE_ENV !== 'production' && Boolean(env.NODE_TEST_CONTEXT)
+);
 
 export const isServiceRoleKey = (key) => {
   if (typeof key !== 'string' || !key.trim()) return false;
@@ -21,7 +16,7 @@ export const isServiceRoleKey = (key) => {
 };
 
 export const validateRuntimeEnv = (env = process.env) => {
-  const isTest = isPlaceholderTestEnv(env);
+  const isTest = isTestRuntime(env);
   if (isTest) {
     return {
       port: Number(env.PORT) || 5000,

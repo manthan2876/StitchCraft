@@ -16,7 +16,7 @@
 
 | Area | Pass | Fail | Skipped | Status |
 |---|---:|---:|---:|---|
-| Backend unit baseline | 169 | 0 | 0 | Passing |
+| Backend unit baseline | 172 | 0 | 0 | Passing |
 | Backend live integration | 2 (latest local run) | 3 | 0 | Login-dependent checks blocked by local backend Supabase RLS configuration |
 | Frontend unit tests | 32 | 0 | 0 | Passing |
 | Frontend lint/build | Build passed; 0 lint errors | 0 | 0 | Passing with 15 pre-existing warnings |
@@ -31,11 +31,11 @@
 - `cd stitchcraft-backend && npm ci`
   - Exit 0. 246 packages added; 0 vulnerabilities.
 - `cd stitchcraft-backend && npm test`
-  - Exit 0. 169 tests passed, 0 failed, 0 skipped.
+  - Exit 0. 172 tests passed, 0 failed, 0 skipped.
 - `cd stitchcraft-backend && npm run test:live` with `API_URL=http://127.0.0.1:5000/api`
   - Exit 0. 5 passed, 0 failed, 0 skipped.
   - Live suite is isolated in `integration/live.js`; it is not part of `npm test` and rejects non-local API URLs.
-  - Latest local rerun: 2 passed, 3 failed. Login-dependent tests returned HTTP 500 because the backend used the Supabase anon key and RLS rejected writes to `app_records`. No QA customer was created. `.env.test` has no test-only service-role key; do not substitute a production key.
+  - Latest local rerun: 2 passed, 3 failed. Login-dependent tests returned HTTP 500 because the backend connected with a Supabase anon key and RLS rejected writes to `app_records`. The backend startup mode and environment used for that run were not captured, so the exact cause is unconfirmed. No QA customer was created. `.env.test` has no test-only service-role key; do not substitute a production key.
 
 ### Frontend
 
@@ -118,6 +118,19 @@ Mobile routes discovered in `main.dart`: onboarding, auth, role selection, shop 
 - Fix: omitted month now defaults to the current month; invalid month/date ranges return HTTP 400; the controller propagates the client error status. Regression cases cover no parameters, month 13, and an invalid custom date.
 - The default year/month now use the `Asia/Kolkata` calendar. A deterministic regression test freezes time at `2026-12-31T20:00:00Z` and expects January 2027, covering the IST month boundary.
 - Monthly and date-only custom range bounds use IST midnight/end-of-day instants. A regression test includes an order and payment at 23:30 IST on the end date, excludes records after that date, and checks expense date strings.
+
+### SC-QA-002 — Test-mode detection could bypass the service-role startup check
+
+- Severity: P1
+- Module: Backend startup / Supabase configuration
+- Steps:
+  1. Start the backend with an anon key while an argument or script path contains `test`, or with `NODE_ENV=test`.
+  2. Make an API request that writes to `app_records`.
+- Expected: backend refuses to start unless configured with a service-role/secret key.
+- Actual before hardening: argv substrings, npm lifecycle name, or `NODE_ENV=test` could activate placeholder test mode and skip key validation, allowing startup with an anon key and resulting in RLS failures on writes.
+- Fix: placeholder test mode now requires Node's `NODE_TEST_CONTEXT` marker and is disabled in production. Arbitrary argv text, npm lifecycle names, and `NODE_ENV=test` alone do not enable it. Tests verify the marker on Node `v24.21.0`, verify a test-like argv cannot bypass Supabase key validation, and verify `NODE_ENV=test` alone is rejected.
+- Evidence: [env.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/config/env.js:1), [supabase.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/config/supabase.js:1), [deploy_hardening.test.js](/home/manthan/Projects/StitchCraft/stitchcraft-backend/test/deploy_hardening.test.js:1).
+- The prior live-test failure's exact process environment was not captured; this finding is a confirmed startup-safety defect, but not a confirmed cause of that specific run.
 
 ## Playwright results
 
