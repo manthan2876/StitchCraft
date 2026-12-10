@@ -21,7 +21,7 @@ build/
 .env.*.local
 test-results/
 playwright-report/
-e2e/.auth/
+**/e2e/.auth/
 
 # Debug logs
 npm-debug.log*
