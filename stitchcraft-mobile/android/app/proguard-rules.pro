@@ -13,3 +13,8 @@
 # Keep Firebase Messaging
 -keep class com.google.firebase.messaging.** { *; }
 -dontwarn com.google.firebase.**
+
+# Flutter deferred components (not used by this app)
+-dontwarn com.google.android.play.core.splitcompat.SplitCompatApplication
+-dontwarn com.google.android.play.core.splitinstall.**
+-dontwarn com.google.android.play.core.tasks.**
