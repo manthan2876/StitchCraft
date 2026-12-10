@@ -72,18 +72,58 @@ export const serializeReportToCSV = (report) => {
   return BOM + lines.join('\n');
 };
 
+const getIndianCalendarDate = (date) => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: 'numeric',
+  }).formatToParts(date);
+  return {
+    year: Number(parts.find((part) => part.type === 'year')?.value),
+    month: Number(parts.find((part) => part.type === 'month')?.value),
+  };
+};
+
 export const generateMonthEndReport = async ({ shopId, year, month, startDate, endDate }) => {
   let periodStart;
   let periodEnd;
   let periodLabel;
 
-  if (startDate && endDate) {
+  if (startDate !== undefined || endDate !== undefined) {
+    if (typeof startDate !== 'string' || !startDate || typeof endDate !== 'string' || !endDate) {
+      const error = new Error('startDate and endDate are both required');
+      error.status = 400;
+      throw error;
+    }
+
     periodStart = new Date(startDate);
     periodEnd = new Date(endDate);
+    if (!Number.isFinite(periodStart.getTime()) || !Number.isFinite(periodEnd.getTime())) {
+      const error = new Error('startDate and endDate must be valid dates');
+      error.status = 400;
+      throw error;
+    }
+    if (periodStart > periodEnd) {
+      const error = new Error('startDate must be before or equal to endDate');
+      error.status = 400;
+      throw error;
+    }
     periodLabel = `${startDate} to ${endDate}`;
   } else {
-    const y = Number(year) || new Date().getFullYear();
-    const m = Number(month) !== undefined ? Number(month) : (new Date().getMonth() + 1);
+    const currentPeriod = getIndianCalendarDate(new Date());
+    const parsedYear = Number(year);
+    const y = year === undefined || year === '' || !Number.isInteger(parsedYear) || parsedYear <= 2000 || parsedYear > 9999
+      ? currentPeriod.year
+      : parsedYear;
+    const m = month === undefined || month === ''
+      ? currentPeriod.month
+      : Number(month);
+    if (!Number.isInteger(m) || m < 1 || m > 12) {
+      const error = new Error('month must be 1-12');
+      error.status = 400;
+      throw error;
+    }
+
     periodStart = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
     // Last day of month
     periodEnd = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));

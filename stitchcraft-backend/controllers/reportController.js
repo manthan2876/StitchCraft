@@ -32,6 +32,6 @@ export const getMonthEndReport = async (req, res) => {
     res.json(report);
   } catch (error) {
     console.error('Month-end report generation error:', error);
-    res.status(500).json({ message: error.message });
+    res.status(error.status || 500).json({ message: error.message });
   }
 };

@@ -8,7 +8,8 @@
     "dev": "nodemon server.js",
     "seed": "node seed.js",
     "migrate:relational": "node scripts/migrate_to_relational.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:live": "node --test integration/live.js"
   },
   "keywords": [],
   "author": "",
