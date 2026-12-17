@@ -19,19 +19,23 @@ export const PublicInvoice = () => {
   const [loading, setLoading] = useState(true);
   const [isExpired, setIsExpired] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [fetchErrorKind, setFetchErrorKind] = useState('');
 
   const tf = (key, fallback) => {
     const val = t(key);
     return val === key ? fallback : val;
   };
 
-  useEffect(() => {
-    const fetchPublicInvoice = async () => {
-      try {
-        // Fetch from unauthenticated public guest endpoint
-        const data = await api.getPublic(`/orders/public/${id}`);
-        setOrder(data);
-      } catch (err) {
+  const fetchPublicInvoice = async () => {
+    setLoading(true);
+    setErrorMsg('');
+    setFetchErrorKind('');
+    setIsExpired(false);
+    try {
+      // Fetch from unauthenticated public guest endpoint
+      const data = await api.getPublic(`/orders/public/${id}`);
+      setOrder(data);
+    } catch (err) {
         console.error('Failed to load guest invoice details:', err);
         const msg = err.response?.data?.message || err.message || '';
         const status = err.status ?? err.response?.status;
@@ -41,12 +45,19 @@ export const PublicInvoice = () => {
           msg.toLowerCase().includes('revoked')
         ) {
           setIsExpired(true);
+          setFetchErrorKind('expired');
+        } else if (status === 404 || msg.toLowerCase().includes('not found')) {
+          setFetchErrorKind('not-found');
+        } else if (!navigator.onLine || status === 0 || err.name === 'TypeError') {
+          setFetchErrorKind('network');
         }
         setErrorMsg(msg);
-      } finally {
-        setLoading(false);
-      }
-    };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
     fetchPublicInvoice();
   }, [id]);
 
@@ -80,8 +91,25 @@ export const PublicInvoice = () => {
       <div className="w-screen h-screen flex items-center justify-center bg-bg-primary p-4">
         <Card className="flex flex-col items-center justify-center py-12 text-center gap-4 max-w-sm w-full">
           <InvoiceIcon className="w-12 h-12 text-text-muted opacity-50" />
-          <h4 className="text-base font-bold text-text-main">{tf('invoiceNotFound', 'Invoice Not Found')}</h4>
-          <p className="text-xs text-text-muted font-medium">{errorMsg || 'This shared link may have expired or the invoice record does not exist.'}</p>
+          <h4 className="text-base font-bold text-text-main">
+            {fetchErrorKind === 'network' ? 'Network connection issue' : fetchErrorKind === 'not-found' ? 'Invoice Not Found' : 'Unable to load invoice'}
+          </h4>
+          <p className="text-xs text-text-muted font-medium">
+            {fetchErrorKind === 'network'
+              ? 'The invoice could not be reached. Check your connection and retry.'
+              : fetchErrorKind === 'not-found'
+                ? 'This shared link does not match an available invoice.'
+                : (errorMsg || 'Please retry loading this shared invoice.')}
+          </p>
+          {fetchErrorKind !== 'not-found' && (
+            <button
+              type="button"
+              onClick={fetchPublicInvoice}
+              className="px-4 py-2 rounded-xl border border-border-medium bg-bg-secondary text-text-main text-xs font-bold"
+            >
+              Retry
+            </button>
+          )}
         </Card>
       </div>
     );
@@ -93,7 +121,9 @@ export const PublicInvoice = () => {
   const paidAmount = order.payment?.paidAmount || 0;
   const balanceDue = Math.max(0, billTotal - paidAmount);
 
-  const upiVpa = order.shop?.upiId || (order.shop?.phone ? `${order.shop.phone.replace(/[^0-9]/g, '').slice(-10)}@upi` : '');
+  const upiVpa = typeof order.shop?.upiId === 'string' && /^[^\s@]+@[^\s@]+$/.test(order.shop.upiId.trim())
+    ? order.shop.upiId.trim()
+    : '';
   const upiPaymentUri = upiVpa
     ? `upi://pay?pa=${encodeURIComponent(upiVpa)}&pn=${encodeURIComponent(order.shop?.shopName || 'StitchCraft')}&am=${balanceDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`Invoice-${order.orderId}`)}`
     : '';
@@ -236,7 +266,7 @@ export const PublicInvoice = () => {
                 <span className="font-extrabold text-base text-text-main">{order.shop?.shopName || 'StitchCraft Tailors'}</span>
                 <span>{order.shop?.address || 'Boutique Tailoring Studio'}</span>
                 {order.shop?.phone && <span>{tf('phone', 'Phone')}: {order.shop.phone}</span>}
-                {order.shop?.upiId && <span className="text-xs font-mono text-text-muted">UPI: {order.shop.upiId}</span>}
+                {upiVpa && <span className="text-xs font-mono text-text-muted">UPI: {upiVpa}</span>}
                 {order.shop?.gstin && <span className="text-xs font-mono text-text-muted">GST: {order.shop.gstin}</span>}
               </div>
             </div>

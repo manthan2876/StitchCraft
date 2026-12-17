@@ -10,6 +10,8 @@ export const Notifications = () => {
   const { t } = useLanguage();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [retrying, setRetrying] = useState(false);
 
   // Helper with fallbacks for translations
   const tf = (key, fallback) => {
@@ -17,15 +19,21 @@ export const Notifications = () => {
     return val === key ? fallback : val;
   };
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (isRetry = false) => {
     setLoading(true);
+    if (isRetry) setRetrying(true);
+    setError('');
     try {
       const data = await api.get('/notifications');
-      setNotifications(data);
+      setNotifications(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to fetch notifications:', err);
+      setError(!navigator.onLine
+        ? 'You are offline. Reconnect and retry to refresh notifications.'
+        : 'Notifications could not be loaded. Please retry.');
     } finally {
       setLoading(false);
+      setRetrying(false);
     }
   };
 
@@ -95,6 +103,22 @@ export const Notifications = () => {
           <div className="text-center py-12 text-sm text-text-muted">
             {tf('syncingNotifications', 'Syncing notifications...')}
           </div>
+        ) : error ? (
+          <Card className="flex flex-col items-center justify-center py-12 text-center">
+            <div className="w-12 h-12 rounded-full bg-color-accent-pink/10 flex items-center justify-center text-color-accent-pink mb-3">
+              <MdInfo className="w-6 h-6" />
+            </div>
+            <h4 className="text-sm font-bold text-text-main">Could not load notifications</h4>
+            <p className="text-xs text-text-muted mt-1 font-semibold">{error}</p>
+            <button
+              type="button"
+              onClick={() => fetchNotifications(true)}
+              disabled={retrying}
+              className="mt-4 px-4 py-2 rounded-xl border border-border-medium bg-bg-secondary text-text-main text-xs font-bold disabled:opacity-60"
+            >
+              {retrying ? 'Retrying...' : 'Retry'}
+            </button>
+          </Card>
         ) : notifications.length === 0 ? (
           <Card className="flex flex-col items-center justify-center py-12 text-center">
             <div className="w-12 h-12 rounded-full bg-bg-hover flex items-center justify-center text-text-muted mb-3">

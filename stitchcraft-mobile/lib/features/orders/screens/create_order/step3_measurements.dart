@@ -77,9 +77,19 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_wizardData == null) {
-      _wizardData =
-          ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>;
-      _initFields();
+      final arguments = ModalRoute.of(context)?.settings.arguments;
+      if (arguments is Map<String, dynamic>) {
+        _wizardData = Map<String, dynamic>.from(arguments);
+        _initFields();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Order draft state was missing. Start again from Step 1.')),
+          );
+          Navigator.pushReplacementNamed(context, '/create_order_step1');
+        });
+      }
     }
   }
 

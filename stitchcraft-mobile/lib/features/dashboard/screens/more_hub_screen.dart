@@ -2,30 +2,61 @@ import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-class MoreHubScreen extends StatelessWidget {
+class MoreHubScreen extends StatefulWidget {
   const MoreHubScreen({super.key});
+
+  @override
+  State<MoreHubScreen> createState() => _MoreHubScreenState();
+}
+
+class _MoreHubScreenState extends State<MoreHubScreen> {
+  String _role = 'OWNER';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRole();
+  }
+
+  Future<void> _loadRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _role = (prefs.getString('userRole') ?? 'OWNER').toUpperCase();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isOwnerOrManager = _role == 'OWNER' || _role == 'MANAGER';
+    final isStaff = _role == 'STAFF';
+    final isKarigar = _role == 'KARIGAR' || _role == 'TAILOR';
     final sections = [
-      (
-        'Workshop & Outsourcing',
-        [
-          ('Workshop & Partner Jobs', Icons.handshake_outlined, '/my_jobs'),
-          ('Inventory', Icons.inventory_2_outlined, '/inventory'),
-          ('Repairs', Icons.build_outlined, '/repairs'),
-        ],
-      ),
-      (
-        'Money & delivery',
-        [
-          ('Invoices', Icons.receipt_long_outlined, '/invoices'),
-          ('Payments', Icons.payments_outlined, '/payments'),
-          ('Deliveries', Icons.local_shipping_outlined, '/deliveries'),
-        ],
-      ),
+      if (isOwnerOrManager || isKarigar)
+        (
+          'Workshop & Outsourcing',
+          [
+            ('Workshop & Partner Jobs', Icons.handshake_outlined, '/my_jobs'),
+            if (isOwnerOrManager)
+              ('Inventory', Icons.inventory_2_outlined, '/inventory'),
+            if (isOwnerOrManager)
+              ('Repairs', Icons.build_outlined, '/repairs'),
+          ],
+        ),
+      if (!isKarigar)
+        (
+          'Money & delivery',
+          [
+            if (isOwnerOrManager)
+              ('Invoices', Icons.receipt_long_outlined, '/invoices'),
+            if (isOwnerOrManager || isStaff)
+              ('Payments', Icons.payments_outlined, '/payments'),
+            ('Deliveries', Icons.local_shipping_outlined, '/deliveries'),
+          ],
+        ),
       (
         'Account',
         [
@@ -34,8 +65,10 @@ class MoreHubScreen extends StatelessWidget {
             Icons.notifications_none,
             '/notifications',
           ),
-          (context.loc.profile, Icons.person_outline, '/profile'),
-          (context.loc.shop_settings, Icons.settings_outlined, '/shop_settings'),
+          if (isOwnerOrManager)
+            (context.loc.profile, Icons.person_outline, '/profile'),
+          if (isOwnerOrManager)
+            (context.loc.shop_settings, Icons.settings_outlined, '/shop_settings'),
           (context.loc.sync_status_title, Icons.sync, '/sync_status'),
         ],
       ),

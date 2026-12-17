@@ -74,7 +74,7 @@
   "registerNewClient": "नया ग्राहक पंजीकृत करें",
   "registerNewClientDesc": "दुकान में नया ग्राहक प्रोफाइल जोड़ें",
   "fullName": "पूरा नाम",
-  "phoneNumber": "फ़ोन नंबर *",
+  "phoneNumber": "फ़ोन नंबर",
   "createProfile": "प्रोफ़ाइल बनाएं",
   "inventoryManager": "स्टॉक प्रबंधन",
   "inventorySub": "कपड़े, धागे, अस्तर और बटन जैसी सामग्रियों का ट्रैक रखें",

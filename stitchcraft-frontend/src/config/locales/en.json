@@ -74,7 +74,7 @@
   "registerNewClient": "Register New Client",
   "registerNewClientDesc": "Add a new customer to your shop's registry",
   "fullName": "Full Name",
-  "phoneNumber": "Phone Number *",
+  "phoneNumber": "Phone Number",
   "createProfile": "Create Profile",
   "inventoryManager": "Inventory Manager",
   "inventorySub": "Track workshop supplies like fabrics, threads, linings, and buttons",

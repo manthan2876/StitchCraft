@@ -1,6 +1,7 @@
 /* src/pages/StaffManagement.jsx */
 import React, { useState, useEffect } from 'react';
 import Card from '../components/common/Card';
+import Modal from '../components/common/Modal';
 import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
@@ -8,7 +9,6 @@ import {
   MdSupervisorAccount,
   MdAdd,
   MdSearch,
-  MdClose,
   MdCheckCircle,
   MdBlock,
   MdDeleteOutline,
@@ -29,6 +29,10 @@ export const StaffManagement = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState('');
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removeLoading, setRemoveLoading] = useState(false);
+  const [removeError, setRemoveError] = useState('');
+  const [actionError, setActionError] = useState('');
   const [newStaff, setNewStaff] = useState({
     name: '',
     email: '',
@@ -73,34 +77,42 @@ export const StaffManagement = () => {
   };
 
   const handleRoleChange = async (staffId, newRole) => {
+    setActionError('');
     try {
       await api.put(`/staff/${staffId}/role`, { role: newRole });
       setStaffList(prev => prev.map(m => m._id === staffId ? { ...m, role: newRole } : m));
     } catch (err) {
-      alert(err.message || 'Failed to update role');
+      setActionError(err.message || 'Failed to update role');
     }
   };
 
   const handleToggleStatus = async (staffId, currentStatus) => {
+    setActionError('');
     try {
       await api.put(`/staff/${staffId}/status`, { isActive: !currentStatus });
       setStaffList(prev => prev.map(m => m._id === staffId ? { ...m, isActive: !currentStatus } : m));
     } catch (err) {
-      alert(err.message || 'Failed to update status');
+      setActionError(err.message || 'Failed to update status');
     }
   };
 
   const handleRemoveStaff = async (staffId, name) => {
-    const confirmMsg = (t('confirmRemoveStaff') || 'Are you sure you want to remove {name} from this shop?').replace('{name}', name);
-    if (!window.confirm(confirmMsg)) {
-      return;
-    }
+    setRemoveTarget({ staffId, name });
+    setRemoveError('');
+  };
 
+  const confirmRemoveStaff = async () => {
+    if (!removeTarget || removeLoading) return;
+    setRemoveLoading(true);
+    setRemoveError('');
     try {
-      await api.delete(`/staff/${staffId}`);
-      setStaffList(prev => prev.filter(m => m._id !== staffId));
+      await api.delete(`/staff/${removeTarget.staffId}`);
+      setStaffList(prev => prev.filter(m => m._id !== removeTarget.staffId));
+      setRemoveTarget(null);
     } catch (err) {
-      alert(err.message || 'Failed to remove staff member');
+      setRemoveError(err.message || 'Failed to remove staff member');
+    } finally {
+      setRemoveLoading(false);
     }
   };
 
@@ -183,6 +195,11 @@ export const StaffManagement = () => {
       </div>
 
       {/* Filter / Search Bar */}
+      {actionError && (
+        <div role="alert" className="rounded-xl border border-color-accent-pink/30 bg-color-accent-pink/10 px-4 py-3 text-xs font-bold text-color-accent-pink">
+          {actionError}
+        </div>
+      )}
       <Card className="flex flex-col sm:flex-row gap-4 justify-between items-center p-4">
         <div className="relative w-full sm:w-72">
           <MdSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted w-4 h-4" />
@@ -331,24 +348,7 @@ export const StaffManagement = () => {
       </Card>
 
       {/* Add Staff Modal */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="w-full max-w-[420px] bg-bg-modal border border-border-medium rounded-[24px] p-6 shadow-2xl relative text-left">
-            <button
-              onClick={() => setIsAddModalOpen(false)}
-              className="absolute right-4 top-4 p-1.5 rounded-lg bg-bg-secondary border border-border-subtle text-text-muted hover:text-text-main cursor-pointer"
-            >
-              <MdClose className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-lg font-black text-text-main flex items-center gap-2 mb-1">
-              <MdSupervisorAccount className="text-color-accent-purple w-5 h-5" />
-              {t('addTeamMember')}
-            </h3>
-            <p className="text-xs text-text-muted mb-5 font-semibold">
-              {t('addMemberDesc')}
-            </p>
-
+      <Modal isOpen={isAddModalOpen} onClose={() => { if (!modalLoading) setIsAddModalOpen(false); }} title={t('addTeamMember')} className="max-w-[420px]">
             <form onSubmit={handleAddStaffSubmit} className="flex flex-col gap-4">
               <div className="flex flex-col gap-1">
                 <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('fullName')} *</label>
@@ -422,9 +422,22 @@ export const StaffManagement = () => {
                 </button>
               </div>
             </form>
-          </div>
+      </Modal>
+
+      <Modal isOpen={Boolean(removeTarget)} onClose={() => { if (!removeLoading) setRemoveTarget(null); }} title="Remove staff member" className="max-w-[420px]">
+        <p className="text-sm text-text-muted">
+          Permanently remove <strong className="text-text-main">{removeTarget?.name}</strong> from this shop? This cannot be undone.
+        </p>
+        {removeError && <p role="alert" className="mt-3 text-xs font-bold text-color-accent-pink">{removeError}</p>}
+        <div className="mt-6 flex gap-3">
+          <button type="button" onClick={() => setRemoveTarget(null)} disabled={removeLoading} className="flex-1 py-2.5 rounded-xl border border-border-medium bg-bg-secondary text-text-main font-bold">
+            {t('cancel')}
+          </button>
+          <button type="button" onClick={confirmRemoveStaff} disabled={removeLoading} className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white-forced font-bold disabled:opacity-60">
+            {removeLoading ? 'Removing...' : 'Remove member'}
+          </button>
         </div>
-      )}
+      </Modal>
     </div>
   );
 };
