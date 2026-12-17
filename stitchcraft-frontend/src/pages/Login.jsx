@@ -66,24 +66,27 @@ export const Login = () => {
 
           <div className="flex flex-col gap-4 w-full">
             <div className="flex flex-col gap-1.5 text-left">
-              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('emailAddress')}</label>
+              <label htmlFor="login-email" className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('emailAddress')}</label>
               <div className="relative">
                 <MdEmail className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-5 h-5" />
                 <input
+                  id="login-email"
                   type="email"
                   value={email}
                   onChange={(e) => { setEmail(e.target.value); setErrorMsg(''); setFieldErrors(prev => ({ ...prev, email: '' })); }}
                   placeholder="name@shop.com"
+                  aria-invalid={fieldErrors.email ? 'true' : undefined}
+                  aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
                   className={`w-full pl-11 pr-4 py-3 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/40 outline-none text-sm transition-all
                     ${fieldErrors.email ? 'border-color-accent-pink' : 'border-border-subtle focus:border-color-accent-purple'}`}
                 />
               </div>
-              {fieldErrors.email && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.email}</span>}
+              {fieldErrors.email && <span id="login-email-error" role="alert" className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.email}</span>}
             </div>
 
             <div className="flex flex-col gap-1.5 text-left">
               <div className="flex items-center justify-between">
-                <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('password') || 'Password'}</label>
+                <label htmlFor="login-password" className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('password') || 'Password'}</label>
                 <Link
                   to="/forgot-password"
                   className="text-[11px] font-semibold text-color-accent-purple hover:underline transition-colors"
@@ -94,10 +97,13 @@ export const Login = () => {
               <div className="relative">
                 <GiPadlock className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-5 h-5" />
                 <input
+                  id="login-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setErrorMsg(''); setFieldErrors(prev => ({ ...prev, password: '' })); }}
                   placeholder="••••••••"
+                  aria-invalid={fieldErrors.password ? 'true' : undefined}
+                  aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
                   className={`w-full pl-11 pr-11 py-3 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/40 outline-none text-sm transition-all
                     ${fieldErrors.password ? 'border-color-accent-pink' : 'border-border-subtle focus:border-color-accent-purple'}`}
                 />
@@ -110,7 +116,7 @@ export const Login = () => {
                   {showPassword ? <MdVisibilityOff className="w-5 h-5" /> : <MdVisibility className="w-5 h-5" />}
                 </button>
               </div>
-              {fieldErrors.password && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.password}</span>}
+              {fieldErrors.password && <span id="login-password-error" role="alert" className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.password}</span>}
             </div>
 
             {errorMsg && (

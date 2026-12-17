@@ -17,6 +17,11 @@ class _DrawerMenuState extends State<DrawerMenu> {
   String _userName = 'Masterji Tailor';
   String _userRole = 'OWNER';
   String? _userAvatar;
+  bool get _isOwnerOrManager =>
+      _userRole == 'OWNER' || _userRole == 'MANAGER';
+  bool get _isKarigar =>
+      _userRole == 'KARIGAR' || _userRole == 'TAILOR';
+  bool get _isStaff => _userRole == 'STAFF';
 
   @override
   void initState() {
@@ -78,47 +83,51 @@ class _DrawerMenuState extends State<DrawerMenu> {
                     Navigator.pushNamed(context, '/orders_pending');
                   },
                 ),
-                ListTile(
-                  leading: const Icon(Icons.people_outline),
-                  title: Text(context.loc.customers),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, '/customers');
-                  },
-                ),
+                if (!_isKarigar)
+                  ListTile(
+                    leading: const Icon(Icons.people_outline),
+                    title: Text(context.loc.customers),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.pushNamed(context, '/customers');
+                    },
+                  ),
                 
                 // Billing & Dispatch Expandable tile
-                ExpansionTile(
-                  leading: const Icon(Icons.receipt_long_outlined),
-                  title: Text(context.loc.billing_dispatch),
-                  childrenPadding: const EdgeInsets.only(left: 16),
-                  children: [
-                    ListTile(
-                      leading: const Icon(Icons.local_shipping_outlined, size: 20),
-                      title: Text(context.loc.deliveries),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.pushNamed(context, '/deliveries');
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.receipt_outlined, size: 20),
-                      title: Text(context.loc.invoices),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.pushNamed(context, '/invoices');
-                      },
-                    ),
-                    ListTile(
-                      leading: const Icon(Icons.payment_outlined, size: 20),
-                      title: Text(context.loc.payments),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.pushNamed(context, '/payments');
-                      },
-                    ),
-                  ],
-                ),
+                if (!_isKarigar)
+                  ExpansionTile(
+                    leading: const Icon(Icons.receipt_long_outlined),
+                    title: Text(context.loc.billing_dispatch),
+                    childrenPadding: const EdgeInsets.only(left: 16),
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.local_shipping_outlined, size: 20),
+                        title: Text(context.loc.deliveries),
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.pushNamed(context, '/deliveries');
+                        },
+                      ),
+                      if (_isOwnerOrManager)
+                        ListTile(
+                          leading: const Icon(Icons.receipt_outlined, size: 20),
+                          title: Text(context.loc.invoices),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.pushNamed(context, '/invoices');
+                          },
+                        ),
+                      if (_isOwnerOrManager || _isStaff)
+                        ListTile(
+                          leading: const Icon(Icons.payment_outlined, size: 20),
+                          title: Text(context.loc.payments),
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.pushNamed(context, '/payments');
+                          },
+                        ),
+                    ],
+                  ),
                 
                 ListTile(
                   leading: const Icon(Icons.handshake_outlined),
@@ -128,22 +137,24 @@ class _DrawerMenuState extends State<DrawerMenu> {
                     Navigator.pushNamed(context, '/my_jobs');
                   },
                 ),
-                ListTile(
-                  leading: const Icon(Icons.inventory_2_outlined),
-                  title: Text(context.loc.inventory_stock),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, '/inventory');
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.account_balance_wallet_outlined),
-                  title: Text(context.loc.khata_ledger),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, '/khata');
-                  },
-                ),
+                if (_isOwnerOrManager)
+                  ListTile(
+                    leading: const Icon(Icons.inventory_2_outlined),
+                    title: Text(context.loc.inventory_stock),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.pushNamed(context, '/inventory');
+                    },
+                  ),
+                if (_isOwnerOrManager)
+                  ListTile(
+                    leading: const Icon(Icons.account_balance_wallet_outlined),
+                    title: Text(context.loc.khata_ledger),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.pushNamed(context, '/khata');
+                    },
+                  ),
                 ListTile(
                   leading: const Icon(Icons.language),
                   title: Text(context.loc.change_language),
@@ -152,14 +163,15 @@ class _DrawerMenuState extends State<DrawerMenu> {
                     Navigator.pushNamed(context, '/language');
                   },
                 ),
-                ListTile(
-                  leading: const Icon(Icons.account_circle_outlined),
-                  title: Text(context.loc.shop_settings),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, '/profile');
-                  },
-                ),
+                if (_isOwnerOrManager)
+                  ListTile(
+                    leading: const Icon(Icons.account_circle_outlined),
+                    title: Text(context.loc.shop_settings),
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.pushNamed(context, '/profile');
+                    },
+                  ),
               ],
             ),
           ),
@@ -171,9 +183,36 @@ class _DrawerMenuState extends State<DrawerMenu> {
               style: const TextStyle(color: AppTheme.alertRed, fontWeight: FontWeight.bold),
             ),
             onTap: () async {
+              final confirmed = await showDialog<bool>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  title: const Text('Log out?'),
+                  content: const Text(
+                    'This ends your current session. Unsaved changes may be lost.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text('Cancel'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.alertRed,
+                      ),
+                      child: const Text('Log out'),
+                    ),
+                  ],
+                ),
+              );
+              if (confirmed != true) return;
               await _authService.logout();
               if (context.mounted) {
-                Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
+                Navigator.pushNamedAndRemoveUntil(
+                  context,
+                  '/login',
+                  (route) => false,
+                );
               }
             },
           ),

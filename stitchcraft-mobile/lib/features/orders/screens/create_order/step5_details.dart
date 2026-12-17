@@ -113,8 +113,20 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _wizardData ??=
-        ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>;
+    if (_wizardData == null) {
+      final arguments = ModalRoute.of(context)?.settings.arguments;
+      if (arguments is Map<String, dynamic>) {
+        _wizardData = Map<String, dynamic>.from(arguments);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Order draft state was missing. Start again from Step 1.')),
+          );
+          Navigator.pushReplacementNamed(context, '/create_order_step1');
+        });
+      }
+    }
   }
 
   Future<void> _selectDueDate(BuildContext context) async {

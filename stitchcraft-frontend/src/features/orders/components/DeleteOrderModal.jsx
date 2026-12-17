@@ -1,4 +1,4 @@
-import { MdClose, MdDelete } from 'react-icons/md';
+import Modal from '../../../components/common/Modal';
 
 export const DeleteOrderModal = ({
   isOpen,
@@ -9,24 +9,10 @@ export const DeleteOrderModal = ({
   onConfirm,
   tf,
 }) => {
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-      <div className="w-full max-w-[420px] bg-bg-modal border border-border-medium rounded-[24px] p-6 shadow-2xl relative text-left">
-        <button
-          onClick={onClose}
-          className="absolute right-4 top-4 p-1.5 rounded-lg bg-bg-secondary border border-border-subtle text-text-muted hover:text-text-main cursor-pointer"
-        >
-          <MdClose className="w-5 h-5" />
-        </button>
-
-        <h3 className="text-lg font-black text-text-main flex items-center gap-2 mb-2">
-          <MdDelete className="text-color-accent-pink w-5 h-5" />
-          {tf('deleteOrder', 'Delete Order')}
-        </h3>
+    <Modal isOpen={isOpen} onClose={onClose} title={tf('deleteOrder', 'Delete Order')} className="max-w-[420px]">
         <p className="text-xs text-text-muted mb-4 font-semibold">
-          {tf('deleteOrderConfirm', 'Are you sure you want to permanently delete the tailoring order record')} <span className="text-text-main font-bold">{orderId}</span>?
+          Permanently delete order <span className="text-text-main font-bold">{orderId}</span>? This removes its recorded payments and cannot be undone.
         </p>
 
         {deleteError && (
@@ -51,7 +37,6 @@ export const DeleteOrderModal = ({
             {deleteLoading ? tf('saving', 'Saving...') : tf('deleteOrder', 'Delete Order')}
           </button>
         </div>
-      </div>
-    </div>
+      </Modal>
   );
 };

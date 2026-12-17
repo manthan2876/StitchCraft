@@ -352,8 +352,9 @@ export const CustomerDetails = () => {
             <p className="text-xs text-text-muted mb-5 font-semibold">{tf('editClientProfileSub', 'Update customer contact information details.')}</p>
             <form onSubmit={handleEditProfileSubmit} className="flex flex-col gap-4">
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('fullName')} *</label>
+                <label htmlFor="edit-customer-name" className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('fullName')} <span aria-hidden="true" className="text-color-accent-pink">*</span></label>
                 <input
+                  id="edit-customer-name"
                   type="text"
                   required
                   value={editName}
@@ -366,8 +367,9 @@ export const CustomerDetails = () => {
               </div>
 
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('phoneNumber', 'Phone Number')} *</label>
+                <label htmlFor="edit-customer-phone" className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('phoneNumber', 'Phone Number')} <span aria-hidden="true" className="text-color-accent-pink">*</span></label>
                 <input
+                  id="edit-customer-phone"
                   type="tel"
                   required
                   value={editPhone}

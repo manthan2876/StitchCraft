@@ -21,6 +21,11 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
   const [avatarUrl, setAvatarUrl] = useState(null);
   const [imageError, setImageError] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const [searchSubmitted, setSearchSubmitted] = useState(false);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 640);
@@ -51,9 +56,11 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
   const [unreadCount, setUnreadCount] = useState(0);
   const [showDropdown, setShowDropdown] = useState(false);
   const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [notificationError, setNotificationError] = useState('');
 
   const fetchNotifications = async (isRetry = false) => {
     setLoadingNotifications(true);
+    setNotificationError('');
     try {
       const data = await api.get('/notifications');
       setNotifications(data || []);
@@ -64,6 +71,9 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
         setTimeout(() => fetchNotifications(true), 3000);
       } else {
         console.warn('Could not fetch notifications in topbar:', err?.message || err);
+        setNotificationError(!navigator.onLine
+          ? 'Offline - reconnect to refresh notifications.'
+          : 'Notifications could not be loaded.');
       }
     } finally {
       setLoadingNotifications(false);
@@ -140,6 +150,63 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
     return formatDate(dateString);
   };
 
+  const clearSearch = () => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchError('');
+    setSearchSubmitted(false);
+  };
+
+  const submitSearch = async (event) => {
+    event?.preventDefault();
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      setSearchResults([]);
+      setSearchError('Enter at least 2 characters.');
+      setSearchSubmitted(true);
+      return;
+    }
+
+    setSearchLoading(true);
+    setSearchError('');
+    setSearchSubmitted(true);
+    try {
+      const [customers, orders] = await Promise.all([
+        api.get(`/customers?search=${encodeURIComponent(query)}`),
+        api.get('/orders'),
+      ]);
+      const orderMatches = (Array.isArray(orders) ? orders : []).filter(order => {
+        const haystack = [order.orderId, order.customerName, order.apparelType]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(query.toLowerCase());
+      });
+      const results = [
+        ...(Array.isArray(customers) ? customers : []).slice(0, 4).map(customer => ({
+          id: customer._id,
+          label: customer.name,
+          detail: 'Customer',
+          path: `/customers/${customer._id}`,
+        })),
+        ...orderMatches.slice(0, 4).map(order => ({
+          id: order._id,
+          label: order.orderId,
+          detail: order.customerName || 'Order',
+          path: `/orders/${order._id}`,
+        })),
+      ];
+      setSearchResults(results);
+    } catch {
+      setSearchResults([]);
+      setSearchError(!navigator.onLine
+        ? 'Search unavailable while offline.'
+        : 'Search could not be completed. Please retry.');
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
   return (
     <div className="h-[80px] px-4 sm:px-8 border-b border-border-subtle flex items-center justify-between bg-bg-secondary select-none print-hidden-element">
       {/* Title & Mobile Toggle */}
@@ -156,12 +223,57 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
 
       {/* Center Search bar */}
       <div className="hidden sm:block w-full max-w-[200px] md:max-w-[380px] mx-4 relative">
-        <input
-          type="text"
-          placeholder={t('searchPlaceholder')}
-          className="w-full bg-bg-input border border-border-subtle text-xs sm:text-sm rounded-lg px-4 py-2.5 pl-11 text-text-main placeholder:text-text-muted/50 outline-none focus:border-color-accent-purple transition-all duration-200"
-        />
-        <MdSearch className="w-4 h-4 sm:w-5 sm:h-5 text-text-muted absolute left-4 top-1/2 transform -translate-y-1/2" />
+        <form onSubmit={submitSearch} role="search">
+          <label htmlFor="global-record-search" className="sr-only">Search customers and orders</label>
+          <input
+            id="global-record-search"
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') clearSearch();
+            }}
+            placeholder={t('searchPlaceholder')}
+            className="w-full bg-bg-input border border-border-subtle text-xs sm:text-sm rounded-lg px-4 py-2.5 pl-11 pr-9 text-text-main placeholder:text-text-muted/50 outline-none focus:border-color-accent-purple transition-all duration-200"
+          />
+          <MdSearch className="w-4 h-4 sm:w-5 sm:h-5 text-text-muted absolute left-4 top-1/2 transform -translate-y-1/2" />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={clearSearch}
+              aria-label="Clear search"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main"
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+          )}
+        </form>
+        {(searchSubmitted || searchLoading) && (
+          <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 rounded-xl border border-border-medium bg-bg-modal shadow-2xl p-2">
+            {searchLoading ? (
+              <p className="px-3 py-4 text-xs text-text-muted text-center">Searching customers and orders...</p>
+            ) : searchError ? (
+              <p role="alert" className="px-3 py-4 text-xs text-color-accent-pink text-center">{searchError}</p>
+            ) : searchResults.length === 0 ? (
+              <p className="px-3 py-4 text-xs text-text-muted text-center">No matching customers or orders.</p>
+            ) : (
+              <>
+                <p className="px-3 pt-1 pb-2 text-[9px] uppercase tracking-wider font-bold text-text-muted">Customers & orders</p>
+                {searchResults.map((result) => (
+                  <button
+                    key={`${result.detail}-${result.id}`}
+                    type="button"
+                    onClick={() => { clearSearch(); navigate(result.path); }}
+                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-bg-hover flex items-center justify-between gap-3"
+                  >
+                    <span className="text-xs font-bold text-text-main truncate">{result.label}</span>
+                    <span className="text-[9px] text-text-muted shrink-0">{result.detail}</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Right widgets */}
@@ -235,6 +347,19 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
                 {loadingNotifications && notifications.length === 0 ? (
                   <div className="py-8 text-center text-xs text-text-muted font-semibold">
                     Loading updates...
+                  </div>
+                ) : notificationError ? (
+                  <div className="py-8 px-4 flex flex-col items-center text-center">
+                    <MdInfo className="w-7 h-7 text-color-accent-pink mb-2" />
+                    <p className="text-xs font-bold text-text-main">Could not load notifications</p>
+                    <p className="mt-1 text-[10px] text-text-muted">{notificationError}</p>
+                    <button
+                      type="button"
+                      onClick={() => fetchNotifications(true)}
+                      className="mt-3 px-3 py-1.5 rounded-lg border border-border-medium text-xs font-bold text-text-main"
+                    >
+                      Retry
+                    </button>
                   </div>
                 ) : notifications.length === 0 ? (
                   <div className="py-10 flex flex-col items-center justify-center text-center px-4">
@@ -317,7 +442,7 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
             </span>
           </div>
 
-          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full overflow-hidden border-2 border-border-medium group-hover:border-color-accent-purple/60 bg-bg-card flex items-center justify-center shadow-md transition-all">
+          <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full overflow-hidden border-2 border-border-medium group-hover:border-color-accent-purple/60 bg-color-accent-purple flex items-center justify-center shadow-md transition-all">
             {avatarUrl && !imageError ? (
               <img
                 src={avatarUrl}

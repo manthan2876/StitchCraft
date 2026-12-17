@@ -2,9 +2,31 @@ import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-class RoleSelectionScreen extends StatelessWidget {
+class RoleSelectionScreen extends StatefulWidget {
   const RoleSelectionScreen({super.key});
+
+  @override
+  State<RoleSelectionScreen> createState() => _RoleSelectionScreenState();
+}
+
+class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
+  String _role = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRole();
+  }
+
+  Future<void> _loadRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _role = (prefs.getString('userRole') ?? '').toUpperCase();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +69,16 @@ class RoleSelectionScreen extends StatelessWidget {
                         color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                       ),
                     ),
+                    if (_role.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Chip(
+                        avatar: const Icon(
+                          Icons.badge_outlined,
+                          size: 18,
+                        ),
+                        label: Text('Resolved role: $_role'),
+                      ),
+                    ],
                   ],
                 ),
               ),
