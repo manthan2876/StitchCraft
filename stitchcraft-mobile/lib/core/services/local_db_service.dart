@@ -731,7 +731,7 @@ class LocalDatabaseService {
       final List<dynamic> whereArgs;
       if (shopId != null && shopId.isNotEmpty) {
         whereClause =
-            'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = "" OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
+            'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = \'\' OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
         whereArgs = [shopId, shopId];
       } else {
         whereClause = 'WHERE orders.sync_status != 2';
@@ -760,7 +760,7 @@ class LocalDatabaseService {
           final List<dynamic> whereArgs;
           if (shopId != null && shopId.isNotEmpty) {
             whereClause =
-                'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = "" OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
+                'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = \'\' OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
             whereArgs = [shopId, shopId];
           } else {
             whereClause = 'WHERE orders.sync_status != 2';
