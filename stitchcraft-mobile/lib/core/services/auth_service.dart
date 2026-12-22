@@ -17,6 +17,7 @@ class AuthService {
     iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
   );
   static const String _tokenKey = 'auth_token';
+  static const String _supabaseUserIdKey = 'supabase_user_id';
 
   static String get baseUrl => ApiConfig.baseUrl;
 
@@ -49,7 +50,8 @@ class AuthService {
       if (token == null) {
         return {
           'requiresVerification': true,
-          'message': 'Account created! Please check your email to verify your account before logging in.',
+          'message':
+              'Account created! Please check your email to verify your account before logging in.',
         };
       }
 
@@ -87,6 +89,10 @@ class AuthService {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove('token'); // Clear from plaintext storage
         await prefs.setString('userId', newUser.id);
+        final supabaseUserId = sbResponse.user?.id;
+        if (supabaseUserId != null) {
+          await prefs.setString(_supabaseUserIdKey, supabaseUserId);
+        }
         await prefs.setString('userName', newUser.name);
         await prefs.setString('userRole', data['role'] ?? 'owner');
         if (data['shopId'] != null) {
@@ -105,7 +111,10 @@ class AuthService {
   }
 
   // Verify email using 6-digit OTP code or confirmation token received in Gmail
-  Future<Map<String, dynamic>?> verifyEmailOtp(String email, String token) async {
+  Future<Map<String, dynamic>?> verifyEmailOtp(
+    String email,
+    String token,
+  ) async {
     try {
       final cleanEmail = email.trim().toLowerCase();
       final cleanToken = token.trim();
@@ -134,7 +143,10 @@ class AuthService {
           );
         }
       } catch (sbErr) {
-        developer.log('Direct Supabase verify note: $sbErr', name: 'AuthService');
+        developer.log(
+          'Direct Supabase verify note: $sbErr',
+          name: 'AuthService',
+        );
       }
 
       // 2. Call backend /api/auth/verify to provision user & shop
@@ -178,6 +190,10 @@ class AuthService {
         await prefs.setBool('isLoggedIn', true);
         await prefs.remove('token');
         if (userId.isNotEmpty) await prefs.setString('userId', userId);
+        final supabaseUserId = authResp?.user?.id;
+        if (supabaseUserId != null) {
+          await prefs.setString(_supabaseUserIdKey, supabaseUserId);
+        }
         if (userName.isNotEmpty) await prefs.setString('userName', userName);
         await prefs.setString('userRole', role);
         if (shopId != null && shopId.toString().isNotEmpty) {
@@ -224,7 +240,9 @@ class AuthService {
       );
       if (res.statusCode != 200) {
         final body = json.decode(res.body);
-        throw Exception(body['message'] ?? 'Failed to resend verification email');
+        throw Exception(
+          body['message'] ?? 'Failed to resend verification email',
+        );
       }
     }
   }
@@ -236,23 +254,29 @@ class AuthService {
         throw Exception('Email and password cannot be empty');
       }
 
-      // Authenticate through the deployed API, which owns Supabase Auth.
-      // This also provides the application profile in the same request.
+      final cleanEmail = email.trim().toLowerCase();
+      final authResponse = await Supabase.instance.client.auth
+          .signInWithPassword(email: cleanEmail, password: password);
+      final accessToken = authResponse.session?.accessToken;
+      if (accessToken == null || accessToken.isEmpty) {
+        throw StateError('Sign-in did not return an active session.');
+      }
+
+      // The API provisions/loads the app profile; the SDK session retains the
+      // refresh token needed to renew the access token after it expires.
       final response = await http.post(
         Uri.parse('$baseUrl/auth/login'),
         headers: {
           'Content-Type': 'application/json',
+          'Authorization': 'Bearer $accessToken',
         },
-        body: json.encode({
-          'email': email.trim().toLowerCase(),
-          'password': password,
-        }),
+        body: json.encode({'email': cleanEmail}),
       );
 
       final data = json.decode(response.body);
 
       if (response.statusCode == 200) {
-        final String? token = data['token'];
+        final String? token = data['token'] ?? accessToken;
         if (token == null || token.isEmpty) {
           throw Exception('The server did not return an authentication token');
         }
@@ -260,7 +284,9 @@ class AuthService {
         final String userName = data['name'] ?? '';
         final String userEmail = data['email'] ?? email;
         final String role = data['role'] ?? 'owner';
-        final String? shopId = data['shopId'] is Map ? data['shopId']['_id'] : data['shopId'];
+        final String? shopId = data['shopId'] is Map
+            ? data['shopId']['_id']
+            : data['shopId'];
 
         // Save local user copy
         final newUser = User(
@@ -277,7 +303,9 @@ class AuthService {
 
         final prefs = await SharedPreferences.getInstance();
         final String? previousShopId = prefs.getString('shopId');
-        if (shopId != null && previousShopId != null && previousShopId != shopId) {
+        if (shopId != null &&
+            previousShopId != null &&
+            previousShopId != shopId) {
           // If a different shop logs in on the device, clear out old shop data to prevent cross-tailor data leakage
           await _dbService.clearAllData();
         }
@@ -285,6 +313,10 @@ class AuthService {
         await prefs.setBool('isLoggedIn', true);
         await prefs.remove('token'); // Clear from plaintext storage
         await prefs.setString('userId', userId);
+        final supabaseUserId = authResponse.user?.id;
+        if (supabaseUserId != null) {
+          await prefs.setString(_supabaseUserIdKey, supabaseUserId);
+        }
         await prefs.setString('userName', userName);
         await prefs.setString('userRole', role);
         final String? avatar = data['avatar'] ?? data['avatarUrl'];
@@ -316,6 +348,7 @@ class AuthService {
       await prefs.setBool('isLoggedIn', false);
       await prefs.remove('token');
       await prefs.remove('userId');
+      await prefs.remove(_supabaseUserIdKey);
       await prefs.remove('userName');
       await prefs.remove('userRole');
       await prefs.remove('userAvatar');
@@ -378,17 +411,40 @@ class AuthService {
   Future<bool> isKarigar() async => (await getUserRoleEnum()).isKarigar;
   Future<bool> canManageShop() async => (await getUserRoleEnum()).canManageShop;
   Future<bool> canDeleteShop() async => (await getUserRoleEnum()).canDeleteShop;
-  Future<bool> canManageStaff() async => (await getUserRoleEnum()).canManageStaff;
-  Future<bool> canDeleteOrders() async => (await getUserRoleEnum()).canDeleteOrders;
-  Future<bool> canViewFinancials() async => (await getUserRoleEnum()).canViewFinancials;
+  Future<bool> canManageStaff() async =>
+      (await getUserRoleEnum()).canManageStaff;
+  Future<bool> canDeleteOrders() async =>
+      (await getUserRoleEnum()).canDeleteOrders;
+  Future<bool> canViewFinancials() async =>
+      (await getUserRoleEnum()).canViewFinancials;
 
-  // Get Current JWT Token (from Supabase Auth session with fallback to Secure Storage)
+  // Refresh the matching Supabase session before falling back to the API token.
   Future<String?> getToken() async {
+    final prefs = await SharedPreferences.getInstance();
+    var secureToken = await _secureStorage.read(key: _tokenKey);
+    final legacyToken = prefs.getString('token');
+    if ((secureToken == null || secureToken.isEmpty) &&
+        legacyToken != null &&
+        legacyToken.isNotEmpty) {
+      await _secureStorage.write(key: _tokenKey, value: legacyToken);
+      await prefs.remove('token');
+      secureToken = legacyToken;
+    }
+
     try {
       final session = Supabase.instance.client.auth.currentSession;
-      if (session != null) {
+      final supabaseUserId = prefs.getString(_supabaseUserIdKey);
+      final isMatchingSession =
+          session != null &&
+          (supabaseUserId != null
+              ? session.user.id == supabaseUserId
+              : secureToken != null && session.accessToken == secureToken);
+      if (session != null && isMatchingSession) {
         if (session.isExpired) {
-          developer.log('Supabase token expired. Refreshing session...', name: 'AuthService');
+          developer.log(
+            'Supabase token expired. Refreshing session...',
+            name: 'AuthService',
+          );
           final response = await Supabase.instance.client.auth.refreshSession();
           final newToken = response.session?.accessToken;
           if (newToken != null && newToken.isNotEmpty) {
@@ -398,29 +454,21 @@ class AuthService {
         } else {
           final token = session.accessToken;
           if (token.isNotEmpty) {
+            if (token != secureToken) {
+              await _secureStorage.write(key: _tokenKey, value: token);
+            }
             return token;
           }
         }
       }
     } catch (e) {
-      developer.log('Supabase token check/refresh note: $e', name: 'AuthService');
+      developer.log(
+        'Supabase token check/refresh note: $e',
+        name: 'AuthService',
+      );
     }
 
-    final secureToken = await _secureStorage.read(key: _tokenKey);
-    if (secureToken != null && secureToken.isNotEmpty) {
-      return secureToken;
-    }
-
-    // Auto-migrate legacy token if present
-    final prefs = await SharedPreferences.getInstance();
-    final legacyToken = prefs.getString('token');
-    if (legacyToken != null && legacyToken.isNotEmpty) {
-      await _secureStorage.write(key: _tokenKey, value: legacyToken);
-      await prefs.remove('token');
-      return legacyToken;
-    }
-
-    return null;
+    return secureToken;
   }
 
   // Force refresh active session token

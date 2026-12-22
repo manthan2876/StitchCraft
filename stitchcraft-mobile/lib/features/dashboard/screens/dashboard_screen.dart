@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
@@ -86,8 +87,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // Check internet connectivity to dynamically determine offline state
     bool offline = false;
     try {
-      final lookup = await InternetAddress.lookup('google.com')
-          .timeout(const Duration(seconds: 2));
+      final lookup = await InternetAddress.lookup(
+        'google.com',
+      ).timeout(const Duration(seconds: 2));
       if (lookup.isEmpty || lookup[0].rawAddress.isEmpty) {
         offline = true;
       }
@@ -103,29 +105,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
       try {
         final token = await _authService.getToken();
         if (token != null) {
-          final txResp = await http.get(
-            Uri.parse('${AuthService.baseUrl}/ledger/journal?category=Payments'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          ).timeout(const Duration(seconds: 4));
+          final txResp = await http
+              .get(
+                Uri.parse(
+                  '${AuthService.baseUrl}/ledger/journal?category=Payments',
+                ),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+              )
+              .timeout(const Duration(seconds: 4));
 
           if (txResp.statusCode == 200) {
             final txData = json.decode(txResp.body);
             if (txData is List) {
               for (final item in txData) {
-                final refId = (item['referenceId'] ?? item['orderId'] ?? '').toString();
+                final refId = (item['referenceId'] ?? item['orderId'] ?? '')
+                    .toString();
                 final txId = (item['_id'] ?? item['id'] ?? '').toString();
                 final amt = (item['amount'] as num?)?.toDouble() ?? 0.0;
                 final pDate = _extractDate(item['date']);
-                if (amt > 0 && pDate != null && txId.isNotEmpty && refId.isNotEmpty) {
+                if (amt > 0 &&
+                    pDate != null &&
+                    txId.isNotEmpty &&
+                    refId.isNotEmpty) {
                   try {
                     await _localDb.insertPayment({
                       'id': txId,
                       'order_id': refId,
                       'amount': amt,
-                      'payment_method': (item['paymentMethod'] ?? 'Cash').toString(),
+                      'payment_method': (item['paymentMethod'] ?? 'Cash')
+                          .toString(),
                       'date': pDate.millisecondsSinceEpoch,
                       'shop_id': currentShopId,
                       'sync_status': 0,
@@ -146,7 +157,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // Fetch SQLite metrics strictly scoped to this tailor's shop
       final orders = await _localDb.getAllOrders(shopId: currentShopId);
       final expenses = await _localDb.getAllExpenses(shopId: currentShopId);
-      final localPayments = await _localDb.getAllPayments(shopId: currentShopId);
+      final localPayments = await _localDb.getAllPayments(
+        shopId: currentShopId,
+      );
 
       final now = DateTime.now();
 
@@ -154,9 +167,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final Set<String> outsourcedOrderIds = {};
       for (final o in orders) {
         final orderId = (o['id'] ?? o['_id'] ?? '').toString();
-        final bool isPartnerJob = o['isPartnerJob'] == true ||
+        final bool isPartnerJob =
+            o['isPartnerJob'] == true ||
             o['isOutsourcedToMe'] == true ||
-            (o['origin_shop_name'] != null && o['origin_shop_name'].toString().isNotEmpty) ||
+            (o['origin_shop_name'] != null &&
+                o['origin_shop_name'].toString().isNotEmpty) ||
             (currentShopId != null &&
                 o['delegated_to_shop_id'] != null &&
                 o['delegated_to_shop_id'].toString() == currentShopId &&
@@ -174,7 +189,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       for (final e in expenses) {
         final amt = (e['amount'] as num?)?.toDouble() ?? 0.0;
-        final expDate = _extractDate(e['date'] ?? e['createdAt'] ?? e['updated_at']);
+        final expDate = _extractDate(
+          e['date'] ?? e['createdAt'] ?? e['updated_at'],
+        );
         if (amt <= 0 || expDate == null) continue;
 
         final type = (e['type'] ?? 'expense').toString().toLowerCase();
@@ -210,7 +227,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // 3. Extract income from orders that don't yet have discrete records in order_payments
       for (final o in orders) {
         final orderId = (o['id'] ?? o['_id'] ?? '').toString();
-        if (orderId.isNotEmpty && ordersWithDiscretePayments.contains(orderId)) {
+        if (orderId.isNotEmpty &&
+            ordersWithDiscretePayments.contains(orderId)) {
           // Already accounted for via discrete payments in order_payments
           continue;
         }
@@ -233,7 +251,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final updateDate = _extractDate(o['updated_at']);
 
         // Check if an older order was updated today with a payment (offline/unmigrated fallback)
-        if (orderDate != null && updateDate != null && !_isSameDay(orderDate, updateDate)) {
+        if (orderDate != null &&
+            updateDate != null &&
+            !_isSameDay(orderDate, updateDate)) {
           if (_isSameDay(updateDate, now)) {
             // Keep booking advance on orderDate (so yesterday keeps its bump),
             // and attribute the recent payment bump to updateDate
@@ -242,14 +262,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             incomeItems.add(_CashFlowItem(amount: half, date: updateDate));
           } else {
             // If updated in the past without discrete payment rows, attribute to booking date
-            incomeItems.add(_CashFlowItem(amount: collectedAmount, date: orderDate));
+            incomeItems.add(
+              _CashFlowItem(amount: collectedAmount, date: orderDate),
+            );
           }
         } else {
           final paymentDate = orderDate ?? updateDate ?? now;
-          incomeItems.add(_CashFlowItem(
-            amount: collectedAmount,
-            date: paymentDate,
-          ));
+          incomeItems.add(
+            _CashFlowItem(amount: collectedAmount, date: paymentDate),
+          );
         }
       }
 
@@ -330,7 +351,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
 
       final double totalIncome = incomeGraph.fold(0.0, (sum, val) => sum + val);
-      final double totalExpense = expenseGraph.fold(0.0, (sum, val) => sum + val);
+      final double totalExpense = expenseGraph.fold(
+        0.0,
+        (sum, val) => sum + val,
+      );
       final double netProfit = totalIncome - totalExpense;
 
       // Priority Action counts
@@ -351,18 +375,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
             !_isClosedStatus(o['status']);
       }).toList();
 
-      final moneyToCollect = orders.where((order) {
-        final orderId = (order['id'] ?? order['_id'] ?? '').toString();
-        // Never count another tailor's outsourced jobs towards customer Udhar to collect
-        if (orderId.isNotEmpty && outsourcedOrderIds.contains(orderId)) {
-          return false;
-        }
-        return true;
-      }).fold<double>(0, (sum, order) {
-        final total = (order['total_amount'] as num?)?.toDouble() ?? 0;
-        final advance = (order['advance_amount'] as num?)?.toDouble() ?? 0;
-        return sum + (total - advance).clamp(0, double.infinity);
-      });
+      final moneyToCollect = orders
+          .where((order) {
+            final orderId = (order['id'] ?? order['_id'] ?? '').toString();
+            // Never count another tailor's outsourced jobs towards customer Udhar to collect
+            if (orderId.isNotEmpty && outsourcedOrderIds.contains(orderId)) {
+              return false;
+            }
+            return true;
+          })
+          .fold<double>(0, (sum, order) {
+            final total = (order['total_amount'] as num?)?.toDouble() ?? 0;
+            final advance = (order['advance_amount'] as num?)?.toDouble() ?? 0;
+            return sum + (total - advance).clamp(0, double.infinity);
+          });
 
       int effectiveDueToday = dueToday.length;
       int effectiveLate = late.length;
@@ -372,25 +398,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
         try {
           final token = await _authService.getToken();
           if (token != null) {
-            final statsResp = await http.get(
-              Uri.parse('${AuthService.baseUrl}/dashboard/stats'),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-              },
-            ).timeout(const Duration(seconds: 4));
+            final statsResp = await http
+                .get(
+                  Uri.parse('${AuthService.baseUrl}/dashboard/stats'),
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': 'Bearer $token',
+                  },
+                )
+                .timeout(const Duration(seconds: 4));
 
             if (statsResp.statusCode == 200) {
               final stats = json.decode(statsResp.body);
               if (stats is Map<String, dynamic>) {
                 if (stats['todayDeliveryCount'] is num) {
-                  effectiveDueToday = (stats['todayDeliveryCount'] as num).toInt();
+                  effectiveDueToday = (stats['todayDeliveryCount'] as num)
+                      .toInt();
                 }
                 if (stats['lateDeliveryCount'] is num) {
                   effectiveLate = (stats['lateDeliveryCount'] as num).toInt();
                 }
                 if (stats['totalUdharAmount'] is num) {
-                  effectiveMoneyToCollect = (stats['totalUdharAmount'] as num).toDouble();
+                  effectiveMoneyToCollect = (stats['totalUdharAmount'] as num)
+                      .toDouble();
                 }
               }
             }
@@ -520,16 +550,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cardColor = theme.cardTheme.color ?? const Color(0xFF1A2231);
+    final isLargeText = MediaQuery.textScalerOf(context).scale(24) > 28;
 
     final bool isGraphEmpty =
-        _incomePoints.every((p) => p == 0) && _expensePoints.every((p) => p == 0);
+        _incomePoints.every((p) => p == 0) &&
+        _expensePoints.every((p) => p == 0);
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: const CustomAppBar(
+      appBar: CustomAppBar(
         title: 'StitchCraft Dashboard',
         automaticallyImplyLeading: false,
+        maxTitleLines: isLargeText ? 2 : 1,
+        toolbarHeight: isLargeText ? 84 : null,
       ),
       body: RefreshIndicator(
         onRefresh: _fetchDashboardData,
@@ -574,41 +607,60 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         vertical: 8,
                         horizontal: 16,
                       ),
-                      color: cardColor,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: ['Today', 'Weekly', 'Monthly'].map((filter) {
+                      height: 64,
+                      color: theme.colorScheme.surface,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: 3,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(width: AppSpacing.small),
+                        itemBuilder: (context, index) {
+                          final filter = ['Today', 'Weekly', 'Monthly'][index];
                           final isSelected = _timeFilter == filter;
-                          return GestureDetector(
+                          return InkWell(
                             onTap: () {
                               setState(() {
                                 _timeFilter = filter;
                               });
                               _fetchDashboardData();
                             },
+                            borderRadius: BorderRadius.circular(AppRadii.pill),
                             child: Container(
+                              constraints: const BoxConstraints(
+                                minWidth: 88,
+                                minHeight: AppSizes.minTouchTarget,
+                              ),
+                              alignment: Alignment.center,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 8,
+                                horizontal: AppSpacing.medium,
                               ),
                               decoration: BoxDecoration(
                                 color: isSelected
-                                    ? AppTheme.brandPurple
+                                    ? theme.colorScheme.primary
                                     : Colors.transparent,
-                                borderRadius: BorderRadius.circular(20),
+                                borderRadius: BorderRadius.circular(
+                                  AppRadii.pill,
+                                ),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.outline,
+                                ),
                               ),
                               child: Text(
                                 filter,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  fontWeight: FontWeight.bold,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: isSelected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
                                   color: isSelected
-                                      ? Colors.white
-                                      : AppTheme.darkGrey,
+                                      ? theme.colorScheme.onPrimary
+                                      : theme.colorScheme.onSurface,
                                 ),
                               ),
                             ),
                           );
-                        }).toList(),
+                        },
                       ),
                     ),
 
@@ -620,7 +672,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: AppTheme.safetyOrange.withValues(alpha: 0.10),
+                            color: AppTheme.safetyOrange.withValues(
+                              alpha: 0.10,
+                            ),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: AppTheme.safetyOrange.withValues(
@@ -696,15 +750,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             AppTheme.trustGreen,
                             () => Navigator.pushNamed(context, '/khata'),
                           ),
-                          const SizedBox(height: 12),
-                          PrimaryNextAction(
-                            label: context.loc.start_new_order,
-                            icon: Icons.add,
-                            onPressed: () => Navigator.pushNamed(
-                              context,
-                              '/create_order_customer',
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -723,7 +768,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             Navigator.pushNamed(
                               context,
                               '/order_details',
-                              arguments: _nextUpOrder!['id'] ?? _nextUpOrder!['_id'] ?? '',
+                              arguments:
+                                  _nextUpOrder!['id'] ??
+                                  _nextUpOrder!['_id'] ??
+                                  '',
                             ).then((_) => _fetchDashboardData());
                           },
                           padding: const EdgeInsets.all(16),
@@ -731,20 +779,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
                                   Expanded(
                                     child: Text(
                                       '${_nextUpOrder!['customer_name'] ?? 'Customer'} • ${_nextUpOrder!['garment_type'] ?? 'Garment'}',
-                                      style: theme.textTheme.titleMedium?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                   StatusBadge(
-                                    status: (_nextUpOrder!['status'] ?? 'Incoming').toString(),
+                                    status:
+                                        (_nextUpOrder!['status'] ?? 'Incoming')
+                                            .toString(),
                                     compact: true,
                                   ),
                                 ],
@@ -752,14 +804,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               const SizedBox(height: 8),
                               Builder(
                                 builder: (context) {
-                                  final orderId = (_nextUpOrder!['id'] ?? '').toString();
-                                  final displayId = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
-                                  final dueDate = _nextUpOrder!['due_date'] != null
-                                      ? _nextUpOrder!['due_date'].toString().split('T').first
+                                  final orderId = (_nextUpOrder!['id'] ?? '')
+                                      .toString();
+                                  final displayId = orderId.length > 8
+                                      ? orderId.substring(0, 8)
+                                      : orderId;
+                                  final dueDate =
+                                      _nextUpOrder!['due_date'] != null
+                                      ? _nextUpOrder!['due_date']
+                                            .toString()
+                                            .split('T')
+                                            .first
                                       : 'Today';
                                   return Text(
                                     'Order #$displayId • Due: $dueDate',
-                                    style: const TextStyle(color: AppTheme.darkGrey, fontSize: 13),
+                                    style: const TextStyle(
+                                      color: AppTheme.darkGrey,
+                                      fontSize: 13,
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   );
@@ -778,7 +840,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 4),
-                                  const Icon(Icons.arrow_forward, size: 16, color: AppTheme.brandPurple),
+                                  const Icon(
+                                    Icons.arrow_forward,
+                                    size: 16,
+                                    color: AppTheme.brandPurple,
+                                  ),
                                 ],
                               ),
                             ],
@@ -807,15 +873,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   children: [
                                     Text(
                                       'Cash Flow ($_timeFilter)',
-                                      style: theme.textTheme.titleMedium?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                                      style: theme.textTheme.titleMedium
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                     ),
                                     Text(
                                       'Collected Payments vs Expenses',
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        color: AppTheme.darkGrey,
-                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(color: AppTheme.darkGrey),
                                     ),
                                   ],
                                 ),
@@ -826,8 +892,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   ),
                                   decoration: BoxDecoration(
                                     color: _netProfit >= 0
-                                        ? const Color(0xFF10B981).withValues(alpha: 0.15)
-                                        : const Color(0xFFF43F5E).withValues(alpha: 0.15),
+                                        ? const Color(
+                                            0xFF10B981,
+                                          ).withValues(alpha: 0.15)
+                                        : const Color(
+                                            0xFFF43F5E,
+                                          ).withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                   child: Text(
@@ -852,11 +922,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               children: [
                                 _legendBadge(
                                   color: const Color(0xFF10B981),
-                                  label: 'Income: ${_formatIndianCurrency(_totalIncome)}',
+                                  label:
+                                      'Income: ${_formatIndianCurrency(_totalIncome)}',
                                 ),
                                 _legendBadge(
                                   color: const Color(0xFFF43F5E),
-                                  label: 'Expense: ${_formatIndianCurrency(_totalExpense)}',
+                                  label:
+                                      'Expense: ${_formatIndianCurrency(_totalExpense)}',
                                 ),
                               ],
                             ),
@@ -882,9 +954,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   .map(
                                     (label) => Text(
                                       label,
-                                      style: theme.textTheme.labelSmall?.copyWith(
-                                        color: AppTheme.darkGrey,
-                                      ),
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(color: AppTheme.darkGrey),
                                     ),
                                   )
                                   .toList(),
@@ -908,10 +979,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Container(
           width: 9,
           height: 9,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-          ),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
         Text(

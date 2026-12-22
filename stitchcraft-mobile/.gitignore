@@ -49,7 +49,6 @@ android/captures/
 android/app/*.iml
 android/local.properties
 android/key.properties
-android/gradle/
 android/app/build/
 
 # Linux
