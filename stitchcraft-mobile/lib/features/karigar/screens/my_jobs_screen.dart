@@ -250,9 +250,9 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
         automaticallyImplyLeading: !widget.isTab,
         bottom: TabBar(
           controller: _tabController,
-          labelColor: AppTheme.brandPurple,
-          unselectedLabelColor: AppTheme.darkGrey,
-          indicatorColor: AppTheme.brandPurple,
+          labelColor: theme.colorScheme.primary,
+          unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
+          indicatorColor: theme.colorScheme.primary,
           indicatorWeight: 3,
           tabs: [
             Tab(
@@ -289,7 +289,6 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
   }
 
   Widget _buildWorkshopTab(ThemeData theme) {
-    final isDark = theme.brightness == Brightness.dark;
 
     return Column(
       children: [
@@ -307,9 +306,9 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                     _loadWorkshopJobs();
                   }
                 },
-                selectedColor: AppTheme.brandPurple.withValues(alpha: 0.2),
+                selectedColor: theme.colorScheme.primary.withValues(alpha: 0.2),
                 labelStyle: TextStyle(
-                  color: _filter == 'all' ? AppTheme.brandPurple : null,
+                  color: _filter == 'all' ? theme.colorScheme.primary : null,
                   fontWeight: _filter == 'all' ? FontWeight.bold : FontWeight.normal,
                 ),
               ),
@@ -323,9 +322,9 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                     _loadWorkshopJobs();
                   }
                 },
-                selectedColor: AppTheme.brandPurple.withValues(alpha: 0.2),
+                selectedColor: theme.colorScheme.primary.withValues(alpha: 0.2),
                 labelStyle: TextStyle(
-                  color: _filter == 'today' ? AppTheme.brandPurple : null,
+                  color: _filter == 'today' ? theme.colorScheme.primary : null,
                   fontWeight: _filter == 'today' ? FontWeight.bold : FontWeight.normal,
                 ),
               ),
@@ -343,7 +342,7 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                     )
                   : RefreshIndicator(
                       onRefresh: _loadWorkshopJobs,
-                      color: AppTheme.brandPurple,
+                      color: theme.colorScheme.primary,
                       child: ListView.builder(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                         itemCount: _jobs.length,
@@ -361,7 +360,7 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(16),
                               side: BorderSide(
-                                color: isDark ? AppTheme.lightGrey : Colors.black.withValues(alpha: 0.06),
+                                color: theme.dividerColor,
                               ),
                             ),
                             child: Padding(
@@ -391,8 +390,8 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                                       Expanded(
                                         child: Text(
                                           'Order #${id.length > 8 ? id.substring(0, 8) : id}',
-                                          style: const TextStyle(
-                                            color: AppTheme.darkGrey,
+                                          style: TextStyle(
+                                            color: theme.colorScheme.onSurfaceVariant,
                                             fontSize: 13,
                                           ),
                                           maxLines: 1,
@@ -430,7 +429,7 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                                       Expanded(
                                         child: ElevatedButton.icon(
                                           style: ElevatedButton.styleFrom(
-                                            backgroundColor: AppTheme.brandPurple,
+                                            backgroundColor: theme.colorScheme.primary,
                                             foregroundColor: Colors.white,
                                             minimumSize: const Size(0, 46),
                                             shape: RoundedRectangleBorder(
@@ -461,7 +460,6 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
   }
 
   Widget _buildPartnerJobsTab(ThemeData theme) {
-    final isDark = theme.brightness == Brightness.dark;
 
     return _isLoading
         ? const LoadingView()
@@ -473,7 +471,7 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
               )
             : RefreshIndicator(
                 onRefresh: _loadPartnerJobs,
-                color: AppTheme.brandPurple,
+                color: theme.colorScheme.primary,
                 child: ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   itemCount: _partnerJobs.length,
@@ -492,8 +490,8 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                       margin: const EdgeInsets.only(bottom: 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
-                        side: const BorderSide(
-                          color: AppTheme.brandPurple,
+                        side: BorderSide(
+                          color: theme.colorScheme.primary,
                           width: 1.2,
                         ),
                       ),
@@ -525,18 +523,18 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               decoration: BoxDecoration(
-                                color: AppTheme.brandPurple.withValues(alpha: 0.12),
+                                color: theme.colorScheme.primary.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.storefront_outlined, size: 16, color: AppTheme.brandPurple),
+                                  Icon(Icons.storefront_outlined, size: 16, color: theme.colorScheme.primary),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
                                       'From: $originShop',
-                                      style: const TextStyle(
-                                        color: AppTheme.brandPurple,
+style: TextStyle(
+                                         color: theme.colorScheme.primary,
                                         fontWeight: FontWeight.bold,
                                         fontSize: 12,
                                       ),
@@ -564,7 +562,7 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                               Text(
                                 'Note: $notes',
                                 style: TextStyle(
-                                  color: isDark ? AppTheme.lightGrey : AppTheme.darkGrey,
+                                  color: theme.colorScheme.onSurfaceVariant,
                                   fontSize: 12,
                                   fontStyle: FontStyle.italic,
                                 ),
@@ -598,7 +596,7 @@ class _MyJobsScreenState extends State<MyJobsScreen> with SingleTickerProviderSt
                                 Expanded(
                                   child: ElevatedButton.icon(
                                     style: ElevatedButton.styleFrom(
-                                      backgroundColor: AppTheme.brandPurple,
+                                      backgroundColor: theme.colorScheme.primary,
                                       foregroundColor: Colors.white,
                                       minimumSize: const Size(0, 46),
                                       shape: RoundedRectangleBorder(

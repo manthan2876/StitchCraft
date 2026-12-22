@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
+import 'package:stitchcraft/core/widgets/state_views.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/repositories/inventory_repository.dart';
@@ -63,7 +65,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
             duration: const Duration(seconds: 3),
             action: SnackBarAction(
               label: 'Undo',
-              textColor: AppTheme.warmAmber,
+              textColor: themeColor(context),
               onPressed: () => _quickAdjustStock(item, -delta, isUndo: true),
             ),
           ),
@@ -72,6 +74,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
     } catch (e) {
       developer.log("Error quick adjusting stock: $e");
     }
+  }
+
+  Color themeColor(BuildContext context) {
+    return Theme.of(context).colorScheme.primary;
   }
 
   @override
@@ -105,7 +111,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
           _items = decoded;
         });
 
-        // Cache locally for offline access
         final prefs = await SharedPreferences.getInstance();
         final shopId = prefs.getString('shopId');
         for (final it in decoded) {
@@ -188,17 +193,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
       isScrollControlled: true,
       backgroundColor: theme.scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.card)),
       ),
       builder: (ctx) {
         return StatefulBuilder(
           builder: (modalCtx, setModalState) {
             return Padding(
               padding: EdgeInsets.fromLTRB(
-                20,
-                20,
-                20,
-                MediaQuery.of(modalCtx).viewInsets.bottom + 20,
+                AppSpacing.medium,
+                AppSpacing.medium,
+                AppSpacing.medium,
+                MediaQuery.of(modalCtx).viewInsets.bottom + AppSpacing.medium,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -216,6 +221,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         ),
                       ),
                       IconButton(
+                        tooltip: 'Close',
                         icon: const Icon(Icons.close),
                         onPressed: () => Navigator.pop(modalCtx),
                       ),
@@ -277,11 +283,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   const SizedBox(height: 24),
                   SizedBox(
                     width: double.infinity,
-                    height: 50,
+                    height: AppSizes.primaryButtonHeight,
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.brandPurple,
-                        foregroundColor: Colors.white,
+                        backgroundColor: theme.colorScheme.primary,
+                        foregroundColor: theme.colorScheme.onPrimary,
                       ),
                       onPressed: () async {
                         final name = nameController.text.trim();
@@ -384,9 +390,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: CustomAppBar(title: context.loc.inventory_stock),
       floatingActionButton: FloatingActionButton(
+        tooltip: 'Add inventory item',
         onPressed: () => _showItemForm(),
-        backgroundColor: AppTheme.brandPurple,
-        child: const Icon(Icons.add, color: Colors.white),
+        backgroundColor: theme.colorScheme.primary,
+        foregroundColor: theme.colorScheme.onPrimary,
+        child: const Icon(Icons.add),
       ),
       body: Column(
         children: [
@@ -400,9 +408,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   selected: !_showOnlyLowStock,
                   onSelected: (val) =>
                       setState(() => _showOnlyLowStock = false),
-                  selectedColor: AppTheme.brandPurple.withValues(alpha: 0.2),
+                  selectedColor: theme.colorScheme.primary.withValues(alpha: 0.12),
                   labelStyle: TextStyle(
-                    color: !_showOnlyLowStock ? AppTheme.brandPurple : null,
+                    color: !_showOnlyLowStock
+                        ? theme.colorScheme.primary
+                        : null,
                     fontWeight: !_showOnlyLowStock
                         ? FontWeight.bold
                         : FontWeight.normal,
@@ -413,9 +423,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   label: Text('Low Stock (${lowStockItems.length})'),
                   selected: _showOnlyLowStock,
                   onSelected: (val) => setState(() => _showOnlyLowStock = true),
-                  selectedColor: AppTheme.alertRed.withValues(alpha: 0.2),
+                  selectedColor: AppTheme.late.withValues(alpha: 0.12),
                   labelStyle: TextStyle(
-                    color: _showOnlyLowStock ? AppTheme.alertRed : null,
+                    color: _showOnlyLowStock
+                        ? AppTheme.late
+                        : null,
                     fontWeight: _showOnlyLowStock
                         ? FontWeight.bold
                         : FontWeight.normal,
@@ -428,21 +440,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : displayedItems.isEmpty
-                ? Center(
-                    child: Text(
-                      _showOnlyLowStock
-                          ? 'No low stock items!'
-                          : 'No items found.',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurface.withValues(
-                          alpha: 0.5,
-                        ),
-                      ),
-                    ),
+                ? EmptyStateView(
+                    icon: Icons.inventory_2_outlined,
+                    title: _showOnlyLowStock
+                        ? 'No low stock items'
+                        : 'No inventory items',
+                    subtitle: _showOnlyLowStock
+                        ? 'All stock levels are within limits.'
+                        : 'Add your first material to track stock.',
+                    actionLabel: 'Add item',
+                    onAction: () => _showItemForm(),
                   )
                 : RefreshIndicator(
                     onRefresh: _loadInventory,
-                    color: AppTheme.brandPurple,
+                    color: theme.colorScheme.primary,
                     child: ListView.builder(
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(16),
@@ -471,119 +482,125 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               _loadInventory();
                             }
                           },
-                          child: Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: isLowStock
-                                      ? AppTheme.alertRed.withValues(
-                                          alpha: 0.15,
-                                        )
-                                      : AppTheme.brandPurple.withValues(
-                                          alpha: 0.15,
-                                        ),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  Icons.inventory_2_outlined,
-                                  color: isLowStock
-                                      ? AppTheme.alertRed
-                                      : AppTheme.brandPurple,
-                                  size: 24,
-                                ),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      name,
-                                      style: theme.textTheme.titleMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.bold,
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: isLowStock
+                                        ? AppTheme.late.withValues(
+                                            alpha: 0.15,
+                                          )
+                                        : theme.colorScheme.primary.withValues(
+                                            alpha: 0.15,
                                           ),
-                                    ),
-                                    Text(
-                                      '$type • ₹$price/$unit',
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            color: theme.colorScheme.onSurface
-                                                .withValues(alpha: 0.6),
-                                            fontSize: 13,
-                                          ),
-                                    ),
-                                  ],
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.inventory_2_outlined,
+                                    color: isLowStock
+                                        ? AppTheme.late
+                                        : theme.colorScheme.primary,
+                                    size: 24,
+                                  ),
                                 ),
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      InkWell(
-                                        onTap: quantity > 0
-                                            ? () =>
-                                                  _quickAdjustStock(item, -1.0)
-                                            : null,
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(4),
-                                          child: Icon(
-                                            Icons.remove_circle_outline,
-                                            size: 22,
-                                            color: quantity > 0
-                                                ? AppTheme.alertRed
-                                                : AppTheme.disabledColor,
-                                          ),
-                                        ),
+                                      Text(
+                                        name,
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                       ),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                        ),
-                                        child: Text(
-                                          '$quantity $unit',
-                                          style: theme.textTheme.titleMedium
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.bold,
-                                                color: isLowStock
-                                                    ? AppTheme.alertRed
-                                                    : theme
-                                                          .colorScheme
-                                                          .onSurface,
-                                              ),
-                                        ),
-                                      ),
-                                      InkWell(
-                                        onTap: () =>
-                                            _quickAdjustStock(item, 1.0),
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: const Padding(
-                                          padding: EdgeInsets.all(4),
-                                          child: Icon(
-                                            Icons.add_circle_outline,
-                                            size: 22,
-                                            color: AppTheme.brandPurple,
-                                          ),
-                                        ),
+                                      Text(
+                                        '$type • ₹$price/$unit',
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color: theme
+                                                  .colorScheme.onSurfaceVariant,
+                                              fontSize: 13,
+                                            ),
                                       ),
                                     ],
                                   ),
-                                  if (isLowStock)
-                                    const Text(
-                                      'Low Stock!',
-                                      style: TextStyle(
-                                        color: AppTheme.alertRed,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                                ),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        InkWell(
+                                          onTap: quantity > 0
+                                              ? () =>
+                                                    _quickAdjustStock(item, -1.0)
+                                              : null,
+                                          borderRadius: BorderRadius.circular(24),
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(12),
+                                            child: Icon(
+                                              Icons.remove_circle_outline,
+                                              size: 22,
+                                              color: quantity > 0
+                                                  ? AppTheme.late
+                                                  : theme
+                                                      .colorScheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                          ),
+                                          child: Text(
+                                            '$quantity $unit',
+                                            style: theme.textTheme.titleMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: isLowStock
+                                                      ? AppTheme.late
+                                                      : theme
+                                                          .colorScheme
+                                                          .onSurface,
+                                                ),
+                                          ),
+                                        ),
+                                        InkWell(
+                                          onTap: () =>
+                                              _quickAdjustStock(item, 1.0),
+                                          borderRadius: BorderRadius.circular(24),
+                                          child: const Padding(
+                                            padding: EdgeInsets.all(12),
+                                            child: Icon(
+                                              Icons.add_circle_outline,
+                                              size: 22,
+                                              color: AppTheme.late,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                ],
-                              ),
-                            ],
+                                    if (isLowStock)
+                                      const SizedBox(height: 6),
+                                    if (isLowStock)
+                                      Text(
+                                        'Low Stock',
+                                        style: TextStyle(
+                                          color: AppTheme.late,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         );
                       },

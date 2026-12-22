@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
+import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
+import 'package:stitchcraft/core/widgets/state_views.dart';
 
 class InvoiceScreen extends StatefulWidget {
   const InvoiceScreen({super.key});
@@ -57,9 +60,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: Text(context.loc.invoices),
-      ),
+      appBar: CustomAppBar(title: context.loc.invoices),
       body: Column(
         children: [
           Padding(
@@ -72,6 +73,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: _searchQuery.isNotEmpty
                     ? IconButton(
+                        tooltip: 'Clear search',
                         icon: const Icon(Icons.clear),
                         onPressed: () => setState(() => _searchQuery = ''),
                       )
@@ -84,56 +86,89 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : displayed.isEmpty
-                    ? Center(
-                        child: Text(
-                          _searchQuery.isEmpty ? 'No invoices found.' : 'No invoices match "$_searchQuery"',
-                          style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.darkGrey),
-                        ),
-                      )
-                    : RefreshIndicator(
-                        onRefresh: _loadInvoices,
-                        color: AppTheme.brandPurple,
-                        child: ListView.builder(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                          itemCount: displayed.length,
-                          itemBuilder: (context, index) {
-                            final inv = displayed[index];
-                            final String rawId = inv['id']?.toString() ?? '';
-                            final String invoiceNum = 'INV-${rawId.split('-').first.toUpperCase()}';
-                            final String customerName = inv['customer_name'] ?? 'Walk-in Customer';
-                            final double total = (inv['total_amount'] as num?)?.toDouble() ?? 0.0;
-                            final double advance = (inv['advance_amount'] as num?)?.toDouble() ?? 0.0;
-                            final double balance = (total - advance).clamp(0, double.infinity);
-                            final bool isPaid = balance <= 0.01;
+                ? EmptyStateView(
+                    icon: Icons.receipt_long_outlined,
+                    title: _searchQuery.isEmpty ? 'No invoices found' : 'No matches',
+                    subtitle: _searchQuery.isEmpty
+                        ? 'Invoices appear here once you complete an order.'
+                        : 'Try clearing the search or check a different status.',
+                    actionLabel: _searchQuery.isEmpty ? 'Create order' : 'Clear search',
+                    onAction: () {
+                      if (_searchQuery.isNotEmpty) {
+                        setState(() => _searchQuery = '');
+                      } else {
+                        Navigator.pushNamed(context, '/create_order_customer');
+                      }
+                    },
+                  )
+                : RefreshIndicator(
+                    onRefresh: _loadInvoices,
+                    color: theme.colorScheme.primary,
+                    child: ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                      itemCount: displayed.length,
+                      itemBuilder: (context, index) {
+                        final inv = displayed[index];
+                        final String rawId = inv['id']?.toString() ?? '';
+                        final String invoiceNum = 'INV-${rawId.split('-').first.toUpperCase()}';
+                        final String customerName = inv['customer_name'] ?? 'Walk-in Customer';
+                        final double total = (inv['total_amount'] as num?)?.toDouble() ?? 0.0;
+                        final double advance = (inv['advance_amount'] as num?)?.toDouble() ?? 0.0;
+                        final double balance = (total - advance).clamp(0, double.infinity);
+                        final bool isPaid = balance <= 0.01;
 
-                            return NeoCard(
-                              onTap: () {
-                                Navigator.pushNamed(
-                                  context,
-                                  '/invoice_details',
-                                  arguments: rawId,
-                                );
-                              },
-                              child: ListTile(
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                leading: CircleAvatar(
-                                  backgroundColor: isPaid
-                                      ? AppTheme.trustGreen.withValues(alpha: 0.15)
-                                      : AppTheme.safetyOrange.withValues(alpha: 0.15),
-                                  child: Icon(
-                                    Icons.receipt_long_outlined,
-                                    color: isPaid ? AppTheme.trustGreen : AppTheme.safetyOrange,
-                                    size: 20,
-                                  ),
-                                ),
-                                title: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        return NeoCard(
+                          onTap: () {
+                            Navigator.pushNamed(
+                              context,
+                              '/invoice_details',
+                              arguments: rawId,
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
                                     Expanded(
                                       child: Text(
                                         customerName,
                                         style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: isPaid
+                                            ? AppTheme.done.withValues(alpha: 0.15)
+                                            : AppTheme.late.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(AppRadii.control),
+                                      ),
+                                      child: Text(
+                                        isPaid ? 'Paid' : 'Due',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: isPaid ? AppTheme.done : AppTheme.late,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      invoiceNum,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: theme.colorScheme.onSurfaceVariant,
                                       ),
                                     ),
                                     Text(
@@ -145,43 +180,32 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                                     ),
                                   ],
                                 ),
-                                subtitle: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      invoiceNum,
-                                      style: const TextStyle(color: AppTheme.darkGrey, fontSize: 12),
+                                const SizedBox(height: 8),
+                                Container(
+                                  margin: const EdgeInsets.only(top: 4),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: isPaid
+                                        ? AppTheme.done.withValues(alpha: 0.15)
+                                        : AppTheme.late.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(AppRadii.control),
+                                  ),
+                                  child: Text(
+                                    isPaid ? 'PAID' : 'DUE ${CurrencyUtils.formatINR(balance, showDecimals: false)}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: isPaid ? AppTheme.done : AppTheme.late,
                                     ),
-                                    Container(
-                                      margin: const EdgeInsets.only(top: 4),
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: isPaid
-                                            ? AppTheme.trustGreen.withValues(alpha: 0.15)
-                                            : AppTheme.alertRed.withValues(alpha: 0.12),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: Text(
-                                        isPaid ? 'PAID' : 'DUE ${CurrencyUtils.formatINR(balance, showDecimals: false)}',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                          color: isPaid ? AppTheme.trustGreen : AppTheme.alertRed,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
-                                trailing: const Icon(
-                                  Icons.chevron_right,
-                                  size: 18,
-                                  color: AppTheme.darkGrey,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
           ),
         ],
       ),

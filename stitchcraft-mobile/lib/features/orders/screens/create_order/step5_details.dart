@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
+import 'package:stitchcraft/core/widgets/wizard_progress.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/device_contacts_service.dart';
@@ -121,7 +122,11 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Order draft state was missing. Start again from Step 1.')),
+            const SnackBar(
+              content: Text(
+                'Order draft state was missing. Start again from Step 1.',
+              ),
+            ),
           );
           Navigator.pushReplacementNamed(context, '/create_order_step1');
         });
@@ -219,10 +224,14 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     // 1. Save Customer locally if new (deduplicate by phone number)
     if (_wizardData!['newCustomer'] != null) {
       try {
-        final existingCustomers = await LocalDatabaseService().getRecords('customers');
+        final existingCustomers = await LocalDatabaseService().getRecords(
+          'customers',
+        );
         final cleanPhone = PhoneUtils.sanitizePhoneNumber(customerPhone);
         final match = existingCustomers.firstWhere(
-          (c) => PhoneUtils.sanitizePhoneNumber(c['phone']?.toString() ?? '') == cleanPhone,
+          (c) =>
+              PhoneUtils.sanitizePhoneNumber(c['phone']?.toString() ?? '') ==
+              cleanPhone,
           orElse: () => {},
         );
         if (match.isNotEmpty && match['id'] != null) {
@@ -240,7 +249,8 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
             'updated_at': nowMs,
           });
         }
-        if ((_wizardData!['newCustomer'] as Map)['saveToDeviceContacts'] == true) {
+        if ((_wizardData!['newCustomer'] as Map)['saveToDeviceContacts'] ==
+            true) {
           DeviceContactsService().saveContactToPhone(
             fullName: customerName,
             phoneNumber: customerPhone,
@@ -261,21 +271,40 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
       'status': 'Incoming',
       'total_amount': price,
       'advance_amount': advance,
-      'description': '$rawGarmentType (${_wizardData!['fabricSource'] ?? 'Customer'})',
+      'description':
+          '$rawGarmentType (${_wizardData!['fabricSource'] ?? 'Customer'})',
       'item_types': rawGarmentType,
       'is_rush': 0,
       'payment_method': 'Cash',
       'labor_cost': price * 0.7,
-      'material_cost': (_wizardData!['needsLining'] == true && _wizardData!['liningItem'] != null)
-          ? (((_wizardData!['liningQtyUsed'] as num?)?.toDouble() ?? 1.0) * ((_wizardData!['liningItem']['costPerUnit'] ?? _wizardData!['liningItem']['unit_price'] ?? 0.0) as num).toDouble())
+      'material_cost':
+          (_wizardData!['needsLining'] == true &&
+              _wizardData!['liningItem'] != null)
+          ? (((_wizardData!['liningQtyUsed'] as num?)?.toDouble() ?? 1.0) *
+                ((_wizardData!['liningItem']['costPerUnit'] ??
+                            _wizardData!['liningItem']['unit_price'] ??
+                            0.0)
+                        as num)
+                    .toDouble())
           : 0.0,
       'overhead_cost': 0.0,
       'astar_required': _wizardData!['needsLining'] == true ? 1 : 0,
-      'astar_source': (_wizardData!['needsLining'] == true && _wizardData!['liningItem'] != null)
-          ? (_wizardData!['liningItem']['itemName'] ?? _wizardData!['liningItem']['name'] ?? 'Lining')
+      'astar_source':
+          (_wizardData!['needsLining'] == true &&
+              _wizardData!['liningItem'] != null)
+          ? (_wizardData!['liningItem']['itemName'] ??
+                _wizardData!['liningItem']['name'] ??
+                'Lining')
           : (_wizardData!['fabricSource'] ?? 'Customer'),
-      'astar_cost': (_wizardData!['needsLining'] == true && _wizardData!['liningItem'] != null)
-          ? (((_wizardData!['liningQtyUsed'] as num?)?.toDouble() ?? 1.0) * ((_wizardData!['liningItem']['costPerUnit'] ?? _wizardData!['liningItem']['unit_price'] ?? 0.0) as num).toDouble())
+      'astar_cost':
+          (_wizardData!['needsLining'] == true &&
+              _wizardData!['liningItem'] != null)
+          ? (((_wizardData!['liningQtyUsed'] as num?)?.toDouble() ?? 1.0) *
+                ((_wizardData!['liningItem']['costPerUnit'] ??
+                            _wizardData!['liningItem']['unit_price'] ??
+                            0.0)
+                        as num)
+                    .toDouble())
           : 0.0,
       'fabric_photo_url': _wizardData!['fabricPhotoPath'] ?? '',
       'sync_status': 1,
@@ -297,14 +326,20 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
           });
         } catch (_) {}
       }
-      if (_wizardData!['needsLining'] == true && _wizardData!['liningItem'] != null) {
+      if (_wizardData!['needsLining'] == true &&
+          _wizardData!['liningItem'] != null) {
         final liningMap = _wizardData!['liningItem'] as Map<String, dynamic>;
-        final qty = ((_wizardData!['liningQtyUsed'] as num?)?.toDouble() ?? 1.0);
-        final unitPrice = ((liningMap['costPerUnit'] ?? liningMap['unit_price'] ?? 0.0) as num).toDouble();
+        final qty =
+            ((_wizardData!['liningQtyUsed'] as num?)?.toDouble() ?? 1.0);
+        final unitPrice =
+            ((liningMap['costPerUnit'] ?? liningMap['unit_price'] ?? 0.0)
+                    as num)
+                .toDouble();
         await LocalDatabaseService().insertLiningItem({
           'id': Uuid().v4(),
           'order_id': localOrderId,
-          'material_type': liningMap['itemName'] ?? liningMap['name'] ?? 'Lining',
+          'material_type':
+              liningMap['itemName'] ?? liningMap['name'] ?? 'Lining',
           'source': 'shop_inventory',
           'unit_price': unitPrice,
           'quantity': qty,
@@ -315,9 +350,11 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
       }
 
       // Schedule Order Due Date Reminders (1-day before + morning of delivery)
-      if (_wizardData!['deliveryDate'] != null || _wizardData!['dueDate'] != null) {
+      if (_wizardData!['deliveryDate'] != null ||
+          _wizardData!['dueDate'] != null) {
         try {
-          final dueRaw = _wizardData!['deliveryDate'] ?? _wizardData!['dueDate'];
+          final dueRaw =
+              _wizardData!['deliveryDate'] ?? _wizardData!['dueDate'];
           DateTime? due;
           if (dueRaw is DateTime) {
             due = dueRaw;
@@ -355,27 +392,35 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         if (_wizardData!['newCustomer'] != null) {
           try {
             final custIdempotencyKey = 'cust_$customerId';
-            final custResponse = await http.post(
-              Uri.parse('${AuthService.baseUrl}/customers'),
-              headers: {
-                ...headers,
-                'Idempotency-Key': custIdempotencyKey,
-              },
-              body: json.encode({
-                'name': customerName,
-                'phone': customerPhone,
-                'idempotencyKey': custIdempotencyKey,
-              }),
-            ).timeout(const Duration(seconds: 8));
+            final custResponse = await http
+                .post(
+                  Uri.parse('${AuthService.baseUrl}/customers'),
+                  headers: {...headers, 'Idempotency-Key': custIdempotencyKey},
+                  body: json.encode({
+                    'name': customerName,
+                    'phone': customerPhone,
+                    'idempotencyKey': custIdempotencyKey,
+                  }),
+                )
+                .timeout(const Duration(seconds: 8));
 
-            if (custResponse.statusCode == 200 || custResponse.statusCode == 201) {
+            if (custResponse.statusCode == 200 ||
+                custResponse.statusCode == 201) {
               final custData = json.decode(custResponse.body);
               final remoteCustId = custData['_id'] ?? custData['id'];
               if (remoteCustId != null) {
                 if (remoteCustId != customerId) {
-                  await LocalDatabaseService().updateRecordId('customers', customerId, remoteCustId);
+                  await LocalDatabaseService().updateRecordId(
+                    'customers',
+                    customerId,
+                    remoteCustId,
+                  );
                 } else {
-                  await LocalDatabaseService().updateSyncStatus('customers', customerId, 0);
+                  await LocalDatabaseService().updateSyncStatus(
+                    'customers',
+                    customerId,
+                    0,
+                  );
                 }
                 customerId = remoteCustId;
               }
@@ -437,16 +482,16 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
           'idempotencyKey': orderIdempotencyKey,
         };
 
-        final orderResponse = await http.post(
-          Uri.parse('${AuthService.baseUrl}/orders'),
-          headers: {
-            ...headers,
-            'Idempotency-Key': orderIdempotencyKey,
-          },
-          body: json.encode(orderPayload),
-        ).timeout(const Duration(seconds: 10));
+        final orderResponse = await http
+            .post(
+              Uri.parse('${AuthService.baseUrl}/orders'),
+              headers: {...headers, 'Idempotency-Key': orderIdempotencyKey},
+              body: json.encode(orderPayload),
+            )
+            .timeout(const Duration(seconds: 10));
 
-        if (orderResponse.statusCode == 200 || orderResponse.statusCode == 201) {
+        if (orderResponse.statusCode == 200 ||
+            orderResponse.statusCode == 201) {
           syncedWithServer = true;
           try {
             final orderData = json.decode(orderResponse.body);
@@ -454,10 +499,18 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
             final remoteOrderId = orderData['orderId'];
 
             if (remoteId != null && remoteId != localOrderId) {
-              await LocalDatabaseService().updateRecordId('orders', localOrderId, remoteId);
+              await LocalDatabaseService().updateRecordId(
+                'orders',
+                localOrderId,
+                remoteId,
+              );
             }
             final effectiveId = remoteId ?? localOrderId;
-            await LocalDatabaseService().updateSyncStatus('orders', effectiveId, 0);
+            await LocalDatabaseService().updateSyncStatus(
+              'orders',
+              effectiveId,
+              0,
+            );
             if (remoteOrderId != null) {
               await LocalDatabaseService().updateRecord('orders', effectiveId, {
                 'order_id': remoteOrderId,
@@ -477,7 +530,15 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('draft_order_wizard');
-    } catch (_) {}
+      await prefs.remove('draft_order_customer');
+    } catch (e, stackTrace) {
+      developer.log(
+        'Could not clear the completed order draft: $e',
+        name: 'OrderDetailsScreen',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
 
     if (syncedWithServer) {
       messenger.showSnackBar(
@@ -489,7 +550,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     } else {
       messenger.showSnackBar(
         const SnackBar(
-          content: Text('Order saved locally! It will sync automatically when online.'),
+          content: Text(
+            'Order saved locally! It will sync automatically when online.',
+          ),
           backgroundColor: AppTheme.warmAmber,
         ),
       );
@@ -503,8 +566,14 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(title: const Text('New order · 5 of 5 · Review & Confirm')),
-      body: SingleChildScrollView(
+      appBar: AppBar(
+        title: const Text('New order · 5 of 5 · Review & Confirm'),
+        bottom: const WizardProgress(currentStep: 5),
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -537,7 +606,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                               child: TextField(
                                 controller: _priceController,
                                 keyboardType: TextInputType.number,
-                                style: TextStyle(color: theme.colorScheme.onSurface),
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                ),
                                 onChanged: (_) => setState(() {}),
                                 decoration: const InputDecoration(
                                   labelText: 'Total Price (₹)',
@@ -549,7 +620,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                               child: TextField(
                                 controller: _advanceController,
                                 keyboardType: TextInputType.number,
-                                style: TextStyle(color: theme.colorScheme.onSurface),
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSurface,
+                                ),
                                 onChanged: (_) => setState(() {}),
                                 decoration: const InputDecoration(
                                   labelText: 'Paid Advance (₹)',
@@ -588,7 +661,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                       ),
                       trailing: Icon(
                         Icons.edit_calendar_outlined,
-                        color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.7,
+                        ),
                       ),
                       onTap: () => _selectDueDate(context),
                     ),
@@ -597,16 +672,25 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
 
                   const SizedBox(height: 32),
 
-                  PrimaryButton(
-                    text: 'Confirm & Place Order',
-                    icon: Icons.check_circle_outline,
-                    isLoading: _isLoading,
-                    onPressed: _confirmAndCreateOrder,
-                  ),
                   const SizedBox(height: 24),
                 ],
               ),
             ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: PrimaryButton(
+                text: 'Confirm & Place Order',
+                icon: Icons.check_circle_outline,
+                isLoading: _isLoading,
+                onPressed: _confirmAndCreateOrder,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -614,12 +698,15 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     if (_wizardData == null) return const SizedBox.shrink();
 
     final customer = _wizardData!['newCustomer'] ?? _wizardData!['customer'];
-    final custName = customer != null ? (customer['name'] ?? 'Walk-in') : 'Customer';
+    final custName = customer != null
+        ? (customer['name'] ?? 'Walk-in')
+        : 'Customer';
     final custPhone = customer != null ? (customer['phone'] ?? '') : '';
     final garment = _wizardData!['garmentType'] ?? 'Shirt';
     final fabricSource = _wizardData!['fabricSource'] ?? 'Customer Provided';
     final isBody = _wizardData!['measurementType'] == 'body';
-    final measurements = _wizardData!['measurements'] as Map<String, dynamic>? ?? {};
+    final measurements =
+        _wizardData!['measurements'] as Map<String, dynamic>? ?? {};
     final needsLining = _wizardData!['needsLining'] == true;
     final liningItem = _wizardData!['liningItem'] as Map<String, dynamic>?;
     final liningQty = _wizardData!['liningQtyUsed'] ?? 0;
@@ -636,7 +723,11 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                   color: AppTheme.brandPurple.withValues(alpha: 0.15),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.receipt_long, color: AppTheme.brandPurple, size: 20),
+                child: const Icon(
+                  Icons.receipt_long,
+                  color: AppTheme.brandPurple,
+                  size: 20,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -645,12 +736,16 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                   children: [
                     Text(
                       garment,
-                      style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     Text(
                       '$custName ${custPhone.isNotEmpty ? "• $custPhone" : ""}',
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.7,
+                        ),
                       ),
                     ),
                   ],
@@ -659,9 +754,21 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
             ],
           ),
           const Divider(height: 20),
-          _summaryRow(theme, Icons.straighten_outlined, 'Measurements', isBody ? '${measurements.length} points recorded' : 'Sample Garment (Maap)'),
+          _summaryRow(
+            theme,
+            Icons.straighten_outlined,
+            'Measurements',
+            isBody
+                ? '${measurements.length} points recorded'
+                : 'Sample Garment (Maap)',
+          ),
           const SizedBox(height: 8),
-          _summaryRow(theme, Icons.texture_outlined, 'Fabric Source', fabricSource),
+          _summaryRow(
+            theme,
+            Icons.texture_outlined,
+            'Fabric Source',
+            fabricSource,
+          ),
           if (needsLining) ...[
             const SizedBox(height: 8),
             _summaryRow(
@@ -676,10 +783,19 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     );
   }
 
-  Widget _summaryRow(ThemeData theme, IconData icon, String label, String value) {
+  Widget _summaryRow(
+    ThemeData theme,
+    IconData icon,
+    String label,
+    String value,
+  ) {
     return Row(
       children: [
-        Icon(icon, size: 16, color: theme.colorScheme.onSurface.withValues(alpha: 0.6)),
+        Icon(
+          icon,
+          size: 16,
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+        ),
         const SizedBox(width: 8),
         Text(
           '$label: ',

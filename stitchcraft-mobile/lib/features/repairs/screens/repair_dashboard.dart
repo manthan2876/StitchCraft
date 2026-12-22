@@ -23,7 +23,11 @@ class _RepairDashboardState extends State<RepairDashboard> {
     {'name': 'Zipper Replace', 'price': 50, 'icon': Icons.flash_on_outlined},
     {'name': 'Button Stitch', 'price': 10, 'icon': Icons.radio_button_checked},
     {'name': 'Hemming', 'price': 30, 'icon': Icons.architecture},
-    {'name': 'Fitting / Alteration', 'price': 80, 'icon': Icons.accessibility_new},
+    {
+      'name': 'Fitting / Alteration',
+      'price': 80,
+      'icon': Icons.accessibility_new,
+    },
     {'name': 'Patch Work', 'price': 40, 'icon': Icons.extension_outlined},
     {'name': 'Ironing & Press', 'price': 20, 'icon': Icons.iron_outlined},
   ];
@@ -96,7 +100,11 @@ class _RepairDashboardState extends State<RepairDashboard> {
             color: AppTheme.safetyOrange.withValues(alpha: 0.15),
             child: Row(
               children: [
-                const Icon(Icons.info_outline, color: AppTheme.safetyOrange, size: 18),
+                const Icon(
+                  Icons.info_outline,
+                  color: AppTheme.safetyOrange,
+                  size: 18,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -139,7 +147,9 @@ class _RepairDashboardState extends State<RepairDashboard> {
                         size: 32,
                         color: count > 0
                             ? AppTheme.brandPurple
-                            : theme.colorScheme.onSurface.withValues(alpha: 0.7),
+                            : theme.colorScheme.onSurface.withValues(
+                                alpha: 0.7,
+                              ),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -170,7 +180,9 @@ class _RepairDashboardState extends State<RepairDashboard> {
                               child: Container(
                                 padding: const EdgeInsets.all(4),
                                 decoration: BoxDecoration(
-                                  color: theme.colorScheme.error.withValues(alpha: 0.15),
+                                  color: theme.colorScheme.error.withValues(
+                                    alpha: 0.15,
+                                  ),
                                   shape: BoxShape.circle,
                                 ),
                                 child: Icon(
@@ -181,7 +193,9 @@ class _RepairDashboardState extends State<RepairDashboard> {
                               ),
                             ),
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
                               child: Text(
                                 '$count',
                                 style: theme.textTheme.titleSmall?.copyWith(
@@ -195,7 +209,9 @@ class _RepairDashboardState extends State<RepairDashboard> {
                               child: Container(
                                 padding: const EdgeInsets.all(4),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.brandPurple.withValues(alpha: 0.2),
+                                  color: AppTheme.brandPurple.withValues(
+                                    alpha: 0.2,
+                                  ),
                                   shape: BoxShape.circle,
                                 ),
                                 child: const Icon(
@@ -211,7 +227,9 @@ class _RepairDashboardState extends State<RepairDashboard> {
                         Text(
                           'Tap to add',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.4,
+                            ),
                             fontSize: 11,
                           ),
                         ),
@@ -248,7 +266,9 @@ class _RepairDashboardState extends State<RepairDashboard> {
                         Text(
                           'Total Repair Cost',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.6,
+                            ),
                           ),
                         ),
                         Text(
@@ -302,7 +322,8 @@ class CreateRepairTicketSheet extends StatefulWidget {
   });
 
   @override
-  State<CreateRepairTicketSheet> createState() => _CreateRepairTicketSheetState();
+  State<CreateRepairTicketSheet> createState() =>
+      _CreateRepairTicketSheetState();
 }
 
 class _CreateRepairTicketSheetState extends State<CreateRepairTicketSheet> {
@@ -340,7 +361,9 @@ class _CreateRepairTicketSheetState extends State<CreateRepairTicketSheet> {
     if (_isSaving) return;
 
     final now = DateTime.now().millisecondsSinceEpoch;
-    final cleanPhone = PhoneUtils.sanitizePhoneNumber(_phoneController.text.trim());
+    final cleanPhone = PhoneUtils.sanitizePhoneNumber(
+      _phoneController.text.trim(),
+    );
     final custName = _nameController.text.trim().isEmpty
         ? 'Walk-in Customer'
         : _nameController.text.trim();
@@ -431,91 +454,96 @@ class _CreateRepairTicketSheetState extends State<CreateRepairTicketSheet> {
                     ),
                   ),
                   IconButton(
+                    tooltip: 'Close',
                     icon: const Icon(Icons.close),
                     onPressed: _isSaving ? null : () => Navigator.pop(context),
                   ),
                 ],
               ),
-            const SizedBox(height: 12),
-            // Items chip summary
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: widget.cart.entries.map((e) {
-                return Chip(
-                  label: Text('${e.key} x${e.value}'),
-                  backgroundColor: AppTheme.brandPurple.withValues(alpha: 0.12),
-                  side: BorderSide(
-                    color: AppTheme.brandPurple.withValues(alpha: 0.3),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _nameController,
-              focusNode: _nameFocusNode,
-              decoration: const InputDecoration(
-                labelText: 'Customer Name',
-                prefixIcon: Icon(Icons.person_outline),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _phoneController,
-              focusNode: _phoneFocusNode,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Mobile Number (Optional)',
-                prefixIcon: Icon(Icons.phone_outlined),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _notesController,
-              focusNode: _notesFocusNode,
-              decoration: const InputDecoration(
-                labelText: 'Instructions / Notes (e.g. deliver by 5 PM)',
-                prefixIcon: Icon(Icons.note_alt_outlined),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Total Due',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                      ),
+              const SizedBox(height: 12),
+              // Items chip summary
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: widget.cart.entries.map((e) {
+                  return Chip(
+                    label: Text('${e.key} x${e.value}'),
+                    backgroundColor: AppTheme.brandPurple.withValues(
+                      alpha: 0.12,
                     ),
-                    Text(
-                      '₹${widget.totalCost}',
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        color: AppTheme.trustGreen,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    side: BorderSide(
+                      color: AppTheme.brandPurple.withValues(alpha: 0.3),
                     ),
-                  ],
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _nameController,
+                focusNode: _nameFocusNode,
+                decoration: const InputDecoration(
+                  labelText: 'Customer Name',
+                  prefixIcon: Icon(Icons.person_outline),
                 ),
-                const SizedBox(width: 24),
-                Expanded(
-                  child: PrimaryButton(
-                    text: _isSaving ? 'Saving...' : 'Confirm & Save',
-                    icon: Icons.check,
-                    isLoading: _isSaving,
-                    onPressed: _isSaving ? () {} : _handleSave,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _phoneController,
+                focusNode: _phoneFocusNode,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Mobile Number (Optional)',
+                  prefixIcon: Icon(Icons.phone_outlined),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _notesController,
+                focusNode: _notesFocusNode,
+                decoration: const InputDecoration(
+                  labelText: 'Instructions / Notes (e.g. deliver by 5 PM)',
+                  prefixIcon: Icon(Icons.note_alt_outlined),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Total Due',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.6,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '₹${widget.totalCost}',
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: AppTheme.trustGreen,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-          ],
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: PrimaryButton(
+                      text: _isSaving ? 'Saving...' : 'Confirm & Save',
+                      icon: Icons.check,
+                      isLoading: _isSaving,
+                      onPressed: _isSaving ? () {} : _handleSave,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 }

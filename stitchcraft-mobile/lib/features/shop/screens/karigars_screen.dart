@@ -52,14 +52,18 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
     }
   }
 
-
-
   void _showKarigarForm({Map<String, dynamic>? karigar}) {
     final isEdit = karigar != null;
-    final nameController = TextEditingController(text: isEdit ? karigar['name'] : '');
-    final phoneController = TextEditingController(text: isEdit ? karigar['phone'] : '');
+    final nameController = TextEditingController(
+      text: isEdit ? karigar['name'] : '',
+    );
+    final phoneController = TextEditingController(
+      text: isEdit ? karigar['phone'] : '',
+    );
     final specialtyController = TextEditingController(
-      text: isEdit ? (karigar['specialization'] ?? karigar['specialty'] ?? 'Stitching') : 'Stitching',
+      text: isEdit
+          ? (karigar['specialization'] ?? karigar['specialty'] ?? 'Stitching')
+          : 'Stitching',
     );
     String status = isEdit ? (karigar['status'] ?? 'Active') : 'Active';
 
@@ -86,7 +90,11 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                 children: [
                   Text(
                     isEdit ? context.loc.edit_staff : context.loc.add_staff,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   TextField(
@@ -94,8 +102,12 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Staff Full Name',
                       labelStyle: TextStyle(color: AppTheme.darkGrey),
-                      enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
-                      focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppTheme.brandPurple)),
+                      enabledBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: Colors.white10),
+                      ),
+                      focusedBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.brandPurple),
+                      ),
                     ),
                     style: const TextStyle(color: Colors.white),
                   ),
@@ -106,8 +118,12 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Contact Phone Number',
                       labelStyle: TextStyle(color: AppTheme.darkGrey),
-                      enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
-                      focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppTheme.brandPurple)),
+                      enabledBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: Colors.white10),
+                      ),
+                      focusedBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.brandPurple),
+                      ),
                     ),
                     style: const TextStyle(color: Colors.white),
                   ),
@@ -117,8 +133,12 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Specialization (e.g. Pants, Suits, Shirts)',
                       labelStyle: TextStyle(color: AppTheme.darkGrey),
-                      enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.white10)),
-                      focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppTheme.brandPurple)),
+                      enabledBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: Colors.white10),
+                      ),
+                      focusedBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.brandPurple),
+                      ),
                     ),
                     style: const TextStyle(color: Colors.white),
                   ),
@@ -126,14 +146,26 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Staff Current Status', style: TextStyle(color: AppTheme.darkGrey)),
+                      const Text(
+                        'Staff Current Status',
+                        style: TextStyle(color: AppTheme.darkGrey),
+                      ),
                       DropdownButton<String>(
                         dropdownColor: AppTheme.darkCard,
                         value: status,
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
                         items: const [
-                          DropdownMenuItem(value: 'Active', child: Text('Active')),
-                          DropdownMenuItem(value: 'Inactive', child: Text('Inactive')),
+                          DropdownMenuItem(
+                            value: 'Active',
+                            child: Text('Active'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Inactive',
+                            child: Text('Inactive'),
+                          ),
                         ],
                         onChanged: (val) {
                           if (val != null) {
@@ -151,11 +183,16 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                     children: [
                       TextButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('Cancel', style: TextStyle(color: AppTheme.darkGrey)),
+                        child: const Text(
+                          'Cancel',
+                          style: TextStyle(color: AppTheme.darkGrey),
+                        ),
                       ),
                       const SizedBox(width: 12),
                       ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: AppTheme.brandPurple),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.brandPurple,
+                        ),
                         onPressed: () async {
                           final name = nameController.text.trim();
                           final phone = phoneController.text.trim();
@@ -163,7 +200,10 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
 
                           if (name.isEmpty) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Name cannot be empty'), backgroundColor: AppTheme.alertRed),
+                              const SnackBar(
+                                content: Text('Name cannot be empty'),
+                                backgroundColor: AppTheme.alertRed,
+                              ),
                             );
                             return;
                           }
@@ -183,7 +223,9 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
 
                             final response = isEdit
                                 ? await http.put(
-                                    Uri.parse('${AuthService.baseUrl}/karigars/${karigar['_id']}'),
+                                    Uri.parse(
+                                      '${AuthService.baseUrl}/karigars/${karigar['_id']}',
+                                    ),
                                     headers: {
                                       'Content-Type': 'application/json',
                                       'Authorization': 'Bearer $token',
@@ -191,7 +233,9 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                                     body: body,
                                   )
                                 : await http.post(
-                                    Uri.parse('${AuthService.baseUrl}/karigars'),
+                                    Uri.parse(
+                                      '${AuthService.baseUrl}/karigars',
+                                    ),
                                     headers: {
                                       'Content-Type': 'application/json',
                                       'Authorization': 'Bearer $token',
@@ -199,25 +243,42 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
                                     body: body,
                                   );
 
-                            if (response.statusCode == 200 || response.statusCode == 201) {
+                            if (response.statusCode == 200 ||
+                                response.statusCode == 201) {
                               messenger.showSnackBar(
                                 SnackBar(
-                                  content: Text(isEdit ? 'Karigar updated successfully' : 'Karigar added successfully'),
+                                  content: Text(
+                                    isEdit
+                                        ? 'Karigar updated successfully'
+                                        : 'Karigar added successfully',
+                                  ),
                                   backgroundColor: AppTheme.trustGreen,
                                 ),
                               );
                               _loadKarigars();
                             } else {
-                              throw Exception(json.decode(response.body)['message'] ?? 'Error occurred');
+                              throw Exception(
+                                json.decode(response.body)['message'] ??
+                                    'Error occurred',
+                              );
                             }
                           } catch (e) {
                             messenger.showSnackBar(
-                              SnackBar(content: Text('Error saving: $e'), backgroundColor: AppTheme.alertRed),
+                              SnackBar(
+                                content: Text('Error saving: $e'),
+                                backgroundColor: AppTheme.alertRed,
+                              ),
                             );
                             if (mounted) setState(() => _isLoading = false);
                           }
                         },
-                        child: Text(isEdit ? context.loc.save : context.loc.add, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                        child: Text(
+                          isEdit ? context.loc.save : context.loc.add,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -230,8 +291,6 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
     );
   }
 
-
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -240,6 +299,7 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: CustomAppBar(title: context.loc.karigars),
       floatingActionButton: FloatingActionButton(
+        tooltip: 'Add karigar',
         onPressed: () => _showKarigarForm(),
         backgroundColor: AppTheme.brandPurple,
         child: const Icon(Icons.add, color: Colors.white),
@@ -247,95 +307,151 @@ class _KarigarsScreenState extends State<KarigarsScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _karigars.isEmpty
-              ? Center(
-                  child: Text(
-                    'No karigars found.',
-                    style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.darkGrey),
-                  ),
-                )
-              : RefreshIndicator(
-            onRefresh: _loadKarigars, // Link to your existing load method
-            color: AppTheme.brandPurple,
-            child: ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(16),
-                  itemCount: _karigars.length,
-                  itemBuilder: (context, index) {
-                    final karigar = _karigars[index];
-                    final String name = karigar['name'] ?? 'Staff Member';
-                    final String specialty = karigar['specialization'] ?? karigar['specialty'] ?? 'Stitching';
-                    final String status = karigar['status'] ?? 'Active';
-                    final int activeOrders = (karigar['activeOrders'] as num?)?.toInt() ?? 0;
-                    final isInactive = status.toLowerCase() == 'inactive';
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+const Icon(
+                      Icons.person_outlined,
+                      size: 56,
+                      color: AppTheme.brandPurple,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'No karigars yet',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Add a tailor to start assigning work.',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.darkGrey,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () => _showKarigarForm(),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add karigar'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : RefreshIndicator(
+              onRefresh: _loadKarigars, // Link to your existing load method
+              color: AppTheme.brandPurple,
+              child: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                itemCount: _karigars.length,
+                itemBuilder: (context, index) {
+                  final karigar = _karigars[index];
+                  final String name = karigar['name'] ?? 'Staff Member';
+                  final String specialty =
+                      karigar['specialization'] ??
+                      karigar['specialty'] ??
+                      'Stitching';
+                  final String status = karigar['status'] ?? 'Active';
+                  final int activeOrders =
+                      (karigar['activeOrders'] as num?)?.toInt() ?? 0;
+                  final isInactive = status.toLowerCase() == 'inactive';
 
-                    return NeoCard(
-                      onTap: () async {
-                        final reload = await Navigator.pushNamed(context, '/karigar_details', arguments: karigar['_id'] ?? karigar['id'] ?? '');
-                        if (reload == true) {
-                          _loadKarigars();
-                        }
-                      },
-                      child: Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 28,
-                            backgroundColor: AppTheme.brandPurple.withValues(alpha: 0.15),
-                            child: Text(
-                              name.isNotEmpty ? name[0].toUpperCase() : 'K',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                color: AppTheme.brandPurple,
-                                fontWeight: FontWeight.bold,
-                              ),
+                  return NeoCard(
+                    onTap: () async {
+                      final reload = await Navigator.pushNamed(
+                        context,
+                        '/karigar_details',
+                        arguments: karigar['_id'] ?? karigar['id'] ?? '',
+                      );
+                      if (reload == true) {
+                        _loadKarigars();
+                      }
+                    },
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 28,
+                          backgroundColor: AppTheme.brandPurple.withValues(
+                            alpha: 0.15,
+                          ),
+                          child: Text(
+                            name.isNotEmpty ? name[0].toUpperCase() : 'K',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              color: AppTheme.brandPurple,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  name,
-                                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                                ),
-                                Text(
-                                  'Expertise: $specialty',
-                                  style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.darkGrey, fontSize: 14),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: isInactive
-                                      ? AppTheme.safetyOrange.withValues(alpha: 0.15)
-                                      : AppTheme.trustGreen.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  status.toUpperCase(),
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: isInactive ? AppTheme.safetyOrange : AppTheme.trustGreen,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                              Text(
+                                name,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
-                              const SizedBox(height: 8),
                               Text(
-                                '$activeOrders active orders',
-                                style: theme.textTheme.labelSmall?.copyWith(color: AppTheme.darkGrey),
+                                'Expertise: $specialty',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: AppTheme.darkGrey,
+                                  fontSize: 14,
+                                ),
                               ),
                             ],
                           ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isInactive
+                                    ? AppTheme.safetyOrange.withValues(
+                                        alpha: 0.15,
+                                      )
+                                    : AppTheme.trustGreen.withValues(
+                                        alpha: 0.15,
+                                      ),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                status.toUpperCase(),
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: isInactive
+                                      ? AppTheme.safetyOrange
+                                      : AppTheme.trustGreen,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '$activeOrders active orders',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: AppTheme.darkGrey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
+            ),
     );
   }
 }

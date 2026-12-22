@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
+import 'package:stitchcraft/core/widgets/wizard_progress.dart';
 
 class GarmentSelectionScreen extends StatefulWidget {
   const GarmentSelectionScreen({super.key});
@@ -8,21 +9,27 @@ class GarmentSelectionScreen extends StatefulWidget {
   State<GarmentSelectionScreen> createState() => _GarmentSelectionScreenState();
 }
 
-class _GarmentSelectionScreenState extends State<GarmentSelectionScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+class _GarmentSelectionScreenState extends State<GarmentSelectionScreen> {
+  String _category = 'Men';
 
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 3, vsync: this);
-  }
+  static const List<String> _menGarments = ['Shirt', 'Pant', 'Safari', 'Kurta'];
+  static const List<String> _womenGarments = [
+    'Blouse',
+    'Kurti',
+    'Salwar',
+    'Lehenga',
+  ];
+  static const List<String> _kidsGarments = [
+    'School Uniform',
+    'Baba Suit',
+    'Frock',
+  ];
 
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
+  List<String> get _garments => switch (_category) {
+    'Women' => _womenGarments,
+    'Kids' => _kidsGarments,
+    _ => _menGarments,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -31,24 +38,25 @@ class _GarmentSelectionScreenState extends State<GarmentSelectionScreen>
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text('New order · 2 of 5 · Garment'),
-        bottom: TabBar(
-          controller: _tabController,
-          labelColor: theme.colorScheme.primary,
-          unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
-          indicatorColor: theme.colorScheme.primary,
-          tabs: const [
-            Tab(text: 'Men'),
-            Tab(text: 'Women'),
-            Tab(text: 'Kids'),
-          ],
-        ),
+        bottom: const WizardProgress(currentStep: 2),
       ),
-      body: TabBarView(
-        controller: _tabController,
+      body: Column(
         children: [
-          _buildGarmentGrid(['Shirt', 'Pant', 'Safari', 'Kurta']),
-          _buildGarmentGrid(['Blouse', 'Kurti', 'Salwar', 'Lehenga']),
-          _buildGarmentGrid(['School Uniform', 'Baba Suit', 'Frock']),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'Men', label: Text('Men')),
+                ButtonSegment(value: 'Women', label: Text('Women')),
+                ButtonSegment(value: 'Kids', label: Text('Kids')),
+              ],
+              selected: {_category},
+              onSelectionChanged: (values) {
+                setState(() => _category = values.first);
+              },
+            ),
+          ),
+          Expanded(child: _buildGarmentGrid(_garments)),
         ],
       ),
     );
