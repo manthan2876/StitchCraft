@@ -1,173 +1,135 @@
-# 🛠️ StitchCraft Development Guide
+# Development Guide
 
-This guide outlines the local development setup, workflow standards, testing commands, and environment configuration for StitchCraft.
+Local setup, environment configuration, development workflow, coding conventions, and pull-request guidelines for StitchCraft.
 
----
+## Prerequisites
 
-## 📋 Prerequisites
+- **Node.js**: `v22.x` or newer and npm (engines: `node >= 22.0.0` for backend)
+- **Flutter SDK**: compatible with Dart constraint in `stitchcraft-mobile/pubspec.yaml` (`sdk: ^3.10.7`); Android SDK with device/emulator (API 21+) or iOS simulator with Xcode (macOS). The repository contains `android/` and `linux/` Flutter configs; no `ios/` directory is present in the tree.
+- **Supabase project**: PostgreSQL, Auth, and Storage configured
+- **Firebase project** (optional): only required for FCM push notifications
 
-- **Node.js**: `v22.x` or newer (`node -v`)
-- **npm**: `v10.x` or newer (`npm -v`)
-- **Flutter SDK**: `v3.10+` compatible with Dart constraint in `pubspec.yaml` (`flutter --version`; required for mobile commands; CI provides Flutter via `subosito/flutter-action@v2`)
-- **Supabase Account**: A Supabase project with PostgreSQL, Auth, and Storage enabled
-- **Git**: Configured with proper user details
+## Module setup
 
----
-
-## 🚀 Local Setup
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/manthan2876/StitchCraft.git
-cd StitchCraft
-```
-
-### 2. Backend Setup (`stitchcraft-backend`)
+### 1. Backend — `stitchcraft-backend/`
 
 ```bash
 cd stitchcraft-backend
 npm ci
-
-# Configure environment
 cp .env.example .env
+# edit .env (see .env.example for required/optional keys)
+npm run dev      # nodemon hot-reload, http://localhost:5000
+npm start        # production server (node server.js)
+npm run seed     # seed demo shop, karigars, orders
+npm test         # node --test (57 tests, 18 suites)
 ```
 
-Ensure `.env` contains:
-```env
-PORT=5000
-NODE_ENV=development
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
-CLIENT_URL=http://localhost:5173
+Required `.env` values:
+- `PORT` (default 5000), `NODE_ENV`
+- `SUPABASE_URL` (absolute URL; must be `https://` in production)
+- `SUPABASE_SERVICE_ROLE_KEY` (must be a service-role/secret key; anon keys rejected)
+- `UPLOAD_BUCKETS` (default `profile-images,maap-images`)
+- `CLIENT_URL` (required in production if `ALLOWED_ORIGINS` not set)
+- Optional `FIREBASE_SERVICE_ACCOUNT` (JSON, for FCM)
 
-# Optional for push notification dispatch
-FIREBASE_SERVICE_ACCOUNT={"type":"service_account",...}
-```
+Validation is fail-fast: `config/env.js` `validateRuntimeEnv()` throws on missing/invalid values at startup. In test runtime (`NODE_TEST_CONTEXT` set, non-production) placeholder values are accepted.
 
-Start backend services:
-```bash
-npm run dev     # Starts with nodemon at http://localhost:5000
-npm run seed    # (Optional) Populates sample shop, customer, and order data
-```
+### 2. Frontend — `stitchcraft-frontend/`
 
-### 3. Frontend Setup (`stitchcraft-frontend`)
-
-```bash
-cd ../stitchcraft-frontend
-npm ci
-
-# Configure environment
-cp .env.example .env
-```
-
-Ensure `.env` contains:
-```env
-VITE_API_URL=http://localhost:5000/api
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
-```
-
-Start the frontend dashboard:
-```bash
-npm run dev     # Starts Vite dev server at http://localhost:5173
-```
-
-### 4. Mobile Setup (`stitchcraft-mobile`)
-
-```bash
-cd ../stitchcraft-mobile
-
-# Configure environment
-cp env/env.example.json env/dev.json
-
-# Configure Firebase placeholder (for builds & tests without live FCM credentials)
-cp lib/firebase_options.dart.example lib/firebase_options.dart
-
-# Get packages
-flutter pub get
-```
-
-Ensure `stitchcraft-mobile/env/dev.json` contains:
-```json
-{
-  "BACKEND_API_URL": "http://10.0.2.2:5000/api",
-  "SUPABASE_URL": "https://your-project.supabase.co",
-  "SUPABASE_ANON_KEY": "your-supabase-anon-key"
-}
-```
-
-Run on a connected simulator or device:
-```bash
-flutter run --dart-define-from-file=env/dev.json
-```
-
----
-
-## 🧪 Testing & Verification
-
-> **Current verification snapshot (6 November 2026):** Backend `npm test` passed with 150 tests across 55 suites. Frontend `npm test` passed with 31 tests across 15 suites and `npm run build` completed successfully. `flutter analyze` currently reports 34 issues, including compile errors in `deliveries_screen.dart`; do not treat mobile checks as passing until those errors are fixed.
-
-Always run the verification commands for the modules you touched before submitting a pull request:
-
-### Backend Checks (150 Automated Tests across 55 Test Suites + Syntax Check)
-```bash
-cd stitchcraft-backend
-
-# 1. Run automated test suites (financial integrity, idempotency & inventory safety, ledger, order lifecycle, udhar balances, public invoice hardening, security & scoping, shop isolation, staff management)
-npm test
-
-# 2. Check JavaScript syntax on backend files
-find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check
-```
-
-### Frontend Checks (Lint, 18 Automated Tests, Production Build)
 ```bash
 cd stitchcraft-frontend
-
-# 1. Run ESLint
-npm run lint
-
-# 2. Run unit tests (form validators, formatters)
-npm test
-
-# 3. Verify production build
-npm run build
+npm ci
+cp .env.example .env
+# edit .env (VITE_API_URL, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)
+npm run dev      # Vite dev server, http://localhost:5173 (HMR)
+npm run lint     # eslint
+npm test         # node --test "test/**/*.test.js"
+npm run build    # vite build to dist/
+npm run preview  # preview production build
 ```
 
-### Mobile Checks (Analysis + Tests)
+`.env` variables are prefixed `VITE_` (and `NEXT_PUBLIC_` for Vercel–Supabase integration). Never prefix `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_JWT_SECRET` with `VITE_`/`NEXT_PUBLIC_`.
+
+### 3. Mobile — `stitchcraft-mobile/`
+
 ```bash
 cd stitchcraft-mobile
-
-# 1. Configure placeholders if not done already
+cp env/env.example.json env/dev.json
 cp lib/firebase_options.dart.example lib/firebase_options.dart
-cp .env.example .env
-
-# 2. Analyze Dart code
+flutter pub get
+flutter run --dart-define-from-file=env/dev.json
 flutter analyze
-
-# 3. Run unit and widget tests
 flutter test
 ```
 
----
+`env/dev.json` keys:
+- `BACKEND_API_URL` — HTTP only for local development; release builds reject non-HTTPS
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`
+- `WEB_INVOICE_URL`
 
-## 🌿 Git & Pull Request Workflow
+Firebase (optional, local build keeps the example config):
+- Android: `android/app/google-services.json`
+- iOS: `ios/Runner/GoogleService-Info.plist` (no `ios/` directory present in the tree)
+- Copy `lib/firebase_options.dart.example` → `lib/firebase_options.dart` and populate credentials
 
-1. **Branch Naming**:
-   - `feat/feature-name`
-   - `fix/issue-description`
-   - `docs/documentation-update`
-   - `refactor/component-name`
-   - `ci/workflow-change`
-2. **Commit Messages**:
-   Follow conventional commits:
-   - `feat: add order status transition hooks`
-   - `fix(security): resolve polynomial ReDoS in email validator`
-   - `docs: update development guide`
-   - `test: add tenant isolation unit test`
-3. **Pull Request Checklist**:
-   - Link related issue (e.g., `Closes #21`).
-   - Describe what changed and why.
-   - Confirm all module checks and tests passed.
-   - Verify that **no secrets, API keys, or `.env` files** are included in commits.
+Release builds require `android/key.properties` with production keystore values; `assembleRelease`/`bundleRelease` fail when it is missing (prevents debug-signed releases). Backend URL must be HTTPS for release.
+
+## Environment files (never commit)
+
+These must remain local and are ignored by Git:
+- `stitchcraft-backend/.env`
+- `stitchcraft-frontend/.env`
+- `stitchcraft-mobile/env/dev.json`, `env/prod.json`
+- `stitchcraft-mobile/lib/firebase_options.dart`
+- `stitchcraft-mobile/android/app/google-services.json`
+- `stitchcraft-mobile/ios/Runner/GoogleService-Info.plist` (if created)
+- `android/key.properties` and production keystores
+
+If a Firebase key is exposed, rotate/revoke it in Google/Firebase — removing the file alone does not invalidate an already-exposed key.
+
+## Verification before a PR
+
+Run every check for each module you changed (these are also the CI checks):
+
+```bash
+# Backend
+(cd stitchcraft-backend && npm ci && npm test && find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check)
+
+# Frontend
+(cd stitchcraft-frontend && npm ci && npm run lint && npm test && npm run build)
+
+# Mobile
+(cd stitchcraft-mobile && cp env/env.example.json env/dev.json && cp lib/firebase_options.dart.example lib/firebase_options.dart && flutter pub get && flutter analyze && flutter test)
+```
+
+Note: `node --check` syntax-checks `.js` files only. `flutter analyze` runs Dart static analysis (CI uses `flutter analyze --no-fatal-infos` so Flutter 3.50 `material.dart` deprecation info notices are non-fatal, while warnings and errors remain fatal).
+
+## Coding conventions
+
+- **Backend**: ESM (`"type": "module"`), Node.js native test runner (`describe`/`it` from `node:test`, `assert`). Controllers return JSON with HTTP status codes; services hold business logic; validators in `middleware/validationMiddleware.js` and `utils/tableValidators.js`.
+- **Frontend**: React 19 functional components, Vite, Tailwind CSS v4, React Router v7. ESLint config in `eslint.config.js`. i18n via `LanguageContext`/`useLanguage` with `t()`; keys synchronized across `en.json`/`gu.json`/`hi.json`.
+- **Mobile**: Flutter/Dart. Feature-first layout under `lib/features/`, shared code under `lib/core/`. Localization via ARB files (`lib/l10n/`) + generated classes in `lib/core/localization/generated/` — do not hand-edit generated files; regenerate after editing ARB files. Access translated strings via `context.loc.<stringKey>`.
+- **No comments in code** unless requested by the project (repo convention: code is self-documenting; existing code contains minimal comments).
+
+## Pull requests
+
+1. Check existing issues/PRs before starting substantial work.
+2. Create a branch from `main`.
+3. Make focused changes (single feature/bugfix/enhancement).
+4. Run the verification commands above for every module changed; include the exact commands and output in the PR.
+5. Use the pull request template (`.github/pull_request_template.md`).
+6. Reference the related issue (e.g. `Fixes #21`).
+7. Describe what changed, affected modules, and any migration/config requirements.
+8. For security vulnerabilities, follow `SECURITY.md` (GitHub Private Vulnerability Reporting) — do not open a public issue.
+
+## CI
+
+All PRs run GitHub Actions workflows in `.github/workflows/` (CI + CodeQL). Dependabot and CodeQL run automatically. Backend `npm test` uses the Node.js native runner; frontend `npm test` runs `node --test "test/**/*.test.js"`; mobile CI runs `flutter analyze --no-fatal-infos` and `flutter test`.
+
+## Release versions
+
+- Backend: `1.1.0` (package.json)
+- Frontend: `1.1.0` (package.json)
+- Mobile: `1.1.0+2` (pubspec.yaml)
+
+See `CHANGELOG.md` for release history.
