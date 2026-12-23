@@ -377,16 +377,18 @@ class _CreateRepairTicketSheetState extends State<CreateRepairTicketSheet> {
     setState(() => _isSaving = true);
 
     try {
-      if (custPhone.isNotEmpty) {
-        await LocalDatabaseService().insertRecord('customers', {
-          'id': custId,
-          'name': custName,
-          'phone': custPhone,
-          'shop_id': shopId,
-          'sync_status': 1,
-          'updated_at': now,
-        });
-      }
+      // Always persist the customer so the repair job's customer_id always
+      // resolves to a real row. An empty phone is valid (column is NOT NULL,
+      // not requiring non-empty), and lets the ticket be created for
+      // walk-ins without a phone number.
+      await LocalDatabaseService().insertRecord('customers', {
+        'id': custId,
+        'name': custName,
+        'phone': custPhone,
+        'shop_id': shopId,
+        'sync_status': 1,
+        'updated_at': now,
+      });
 
       if (!mounted) return;
 
