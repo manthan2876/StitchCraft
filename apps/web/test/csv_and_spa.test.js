@@ -102,7 +102,7 @@ describe('Frontend CSV Escaping & SPA Deployment Hardening (5.1 & 5.4)', () => {
 
   describe('Vercel SPA Deployment Rewrites Smoke Test', () => {
     it('should include catch-all rewrites in root vercel.json for SPA routing', () => {
-      const rootVercelPath = path.resolve(__dirname, '../../vercel.json');
+      const rootVercelPath = path.resolve(__dirname, '../../../vercel.json');
       assert.ok(fs.existsSync(rootVercelPath), 'root vercel.json must exist');
 
       const config = JSON.parse(fs.readFileSync(rootVercelPath, 'utf8'));
