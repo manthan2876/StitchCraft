@@ -12,7 +12,7 @@
     "test:e2e": "node --env-file=../.env.test ./node_modules/@playwright/test/cli.js test"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.118.0",
+    "@supabase/supabase-js": "^2.120.1",
     "@tailwindcss/vite": "^4.3.5",
     "@vercel/analytics": "^2.0.1",
     "react": "^19.3.1",
