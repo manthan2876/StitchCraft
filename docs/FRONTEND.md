@@ -5,7 +5,7 @@ React web dashboard for StitchCraft. React 19, Vite 8, Tailwind CSS v4, React Ro
 ## Setup
 
 ```bash
-cd stitchcraft-frontend
+cd apps/web
 npm ci
 cp .env.example .env
 npm run dev      # http://localhost:5173 with HMR

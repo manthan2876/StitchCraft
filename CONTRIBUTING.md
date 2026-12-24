@@ -18,13 +18,13 @@ Before opening a pull request, ensure the tests and checks pass for every module
 
 ```bash
 # Backend checks (tests + syntax check)
-(cd stitchcraft-backend && npm ci && npm test && find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check)
+(cd services/api && npm ci && npm test && find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check)
 
 # Frontend checks (lint + tests + production build)
-(cd stitchcraft-frontend && npm ci && npm run lint && npm test && npm run build)
+(cd apps/web && npm ci && npm run lint && npm test && npm run build)
 
 # Mobile checks (analysis + unit/widget tests)
-(cd stitchcraft-mobile && cp env/env.example.json env/dev.json && cp lib/firebase_options.dart.example lib/firebase_options.dart && flutter pub get && flutter analyze && flutter test)
+(cd apps/mobile && cp env/env.example.json env/dev.json && cp lib/firebase_options.dart.example lib/firebase_options.dart && flutter pub get && flutter analyze && flutter test)
 ```
 
 ## Pull requests

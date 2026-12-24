@@ -9,12 +9,12 @@ Render spec: `render.yaml` (root).
 ```yaml
 services:
   - type: web
-    name: stitchcraft-backend
+    name: services/api
     runtime: node
-    rootDir: stitchcraft-backend
+    rootDir: services/api
     buildFilter:
       paths:
-        - stitchcraft-backend/**
+        - services/api/**
     buildCommand: npm ci
     startCommand: node server.js
     healthCheckPath: /api/health
@@ -33,7 +33,7 @@ services:
 Set in Render dashboard (or via `sync: false` secret vars):
 - `SUPABASE_URL` — must be `https://` in production (fail-fast validation)
 - `SUPABASE_SERVICE_ROLE_KEY` — service-role/secret key only (anon keys rejected)
-- `CLIENT_URL` or `ALLOWED_ORIGINS` — required in production (CORS origin whitelist); defaults include `https://stitchcraft-swart.vercel.app`, `https://stitchcraft-frontend.vercel.app`, `https://stitchcraft-manthan152876.vercel.app`
+- `CLIENT_URL` or `ALLOWED_ORIGINS` — required in production (CORS origin whitelist); defaults include `https://stitchcraft-swart.vercel.app`, `https://apps/web.vercel.app`, `https://stitchcraft-manthan152876.vercel.app`
 - `UPLOAD_BUCKETS` — `profile-images,maap-images`
 - `FIREBASE_SERVICE_ACCOUNT` — optional JSON for FCM push
 
@@ -41,7 +41,7 @@ Health check: `GET /api/health` (lightweight `app_records` ping; returns `{statu
 
 Graceful shutdown: `SIGTERM`/`SIGINT` close the server with a 10s force-exit fallback.
 
-Local equivalent: `cd stitchcraft-backend && npm ci && cp .env.example .env && npm start` (port 5000).
+Local equivalent: `cd services/api && npm ci && cp .env.example .env && npm start` (port 5000).
 
 ## Frontend — Vercel
 
@@ -49,16 +49,16 @@ Vercel spec: `vercel.json` (root).
 
 ```json
 {
-  "buildCommand": "cd stitchcraft-frontend && npm ci && npm run build",
-  "outputDirectory": "stitchcraft-frontend/dist",
+  "buildCommand": "cd apps/web && npm ci && npm run build",
+  "outputDirectory": "apps/web/dist",
   "installCommand": "echo skip-root-install",
-  "ignoreCommand": "if [ -z \"$VERCEL_GIT_PREVIOUS_SHA\" ] || [ -z \"$VERCEL_GIT_COMMIT_SHA\" ]; then exit 1; fi; git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" \"$VERCEL_GIT_COMMIT_SHA\" -- stitchcraft-frontend/",
+  "ignoreCommand": "if [ -z \"$VERCEL_GIT_PREVIOUS_SHA\" ] || [ -z \"$VERCEL_GIT_COMMIT_SHA\" ]; then exit 1; fi; git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" \"$VERCEL_GIT_COMMIT_SHA\" -- apps/web/",
   "framework": null,
   "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
 }
 ```
 
-The build only runs when `stitchcraft-frontend/` changes (`ignoreCommand`).
+The build only runs when `apps/web/` changes (`ignoreCommand`).
 
 ### Option A — Vercel + Supabase Marketplace integration (recommended)
 
@@ -68,27 +68,27 @@ Vercel injects:
 
 Vite `envPrefix: ['VITE_', 'NEXT_PUBLIC_']` picks up `NEXT_PUBLIC_SUPABASE_*`. Configure only:
 ```
-VITE_API_URL=https://stitchcraft-backend.onrender.com/api
+VITE_API_URL=https://services/api.onrender.com/api
 ```
 
 ### Option B — Manual environment variables
 
 Set in Vercel Project Settings:
 ```
-VITE_API_URL=https://stitchcraft-backend.onrender.com/api
+VITE_API_URL=https://services/api.onrender.com/api
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your_supabase_publishable_or_anon_key
 ```
 
 Never prefix `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_JWT_SECRET` with `VITE_`/`NEXT_PUBLIC_`.
 
-Local equivalent: `cd stitchcraft-frontend && npm ci && cp .env.example .env && npm run dev` (port 5173).
+Local equivalent: `cd apps/web && npm ci && cp .env.example .env && npm run dev` (port 5173).
 
 ## Mobile — Android
 
 Release:
 ```bash
-cd stitchcraft-mobile
+cd apps/mobile
 flutter build apk --release --dart-define-from-file=env/prod.json --obfuscate --split-debug-info=build/symbols
 flutter build appbundle --release --dart-define-form-file=env/prod.json --obfuscate --split-debug-info=build/symbols
 ```
@@ -114,11 +114,11 @@ Supabase migrations live in `supabase/migrations/`. Apply via the Supabase CLI o
 6. `20261123101500_disable_app_records_rls.sql`
 7. `20261209120000_reenable_rls_and_app_records_indexes.sql`
 
-Relational migration script (optional): `cd stitchcraft-backend && npm run migrate:relational` (`node scripts/migrate_to_relational.js`).
+Relational migration script (optional): `cd services/api && npm run migrate:relational` (`node scripts/migrate_to_relational.js`).
 
 ## Seed data
 
-`cd stitchcraft-backend && npm run seed` — seeds demo shop, karigars, orders. Intended for local/dev demo data.
+`cd services/api && npm run seed` — seeds demo shop, karigars, orders. Intended for local/dev demo data.
 
 ## Version pins
 

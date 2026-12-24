@@ -14,7 +14,10 @@
     { "name": "auth" },
     { "name": "garments" },
     { "name": "orders" },
+    { "name": "customers" },
+    { "name": "calendar" },
     { "name": "payments" },
+    { "name": "account" },
     { "name": "sync" },
     { "name": "media" },
     { "name": "health" }
@@ -304,6 +307,192 @@
         "summary": "Remove a photo",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
         "responses": { "200": { "description": "Removed" } }
+      }
+    },
+    "/today": {
+      "get": {
+        "tags": ["calendar"],
+        "summary": "Late, today and tomorrow's open garments",
+        "parameters": [{ "name": "date", "in": "query", "schema": { "type": "string", "format": "date" } }],
+        "responses": { "200": { "description": "Late, today and tomorrow lists" } }
+      }
+    },
+    "/calendar/load": {
+      "get": {
+        "tags": ["calendar"],
+        "summary": "Garments due per day for a date range",
+        "parameters": [
+          { "name": "from", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } },
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } }
+        ],
+        "responses": { "200": { "description": "Garments due in range" } }
+      }
+    },
+    "/customers": {
+      "get": {
+        "tags": ["customers"],
+        "summary": "Search customers",
+        "parameters": [
+          { "name": "q", "in": "query", "schema": { "type": "string" } },
+          { "name": "cursor", "in": "query", "schema": { "type": "integer" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } }
+        ],
+        "responses": { "200": { "description": "Customer list" } }
+      },
+      "post": {
+        "tags": ["customers"],
+        "summary": "Create a customer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name", "phone"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 2 },
+                  "phone": { "type": "string" },
+                  "email": { "type": "string" },
+                  "notes": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Customer created" } }
+      }
+    },
+    "/customers/{id}": {
+      "get": {
+        "tags": ["customers"],
+        "summary": "Customer detail with recent orders",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Customer and orders" } }
+      },
+      "patch": {
+        "tags": ["customers"],
+        "summary": "Update a customer",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["version"],
+                "properties": {
+                  "version": { "type": "integer" },
+                  "name": { "type": "string" },
+                  "phone": { "type": "string" },
+                  "email": { "type": "string" },
+                  "notes": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Updated customer" }, "409": { "description": "Version conflict" } }
+      },
+      "delete": {
+        "tags": ["customers"],
+        "summary": "Soft delete a customer",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Customer soft deleted" } }
+      }
+    },
+    "/garments/{id}/alteration": {
+      "post": {
+        "tags": ["garments"],
+        "summary": "Send a garment back for alteration",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["dueDate"],
+                "properties": { "dueDate": { "type": "string", "format": "date" } }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Garment reset to pending with incremented alterations" } }
+      }
+    },
+    "/garments/{id}/photos": {
+      "post": {
+        "tags": ["media"],
+        "summary": "Attach an uploaded photo to a garment",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["path", "kind"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "kind": { "type": "string", "enum": ["cloth", "sample", "design"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Photo attached" } }
+      }
+    },
+    "/orders/{id}/share-link": {
+      "post": {
+        "tags": ["orders"],
+        "summary": "Create an expiring public invoice link",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "201": { "description": "Share link created with token and URL" } }
+      },
+      "delete": {
+        "tags": ["orders"],
+        "summary": "Revoke the active invoice link",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Share link revoked" } }
+      }
+    },
+    "/public/invoices/{token}": {
+      "get": {
+        "tags": ["orders"],
+        "summary": "Read-only public invoice",
+        "parameters": [{ "name": "token", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Invoice" }, "410": { "description": "Expired or revoked" } }
+      }
+    },
+    "/account/export": {
+      "get": {
+        "tags": ["account"],
+        "summary": "Export all account data",
+        "responses": { "200": { "description": "Account export" } }
+      }
+    },
+    "/account": {
+      "delete": {
+        "tags": ["account"],
+        "summary": "Delete account and files",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "required": ["confirm"], "properties": { "confirm": { "const": "DELETE" } } }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Account deleted" }, "400": { "description": "Confirmation required" } }
       }
     },
     "/sync/push": {

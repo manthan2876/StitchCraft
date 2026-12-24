@@ -1,13 +1,13 @@
 services:
   - type: web
-    name: stitchcraft-backend
+    name: stitchcraft-api
     runtime: node
-    rootDir: stitchcraft-backend
+    rootDir: services/api
     buildFilter:
       paths:
-        - stitchcraft-backend/**
+        - services/api/**
     buildCommand: npm ci
-    startCommand: node server.js
+    startCommand: node src/server.js
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV

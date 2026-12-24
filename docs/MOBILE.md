@@ -5,7 +5,7 @@ Flutter mobile application for StitchCraft. Flutter (Dart SDK `^3.10.7`), Supaba
 ## Setup
 
 ```bash
-cd stitchcraft-mobile
+cd apps/mobile
 cp env/env.example.json env/dev.json
 cp lib/firebase_options.dart.example lib/firebase_options.dart
 flutter pub get

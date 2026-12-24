@@ -6,30 +6,30 @@ Updated: 23 Dec 2026
 
 ### Phase 0 safety fixes
 
-- `stitchcraft-backend/config/syncPolicy.js`
+- `services/api/config/syncPolicy.js`
   - Removes tenant, ownership, audit, and auth fields from every sync payload, including nested objects and arrays.
   - Keeps the device-generated `id` and the client's `base_version` for conflict detection.
   - Requires the shop owner for shop-settings updates through sync; other roles receive a per-mutation `FORBIDDEN` rejection.
-- `stitchcraft-backend/controllers/syncController.js`
+- `services/api/controllers/syncController.js`
   - Applies the sanitizer before every sync operation.
   - Rejects missing shop records instead of silently succeeding.
   - Shop updates now use only the sanitized fields.
-- `stitchcraft-backend/test/phase8_sync_policy.test.js`
+- `services/api/test/phase8_sync_policy.test.js`
   - Covers nested protection, non-object payloads, and owner-only shop updates.
-- `stitchcraft-backend/config/userResolver.js`
+- `services/api/config/userResolver.js`
   - Resolves application profiles by Supabase user ID only.
   - Auto-creates an owner profile and shop by ID for first login; no email linking.
-- `stitchcraft-backend/controllers/authController.js`
+- `services/api/controllers/authController.js`
   - Login and registration no longer fall back to email. Registration looks up by Supabase ID.
-- `stitchcraft-backend/middleware/authMiddleware.js`
+- `services/api/middleware/authMiddleware.js`
   - Protected routes no longer link a missing profile by email.
-- `stitchcraft-backend/scripts/backfill_supabase_ids.js`
+- `services/api/scripts/backfill_supabase_ids.js`
   - Dry-run by default; `--apply` links existing profiles to Supabase users by email after review.
   - Run before deploying the strict auth change. It does not modify Supabase users.
-- `stitchcraft-backend/controllers/uploadController.js`
+- `services/api/controllers/uploadController.js`
   - Upload URL requests now require a valid bucket, MIME type, positive size, and active shop.
   - Added `validateUploadRequest` and tests for missing/invalid fields and the 10 MB limit.
-- `stitchcraft-backend/test/phase4_authorization_security.test.js`
+- `services/api/test/phase4_authorization_security.test.js`
   - Added upload request validation coverage.
 
 ### Phase 1 schema foundation
@@ -64,13 +64,33 @@ Updated: 23 Dec 2026
 
 ### Mobile schema upgrade
 
-- `stitchcraft-mobile/lib/core/config/database_tables.dart` and `local_db_service.dart` now use local DB version 10.
+- `apps/mobile/lib/core/config/database_tables.dart` and `local_db_service.dart` now use local DB version 10.
 - Upgrade adds local `garments` and `garment_photos` tables plus garment fields on orders; the v9 outbox is preserved unchanged.
 - `clearAllData` includes the new tables. `flutter test` and `flutter analyze` pass (0 errors).
 
 ### Web companion reduction
 
 - `App.jsx` now exposes only auth, public invoice, dashboard, customers, orders/new order/edit, payments, and profile. Ledger, deliveries, notifications, karigars, staff, inventory, and internal invoices are hidden routes. Their pages remain available for legacy use.
+
+### API v1 additional endpoints (this pass)
+
+- `controllers/v1/customersController.js` implements GET/POST `/v1/customers` and GET/PATCH/DELETE `/v1/customers/:id` with search, cursor pagination, soft delete, and optimistic `version` checks.
+- `controllers/v1/calendarController.js` implements GET `/v1/today` (late/today/tomorrow in IST) and GET `/v1/calendar/load` (due-date range).
+- `controllers/v1/garmentsController.js` adds POST `/v1/garments/:id/alteration` to send a garment back, reset status to pending, and increment `alteration_count`.
+- `controllers/v1/photosController.js` adds POST `/v1/garments/:id/photos` to verify an uploaded object and attach a `garment_photos` row scoped to the caller's shop.
+- `controllers/v1/shareLinksController.js` adds POST `/v1/orders/:id/share-link` and DELETE `/v1/orders/:id/share-link`; revocation keeps the link row as an audit record and sets `revoked_at`.
+- `controllers/v1/publicInvoiceController.js` implements public GET `/v1/public/invoices/:token`: hashed token lookup, expiry/revocation -> 410, read-only invoice with no customer phone/address/measurements/photos/internal costs.
+- `controllers/v1/accountController.js` implements GET `/v1/account/export` (all typed tables for the shop) and DELETE `/v1/account` (`confirm=DELETE`, Supabase admin user deletion).
+- `controllers/uploadController.js` v1 upload now derives shop from `req.shopId`; file size/MIME/bucket remain validated.
+- `routes/v1.js` mounts all new endpoints; `/v1/public/invoices/:token` is public before auth middleware; `/v1` remains beside `/api` during cutover.
+- `contracts/openapi.json` covers customers, calendar, alteration, photo attach, share links, public invoice, account export/delete, and tags.
+- `services/api/test`: `npm test` passes 176/176 after the additions.
+- `node --check` passes for all new/changed backend files; `contracts/openapi.json` parses as JSON.
+- Supabase migration SQL: `supabase/migrations/apply_v2_migration.sql` created for Supabase Dashboard SQL Editor (idempotent, safe to re-run).
+- Mobile `auth_service.dart` migrated from `/api/auth/{register,verify,login}` to `/v1/me/{bootstrap,me}` for sign-up, email verification, and login. Supabase SDK remains the auth source of truth.
+- Flutter `flutter test` and `flutter analyze` pass after auth migration.
+
+Remaining: apply v2 migration via Supabase Dashboard, integration-test `/v1` against real Supabase, complete mobile simplified UI flow and sync `/v1`/cursor sync, full cutover verification, docs release readiness.
 
 ### Verification
 
@@ -84,16 +104,17 @@ Updated: 23 Dec 2026
 
 ## Remaining plan work
 
-1. Apply the v2 migration to a copy/staging, run pgTAP/RLS and per-shop reconciliation, then roll it out only after the phase-0 audit.
+1. Apply the v2 migration (`supabase/migrations/apply_v2_migration.sql`) via Supabase Dashboard SQL Editor, then run pgTAP/RLS verification against the real project.
 2. Run the Supabase-ID backfill dry run, review conflicts, then apply and deploy strict auth.
 3. Integration-test `/v1` against a real Supabase project (bootstrap, garments/orders/payments, sync push/changes, photo URLs) and add contract tests.
-4. Complete the mobile simplified UI flow and sync `/v1`/cursor sync; the v10 schema upgrade and outbox are in place.
-5. Run cutover rehearsal, full database+storage restore, Play closed test, and release readiness.
-6. Apply the permanent app ID/Firebase/Play changes and communicate the app-identity break.
+4. Complete the mobile simplified UI flow and sync `/v1`/cursor sync; the v10 schema upgrade and outbox are in place. Auth endpoints already migrated to `/v1`; remaining mobile screens still use `/api` during cutover.
+5. Run cutover rehearsal, full database+storage restore, and personal Android release readiness (signing backup, 2FA, restore rehearsal, monitoring).
+6. Verify the app ID remains `com.example.stitchcraft` and Firebase/Android references match it; no Play Store release is planned.
 
 ## Manual blockers
 
-- Supabase project live state (applied migrations, RLS, buckets, auth settings) is unknown.
-- Production data existence, authoritative money record, row/user counts, and hidden-feature usage are unknown.
-- Firebase/Play configuration must be updated for `com.stitchcraft.app`.
-- The app ID change is intentionally breaking; existing unsynced phone data must reach the server before the switch.
+- Supabase project live state (applied migrations, RLS, buckets, auth settings) is unknown; migration must be applied via Supabase Dashboard SQL Editor.
+- Production data existence, authoritative money record, row/user counts, and hidden-feature usage are unknown; data migration remains out of scope.
+- Firebase/Android configuration must reference `com.example.stitchcraft`.
+- No Play Store release is planned; the app is Android-only for personal use and is distributed outside the store.
+- Web frontend (`apps/web/src/services/api.js` and 47 component API calls) still uses `/api`; migration to `/v1` is pending after Supabase schema is applied.

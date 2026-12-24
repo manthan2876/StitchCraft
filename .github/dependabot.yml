@@ -1,19 +1,19 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /stitchcraft-backend
+    directory: /services/api
     schedule:
       interval: monthly
     open-pull-requests-limit: 5
 
   - package-ecosystem: npm
-    directory: /stitchcraft-frontend
+    directory: /apps/web
     schedule:
       interval: monthly
     open-pull-requests-limit: 5
 
   - package-ecosystem: pub
-    directory: /stitchcraft-mobile
+    directory: /apps/mobile
     schedule:
       interval: monthly
     open-pull-requests-limit: 5

@@ -4,7 +4,7 @@
 
 Three independently tested modules; no cross-module or end-to-end test suite is wired into CI beyond each module's own checks.
 
-### Backend — `stitchcraft-backend/`
+### Backend — `services/api/`
 
 Runner: Node.js native test runner (`node --test`), ESM.
 - 57 tests across 18 suites in `test/`:
@@ -23,7 +23,7 @@ Runner: Node.js native test runner (`node --test`), ESM.
 
 Tests use mock `req`/`res` objects and import middleware/services directly; they do not spin up an HTTP server against a real Supabase instance (except `integration/live.js`, not inspected for configuration).
 
-### Frontend — `stitchcraft-frontend/`
+### Frontend — `apps/web/`
 
 Runner: Node.js native test runner (`node --test "test/**/*.test.js"`).
 - `test/form_validators.test.js` — form input validation + ReDoS safety
@@ -33,7 +33,7 @@ Runner: Node.js native test runner (`node --test "test/**/*.test.js"`).
 - Build validation: `npm run build`
 - E2E: `npm run test:e2e` (Playwright, `node --env-file=../.env.test ./node_modules/@playwright/test/cli.js test`)
 
-### Mobile — `stitchcraft-mobile/`
+### Mobile — `apps/mobile/`
 
 Runner: Flutter test (`flutter_test`).
 - `test/unit_test.dart` — AppTheme tokens & contrast (48 dp touch target, WCAG 4.5:1), phone normalization, env validation (HTTPS-in-release rule), INR currency formatting (lakh/crore), user role parsing/gates, WhatsApp message formatting, ThemeService persistence
@@ -79,19 +79,19 @@ Runner: Flutter test (`flutter_test`).
 
 ```bash
 # Backend
-cd stitchcraft-backend && npm run dev          # dev server
-cd stitchcraft-backend && npm test             # test suites
-cd stitchcraft-backend && npm run seed         # seed demo data
+cd services/api && npm run dev          # dev server
+cd services/api && npm test             # test suites
+cd services/api && npm run seed         # seed demo data
 
 # Frontend
-cd stitchcraft-frontend && npm run dev         # dev server
-cd stitchcraft-frontend && npm run lint        # eslint
-cd stitchcraft-frontend && npm test            # unit tests
+cd apps/web && npm run dev         # dev server
+cd apps/web && npm run lint        # eslint
+cd apps/web && npm test            # unit tests
 
 # Mobile
-cd stitchcraft-mobile && flutter analyze       # static analysis
-cd stitchcraft-mobile && flutter test          # unit + widget tests
-cd stitchcraft-mobile && flutter run --dart-define-from-file=env/dev.json
+cd apps/mobile && flutter analyze       # static analysis
+cd apps/mobile && flutter test          # unit + widget tests
+cd apps/mobile && flutter run --dart-define-from-file=env/dev.json
 ```
 
 ## Unverified

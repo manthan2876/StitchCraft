@@ -41,11 +41,11 @@ lerna-debug.log*
 .DS_Store
 
 # Mobile application specific secrets (if root-level tracking occurs)
-stitchcraft-mobile/android/app/google-services.json
-stitchcraft-mobile/ios/Runner/GoogleService-Info.plist
-stitchcraft-mobile/lib/firebase_options.dart
-stitchcraft-mobile/android/local.properties
-stitchcraft-mobile/android/key.properties
+apps/mobile/android/app/google-services.json
+apps/mobile/ios/Runner/GoogleService-Info.plist
+apps/mobile/lib/firebase_options.dart
+apps/mobile/android/local.properties
+apps/mobile/android/key.properties
 *.keystore
 *.jks
 
