@@ -7,7 +7,6 @@ import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/widgets/wizard_progress.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
-import 'package:stitchcraft/core/services/device_contacts_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/utils/phone_utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -249,16 +248,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
             'updated_at': nowMs,
           });
         }
-        if ((_wizardData!['newCustomer'] as Map)['saveToDeviceContacts'] ==
-            true) {
-          DeviceContactsService().saveContactToPhone(
-            fullName: customerName,
-            phoneNumber: customerPhone,
-          );
+        } catch (e) {
+          developer.log("Local customer insert note: $e");
         }
-      } catch (e) {
-        developer.log("Local customer insert note: $e");
-      }
     }
 
     // 2. Save Order locally first (Offline-First guarantees zero data loss)

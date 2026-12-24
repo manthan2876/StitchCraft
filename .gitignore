@@ -51,3 +51,5 @@ stitchcraft-mobile/android/key.properties
 
 # kilo ai editor specific files
 .kilo/*
+# Supabase CLI temp
+supabase/.temp/

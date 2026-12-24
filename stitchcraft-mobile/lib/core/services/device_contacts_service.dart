@@ -245,63 +245,6 @@ class DeviceContactsService {
       return null;
     }
   }
-
-  /// Automatically creates and saves a new contact directly into the device's native address book.
-  Future<bool> saveContactToPhone({
-    required String fullName,
-    required String phoneNumber,
-    String? email,
-  }) async {
-    try {
-      final cleanedPhone = PhoneUtils.sanitizePhoneNumber(phoneNumber);
-      final trimmedName = fullName.trim();
-      if (trimmedName.isEmpty || cleanedPhone.isEmpty) return false;
-
-      // 1. Request contact write permission
-      final permissionStatus = await FlutterContacts.permissions.request(PermissionType.readWrite);
-      final hasPermission = permissionStatus == PermissionStatus.granted ||
-          permissionStatus == PermissionStatus.limited;
-      if (!hasPermission) {
-        debugPrint('Contact write permission was denied by user.');
-        return false;
-      }
-
-      // 2. Split into First Name and Last Name
-      final nameParts = trimmedName.split(' ');
-      final firstName = nameParts.first;
-      final lastName = nameParts.length > 1 ? nameParts.sublist(1).join(' ') : '';
-
-      // 3. Construct Contact object
-      final newContact = Contact(
-        name: Name(
-          first: firstName,
-          last: lastName,
-        ),
-        phones: [
-          Phone(
-            number: cleanedPhone,
-            label: const Label(PhoneLabel.mobile),
-          ),
-        ],
-        emails: (email != null && email.trim().isNotEmpty)
-            ? [
-                Email(
-                  address: email.trim(),
-                  label: const Label(EmailLabel.home),
-                ),
-              ]
-            : const [],
-      );
-
-      // 4. Save into native contact book
-      await FlutterContacts.create(newContact);
-      debugPrint('Successfully saved contact to mobile phone directory: $trimmedName ($cleanedPhone)');
-      return true;
-    } catch (e) {
-      debugPrint('Failed to save contact to phone: $e');
-      return false;
-    }
-  }
 }
 
 class _InAppContactPickerSheet extends StatefulWidget {

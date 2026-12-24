@@ -58,6 +58,36 @@ export const getOwnedPath = (shopId, fileName, mimeType, entityType) => {
   };
 };
 
+export const validateUploadRequest = ({ bucketName, mimeType, fileSize, shopId }) => {
+  if (!shopId) {
+    return { ok: false, message: 'No active shop associated with session' };
+  }
+
+  if (typeof bucketName !== 'string' || !ALLOWED_BUCKETS.has(bucketName)) {
+    return { ok: false, message: 'Invalid upload destination bucket' };
+  }
+
+  const numSize = Number(fileSize);
+  if (!Number.isFinite(numSize) || numSize <= 0) {
+    return { ok: false, message: 'File size is required and must be greater than zero' };
+  }
+  if (numSize > MAX_FILE_SIZE_BYTES) {
+    return {
+      ok: false,
+      message: `File size exceeds the 10MB limit (provided: ${(numSize / (1024 * 1024)).toFixed(2)}MB)`,
+    };
+  }
+
+  if (!validateMimeType(mimeType)) {
+    return {
+      ok: false,
+      message: 'Valid MIME type is required. Allowed formats: JPEG, PNG, WebP, HEIC, and PDF.',
+    };
+  }
+
+  return { ok: true };
+};
+
 // @desc    Get a signed upload URL with MIME and size verification (Phase 4, 8.3)
 // @route   POST /api/upload/get-upload-url
 export const getUploadUrl = async (req, res) => {
@@ -65,32 +95,9 @@ export const getUploadUrl = async (req, res) => {
     const { bucketName, fileName, mimeType, fileSize, entityType } = req.body;
     const shopId = req.user?.shopId?.toString();
 
-    if (!shopId) {
-      return res.status(401).json({ message: 'No active shop associated with session' });
-    }
-
-    if (typeof bucketName !== 'string' || !ALLOWED_BUCKETS.has(bucketName)) {
-      return res.status(400).json({ message: 'Invalid upload destination bucket' });
-    }
-
-    // Validate file size server-side
-    if (fileSize !== undefined) {
-      const numSize = Number(fileSize);
-      if (isNaN(numSize) || numSize <= 0) {
-        return res.status(400).json({ message: 'Invalid file size provided' });
-      }
-      if (numSize > MAX_FILE_SIZE_BYTES) {
-        return res.status(400).json({
-          message: `File size exceeds the 10MB limit (provided: ${(numSize / (1024 * 1024)).toFixed(2)}MB)`,
-        });
-      }
-    }
-
-    // Validate MIME type server-side
-    if (mimeType && !validateMimeType(mimeType)) {
-      return res.status(400).json({
-        message: 'Invalid MIME type. Allowed formats: JPEG, PNG, WebP, HEIC, and PDF.',
-      });
+    const validation = validateUploadRequest({ bucketName, mimeType, fileSize, shopId });
+    if (!validation.ok) {
+      return res.status(400).json({ message: validation.message });
     }
 
     const pathData = getOwnedPath(shopId, fileName, mimeType, entityType);

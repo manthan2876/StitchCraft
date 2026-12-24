@@ -5,7 +5,7 @@ import { useAuth } from '../../../hooks/useAuth';
 import { useTheme } from '../../../context/ThemeContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { api } from '../../../services/api';
-import { uploadToPrivateBucket, getSignedUrl } from '../../../services/supabase';
+import { uploadToPrivateBucket, getSignedUrl } from '../../../services/storage';
 import { validateMinLength, validatePhone, validateRequired, validatePassword } from '../../../utils/formValidators';
 
 export const useProfile = () => {

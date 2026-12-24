@@ -1,4 +1,4 @@
-package com.example.stitchcraft
+package com.stitchcraft.app
 
 import io.flutter.embedding.android.FlutterActivity
 

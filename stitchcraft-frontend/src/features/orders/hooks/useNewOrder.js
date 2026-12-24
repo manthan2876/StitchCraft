@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../../services/api';
-import { uploadToPrivateBucket } from '../../../services/supabase';
+import { uploadToPrivateBucket } from '../../../services/storage';
 import {
   validateMinLength,
   validatePhone,

@@ -4,62 +4,69 @@ import { assertApiUrl } from '../services/api';
 
 export const AuthContext = createContext();
 
-export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
-    const storedUser = localStorage.getItem('stitchcraft_user');
-    if (storedUser) {
-      try {
-        return JSON.parse(storedUser);
-      } catch {
-        localStorage.removeItem('stitchcraft_user');
-      }
-    }
-    return null;
+const fetchAppUser = async (token) => {
+  const API_URL = assertApiUrl();
+  const res = await fetch(`${API_URL}/auth/login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({}),
+    cache: 'no-store',
   });
-  const [loading, setLoading] = useState(false);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(data.message || 'Unable to load profile');
+    error.status = res.status;
+    throw error;
+  }
+  return data;
+};
+
+export const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
 
-    const syncProfile = async (token) => {
-      if (!token) return;
+    const sync = async (token) => {
       try {
-        const API_URL = assertApiUrl();
-        const res = await fetch(`${API_URL}/auth/profile`, {
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-        });
-        if (res.ok) {
-          const profile = await res.json();
-          if (profile && active) {
-            setUser(prev => {
-              const updated = { ...(prev || {}), ...profile };
-              localStorage.setItem('stitchcraft_user', JSON.stringify(updated));
-              return updated;
-            });
-          }
+        const profile = await fetchAppUser(token);
+        if (active) setUser(profile);
+      } catch (error) {
+        if (active && error.status === 401) {
+          setUser(null);
+          await supabase.auth.signOut();
         }
-      } catch {
-        // Silently ignore sync failures (e.g. offline or cold start)
+      } finally {
+        if (active) setLoading(false);
       }
     };
 
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!active || !session) return;
-      localStorage.setItem('stitchcraft_token', session.access_token);
-      syncProfile(session.access_token);
+      if (!active) return;
+      if (session?.access_token) {
+        sync(session.access_token).finally(() => {
+          if (active) setLoading(false);
+        });
+      } else {
+        setLoading(false);
+      }
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
+        if (!active) return;
         if (!session) {
-          localStorage.removeItem('stitchcraft_token');
+          setUser(null);
+          setLoading(false);
           return;
         }
-        localStorage.setItem('stitchcraft_token', session.access_token);
-        syncProfile(session.access_token);
+        sync(session.access_token).finally(() => {
+          if (active) setLoading(false);
+        });
       },
     );
 
@@ -70,73 +77,54 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const login = async (email, password) => {
-    setLoading(true);
-    try {
-      const API_URL = assertApiUrl();
-      const res = await fetch(`${API_URL}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
-        cache: 'no-store',
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.message || 'Invalid email or password');
-      }
-
-      if (data.token) {
-        localStorage.setItem('stitchcraft_token', data.token);
-      }
-      setUser(data);
-      localStorage.setItem('stitchcraft_user', JSON.stringify(data));
-      setLoading(false);
-      return data;
-    } catch (err) {
-      setLoading(false);
-      throw err;
-    }
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) throw new Error(error.message);
+    if (!data.session) throw new Error('Sign-in failed');
+    const profile = await fetchAppUser(data.session.access_token);
+    setUser(profile);
+    localStorage.setItem('stitchcraft_user', JSON.stringify(profile));
+    return profile;
   };
 
   const register = async (name, email, password, shopName, phone, address) => {
-    setLoading(true);
-    try {
-      const API_URL = assertApiUrl();
-      const res = await fetch(`${API_URL}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email: email.trim().toLowerCase(), password, shopName, phone, address }),
-        cache: 'no-store',
-      });
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: { name, shopName, phone, address },
+      },
+    });
+    if (error) throw new Error(error.message);
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.message || 'Registration failed');
-      }
-
-      if (data.requiresVerification) {
-        setLoading(false);
-        throw new Error(data.message || 'Please verify your email before logging in');
-      }
-
-      if (data.token) {
-        localStorage.setItem('stitchcraft_token', data.token);
-      }
-      setUser(data);
-      localStorage.setItem('stitchcraft_user', JSON.stringify(data));
-      setLoading(false);
-      return data;
-    } catch (err) {
-      setLoading(false);
-      throw err;
+    if (!data.session) {
+      throw new Error('Please check your email to verify your account before logging in.');
     }
+
+    const API_URL = assertApiUrl();
+    const res = await fetch(`${API_URL}/auth/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${data.session.access_token}`,
+      },
+      body: JSON.stringify({ name, email: email.trim().toLowerCase(), password, shopName, phone, address }),
+      cache: 'no-store',
+    });
+    const registered = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(registered.message || 'Registration failed');
+
+    setUser(registered);
+    localStorage.setItem('stitchcraft_user', JSON.stringify(registered));
+    return registered;
   };
 
   const logout = async () => {
     await supabase.auth.signOut();
     setUser(null);
     localStorage.removeItem('stitchcraft_user');
-    localStorage.removeItem('stitchcraft_token');
   };
 
   const forgotPassword = async (email) => {
@@ -147,27 +135,18 @@ export const AuthProvider = ({ children }) => {
         redirectTo,
       });
       if (error) throw error;
-      setLoading(false);
       return { success: true };
-    } catch (err) {
+    } finally {
       setLoading(false);
-      throw err;
     }
   };
 
   const resetPassword = async (newPassword) => {
-    setLoading(true);
-    try {
-      const { data, error } = await supabase.auth.updateUser({
-        password: newPassword,
-      });
-      if (error) throw error;
-      setLoading(false);
-      return data;
-    } catch (err) {
-      setLoading(false);
-      throw err;
-    }
+    const { data, error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+    if (error) throw error;
+    return data;
   };
 
   const updateUser = (updatedData) => {

@@ -92,8 +92,8 @@ class LocalDatabaseService {
       final db = await openDatabase(
         path,
         password: secureKey,
-        version:
-            9, // Incremented to 9 for mutation outbox and sync durability (P0-04)
+            version:
+            10, // Incremented to 10 for garment tables and photo sync (P1)
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onConfigure: (db) async {
@@ -938,6 +938,8 @@ class LocalDatabaseService {
       'users',
       'shop',
       'shop_settings',
+      'garments',
+      'garment_photos',
     ];
     for (final table in tables) {
       try {

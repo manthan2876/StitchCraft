@@ -1,0 +1,196 @@
+import { createPerUserClient } from '../../config/supabase.js';
+import { sanitizeSyncPayload, isShopUpdateAllowed } from '../../config/syncPolicy.js';
+import { apiError } from '../../config/validation.js';
+import { sendJsonError } from '../../config/apiError.js';
+
+const ENTITY_TABLES = new Set(['garments', 'orders', 'customers', 'payments']);
+const ALLOWED_FIELDS = {
+  garments: [
+    'order_id', 'tag_no', 'garment_type', 'due_date', 'status', 'urgent',
+    'price_paise', 'lining_paise', 'has_sample', 'sample_returned_at', 'delivered_at',
+  ],
+  orders: ['customer_id', 'total_paise', 'notes', 'ordered_on'],
+  customers: ['name', 'phone', 'email', 'notes'],
+  payments: ['order_id', 'kind', 'amount_paise', 'method', 'paid_at'],
+};
+
+const restrictFields = (payload, fields) => {
+  const result = {};
+  for (const field of fields) {
+    if (payload[field] !== undefined) result[field] = payload[field];
+  }
+  return result;
+};
+
+const getShop = async (client) => {
+  const { data, error } = await client.from('shops').select('*').limit(1);
+  if (error) throw apiError('SHOP_LOOKUP_FAILED', error.message, 500);
+  const shop = data?.[0];
+  if (!shop) throw apiError('SHOP_NOT_FOUND', 'No shop is associated with this account', 404);
+  return shop;
+};
+
+const fetchCurrent = async (client, entity, entityId, shopId) => {
+  const { data } = await client.from(entity).select('*').eq('id', entityId).eq('shop_id', shopId).maybeSingle();
+  return data || null;
+};
+
+export const pushMutations = async (req, res) => {
+  const client = createPerUserClient(req.supabaseToken);
+  const { mutations } = req.body || {};
+  const shop = await getShop(client);
+  if (!Array.isArray(mutations) || mutations.length === 0) {
+    return sendJsonError(res, 400, 'MISSING_MUTATIONS', 'mutations array is required', { requestId: req.requestId });
+  }
+  if (mutations.length > 50) {
+    return sendJsonError(res, 400, 'BATCH_TOO_LARGE', 'A sync push may contain at most 50 mutations', { requestId: req.requestId });
+  }
+
+  const results = [];
+  for (const m of mutations) {
+    const mutationId = m.mutationId || m.clientMutationId || m.id;
+    const entity = m.entity || m.entityType || m.table;
+    const op = (m.op || m.operation || m.action || 'create').toLowerCase();
+    const entityId = m.entityId || m.recordId || m.id;
+    const baseVersion = m.baseVersion ?? m.base_version;
+    const payload = sanitizeSyncPayload(m.payload || {});
+
+    if (!mutationId || !entity || !ENTITY_TABLES.has(entity)) {
+      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'INVALID_MUTATION', error: 'Invalid mutation entity or missing id' });
+      continue;
+    }
+    if ((op === 'update' || op === 'delete') && !entityId) {
+      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'MISSING_ENTITY_ID', error: 'entityId is required for update/delete' });
+      continue;
+    }
+    if ((op === 'update' || op === 'delete') && !Number.isInteger(baseVersion)) {
+      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'MISSING_BASE_VERSION', error: 'baseVersion is required for update/delete' });
+      continue;
+    }
+
+    const fields = ALLOWED_FIELDS[entity];
+    const fieldsPayload = restrictFields(payload, fields);
+
+    try {
+      const recorded = await client
+        .from('sync_mutations')
+        .insert({ shop_id: shop.id, mutation_id: String(mutationId), request_hash: JSON.stringify(fieldsPayload), response: null })
+        .select('mutation_id')
+        .single();
+      if (recorded.error && recorded.error.message && /duplicate|unique/i.test(recorded.error.message)) {
+        results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+        continue;
+      }
+      if (recorded.error) throw recorded.error;
+    } catch (recordError) {
+      if (recordError.message && /duplicate|unique/i.test(recordError.message)) {
+        results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+        continue;
+      }
+      throw recordError;
+    }
+
+    try {
+      if (op === 'create') {
+        const created = await client.from(entity).insert({ shop_id: shop.id, ...fieldsPayload }).select().single();
+        if (created.error) throw created.error;
+        await client.from('sync_mutations').update({ response: { applied: true, entityId: created.data.id } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+        results.push({ clientMutationId: mutationId, entity, entityId: created.data.id, status: 'applied' });
+      } else if (op === 'update') {
+        const current = await fetchCurrent(client, entity, entityId, shop.id);
+        if (!current) {
+          await client.from('sync_mutations').update({ response: { rejected: 'NOT_FOUND' } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+          results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'NOT_FOUND', error: 'Record not found' });
+          continue;
+        }
+        const updated = await client
+          .from(entity)
+          .update(fieldsPayload)
+          .eq('id', entityId)
+          .eq('shop_id', shop.id)
+          .eq('version', baseVersion)
+          .select()
+          .single();
+        if (updated.error || !updated.data) {
+          await client.from('sync_mutations').update({ response: { conflict: current } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+          results.push({ clientMutationId: mutationId, entity, entityId, status: 'conflict', code: 'VERSION_CONFLICT', error: 'Record was modified by another device', serverRow: current });
+          continue;
+        }
+        await client.from('sync_mutations').update({ response: { applied: true, entityId } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+        results.push({ clientMutationId: mutationId, entity, entityId, status: 'applied' });
+      } else if (op === 'delete') {
+        const current = await fetchCurrent(client, entity, entityId, shop.id);
+        if (!current) {
+          await client.from('sync_mutations').update({ response: { rejected: 'NOT_FOUND' } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+          results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'NOT_FOUND', error: 'Record not found' });
+          continue;
+        }
+        const removed = await client
+          .from(entity)
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('id', entityId)
+          .eq('shop_id', shop.id)
+          .eq('version', baseVersion)
+          .select()
+          .single();
+        if (removed.error || !removed.data) {
+          await client.from('sync_mutations').update({ response: { conflict: current } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+          results.push({ clientMutationId: mutationId, entity, entityId, status: 'conflict', code: 'VERSION_CONFLICT', error: 'Record was modified by another device', serverRow: current });
+          continue;
+        }
+        await client.from('sync_mutations').update({ response: { applied: true, entityId, op: 'delete' } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+        results.push({ clientMutationId: mutationId, entity, entityId, status: 'applied' });
+      } else {
+        results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'INVALID_OPERATION', error: `Unsupported op ${op}` });
+      }
+    } catch (applyError) {
+      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'APPLY_FAILED', error: applyError.message });
+    }
+  }
+
+  return res.json({ data: { results }, requestId: req.requestId });
+};
+
+export const listChanges = async (req, res) => {
+  const client = createPerUserClient(req.supabaseToken);
+  const since = Number(req.query.since) || 0;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 1000);
+  const shop = await getShop(client);
+
+  const tables = ['garments', 'orders', 'customers', 'payments'];
+  const changes = [];
+  for (const table of tables) {
+    const { data, error } = await client
+      .from(table)
+      .select('*')
+      .eq('shop_id', shop.id)
+      .gt('seq', since)
+      .order('seq', { ascending: true })
+      .limit(limit + 1);
+    if (error) throw apiError('SYNC_CHANGES_FAILED', error.message, 500);
+    for (const row of data || []) {
+      changes.push({
+        entity: table,
+        entityId: row.id,
+        op: row.deleted_at ? 'delete' : 'update',
+        seq: row.seq,
+        deletedAt: row.deleted_at,
+        row,
+      });
+    }
+  }
+
+  changes.sort((a, b) => a.seq - b.seq);
+  const page = changes.slice(0, limit);
+  const nextSeq = page.length > 0 ? page[page.length - 1].seq : (shop.change_seq ?? since);
+  return res.json({
+    data: {
+      changes: page,
+      nextSeq,
+      hasMore: changes.length > limit,
+    },
+    requestId: req.requestId,
+  });
+};
+
+export default { pushMutations, listChanges };

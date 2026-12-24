@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import connectDB from './config/db.js';
 import corsMiddleware from './config/cors.js';
 import apiRouter from './routes/index.js';
+import v1Router from './routes/v1.js';
 import errorHandler from './middleware/errorMiddleware.js';
 import { apiLimiter } from './middleware/securityMiddleware.js';
 
@@ -33,6 +34,10 @@ app.use('/api', apiLimiter);
 
 // API Routes
 app.use('/api', apiRouter);
+
+// Versioned API alongside /api until clients have migrated (Phase 10, cutover).
+app.use('/v1', apiLimiter);
+app.use('/v1', v1Router);
 
 // Error handling middleware
 app.use(errorHandler);

@@ -1,3 +1,5 @@
+import supabase from './supabase.js';
+
 const RAW_API_URL = import.meta.env.VITE_API_URL?.trim();
 export const API_URL = RAW_API_URL ? RAW_API_URL.replace(/\/+$/, '') : '';
 
@@ -8,78 +10,56 @@ export const assertApiUrl = () => {
   return API_URL;
 };
 
-const getHeaders = () => {
-  const token = localStorage.getItem('stitchcraft_token');
-  let shopId = null;
-  try {
-    const rawUser = localStorage.getItem('stitchcraft_user');
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      shopId = parsed?.shopId ? (typeof parsed.shopId === 'object' ? (parsed.shopId._id || parsed.shopId.id) : parsed.shopId) : null;
-    }
-  } catch {
-    // Ignore JSON parse errors
-  }
+const getHeaders = async () => {
+  const { data: { session } } = await supabase.auth.getSession();
   return {
     'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(shopId ? { 'X-Shop-Id': String(shopId) } : {}),
+    ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
   };
 };
 
-const handleResponse = async (res) => {
-  if (res.status === 401) {
-    localStorage.removeItem('stitchcraft_user');
-    localStorage.removeItem('stitchcraft_token');
-    if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/signup')) {
-      window.location.href = '/login';
+const redirectToLogin = () => {
+  if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/signup')) {
+    window.location.href = '/login';
+  }
+};
+
+const parseError = async (res) => {
+  const payload = await res.json().catch(() => ({}));
+  const message = payload?.error?.message || payload?.message || 'API request failed';
+  const error = new Error(message);
+  error.status = res.status;
+  error.code = payload?.error?.code;
+  return error;
+};
+
+const request = async (method, endpoint, body, retried = false) => {
+  const headers = await getHeaders();
+  const res = await fetch(`${assertApiUrl()}${endpoint}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  if (res.status === 401 && !retried) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session) {
+      const { error } = await supabase.auth.refreshSession();
+      if (!error) return request(method, endpoint, body, true);
     }
+    localStorage.removeItem('stitchcraft_user');
+    redirectToLogin();
   }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    const error = new Error(err.message || 'API request failed');
-    error.status = res.status;
-    throw error;
-  }
+
+  if (!res.ok) throw await parseError(res);
   if (res.status === 204) return null;
   return res.json();
 };
 
 export const api = {
-  getPublic: async (endpoint) => {
-    const res = await fetch(`${assertApiUrl()}${endpoint}`, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-    });
-    return handleResponse(res);
-  },
-  get: async (endpoint) => {
-    const res = await fetch(`${assertApiUrl()}${endpoint}`, { headers: getHeaders() });
-    return handleResponse(res);
-  },
-  post: async (endpoint, body) => {
-    const res = await fetch(`${assertApiUrl()}${endpoint}`, {
-      method: 'POST',
-      headers: getHeaders(),
-      body: JSON.stringify(body)
-    });
-    return handleResponse(res);
-  },
-  put: async (endpoint, body) => {
-    const res = await fetch(`${assertApiUrl()}${endpoint}`, {
-      method: 'PUT',
-      headers: getHeaders(),
-      body: JSON.stringify(body)
-    });
-    return handleResponse(res);
-  },
-  delete: async (endpoint) => {
-    const res = await fetch(`${assertApiUrl()}${endpoint}`, {
-      method: 'DELETE',
-      headers: getHeaders()
-    });
-    return handleResponse(res);
-  },
+  getPublic: (endpoint) => request('GET', endpoint),
+  get: (endpoint) => request('GET', endpoint),
+  post: (endpoint, body) => request('POST', endpoint, body),
+  put: (endpoint, body) => request('PUT', endpoint, body),
+  delete: (endpoint) => request('DELETE', endpoint),
 };

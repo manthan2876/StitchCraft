@@ -17,6 +17,7 @@ import {
 } from '../services/serializerService.js';
 import {
   validateMimeType,
+  validateUploadRequest,
   getOwnedPath,
   MAX_FILE_SIZE_BYTES,
 } from '../controllers/uploadController.js';
@@ -311,6 +312,45 @@ describe('Phase 4: Authorization, Resource Isolation & Media Security', () => {
 
       assert.ok(validSize <= MAX_FILE_SIZE_BYTES);
       assert.ok(excessiveSize > MAX_FILE_SIZE_BYTES);
+    });
+
+    it('should require bucket, MIME type, size, and an active shop for upload URLs', () => {
+      assert.equal(
+        validateUploadRequest({
+          bucketName: 'maap-images',
+          mimeType: 'image/jpeg',
+          fileSize: 1024,
+          shopId: 'shop_1',
+        }).ok,
+        true,
+      );
+
+      for (const body of [
+        { bucketName: 'maap-images', mimeType: 'image/jpeg', shopId: 'shop_1' },
+        { bucketName: 'maap-images', fileSize: 1024, shopId: 'shop_1' },
+        { bucketName: 'maap-images', mimeType: 'image/jpeg', fileSize: 1024 },
+        { bucketName: 'other-bucket', mimeType: 'image/jpeg', fileSize: 1024, shopId: 'shop_1' },
+        {
+          bucketName: 'maap-images',
+          mimeType: 'text/plain',
+          fileSize: 1024,
+          shopId: 'shop_1',
+        },
+        {
+          bucketName: 'maap-images',
+          mimeType: 'image/jpeg',
+          fileSize: 0,
+          shopId: 'shop_1',
+        },
+        {
+          bucketName: 'maap-images',
+          mimeType: 'image/jpeg',
+          fileSize: 11 * 1024 * 1024,
+          shopId: 'shop_1',
+        },
+      ]) {
+        assert.equal(validateUploadRequest(body).ok, false);
+      }
     });
 
     it('should generate cryptographically randomized UUID storage paths preventing traversal', () => {

@@ -1,6 +1,7 @@
 import User from '../models/User.js';
 import Shop from '../models/Shop.js';
 import { supabaseAuthAdmin, createAuthClient } from '../config/supabase.js';
+import { resolveUserFromSupabaseUser, createOwnerProfileForSupabaseUser } from '../config/userResolver.js';
 
 // @desc    Register a new shop owner and create a shop
 // @route   POST /api/auth/register
@@ -48,7 +49,7 @@ export const registerUser = async (req, res) => {
     }
 
     const emailLower = (email || supabaseUser.email).toLowerCase();
-    let userExists = await User.findOne({ $or: [{ email: emailLower }, { supabaseId: supabaseUser.id }] });
+    let userExists = await User.findOne({ supabaseId: supabaseUser.id });
     if (userExists) {
       return res.status(400).json({ message: 'User already exists in application database' });
     }
@@ -100,7 +101,7 @@ export const loginUser = async (req, res) => {
     if (token) {
       const { data: { user }, error } = await supabaseAuthAdmin.auth.getUser(token);
       if (error || !user) {
-        return res.status(401).json({ message: 'Invalid Supabase token: ' + (error?.message || 'Invalid user') });
+        return res.status(401).json({ message: 'Invalid or expired session' });
       }
       supabaseUser = user;
     } else {
@@ -118,45 +119,10 @@ export const loginUser = async (req, res) => {
       token = data.session?.access_token;
     }
 
-    let user = await User.findOne({
-      $or: [
-        { supabaseId: supabaseUser.id },
-        ...(supabaseUser.email ? [{ email: supabaseUser.email.toLowerCase() }] : []),
-      ]
-    });
-
-    // Multi-role enablement: All valid active roles (owner, manager, karigar, staff) are admitted
+    // Resolve by Supabase ID only. Email is not a linking key.
+    const user = await resolveUserFromSupabaseUser(supabaseUser, { autoCreate: true });
     if (!user) {
-      const emailLower = supabaseUser.email.toLowerCase();
-      const name = supabaseUser.user_metadata?.name || 'Shop Owner';
-      const shopName = supabaseUser.user_metadata?.shopName || `${name}'s Shop`;
-      const phone = supabaseUser.user_metadata?.phone || '';
-      const address = supabaseUser.user_metadata?.address || '';
-
-      user = new User({
-        name,
-        email: emailLower,
-        role: 'owner',
-        supabaseId: supabaseUser.id,
-      });
-      await user.save();
-
-      const shop = new Shop({
-        shopName,
-        ownerId: user._id,
-        phone,
-        address,
-      });
-      await shop.save();
-
-      user.shopId = shop._id;
-      await user.save();
-
-      // Set shop populated reference for response
-      user.shopId = shop;
-    } else if (!user.supabaseId) {
-      user.supabaseId = supabaseUser.id;
-      await user.save();
+      return res.status(401).json({ message: 'User profile not found in application database' });
     }
 
     let shop = null;
@@ -181,7 +147,7 @@ export const loginUser = async (req, res) => {
     });
   } catch (error) {
     console.error('Login error:', error?.message || 'Unknown error');
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Login failed' });
   }
 };
 
@@ -276,21 +242,6 @@ export const verifyEmail = async (req, res) => {
     const { data, error } = await createAuthClient().auth.verifyOtp(verificationParams);
 
     if (error) {
-      // Fallback: Check if user is already verified or provisioned in system
-      const emailLower = email.toLowerCase().trim();
-      let user = await User.findOne({ email: emailLower }).populate('shopId');
-      if (user) {
-        return res.json({
-          message: 'Email already verified and profile ready.',
-          _id: user._id,
-          name: user.name,
-          email: user.email,
-          role: user.role,
-          avatar: user.avatar,
-          shopId: user.shopId ? user.shopId._id : null,
-          shopName: user.shopId ? user.shopId.shopName : '',
-        });
-      }
       return res.status(400).json({ message: error.message });
     }
 
@@ -301,42 +252,11 @@ export const verifyEmail = async (req, res) => {
       return res.status(400).json({ message: 'Verification succeeded but no user returned' });
     }
 
-    const emailLower = supabaseUser.email.toLowerCase();
-    let user = await User.findOne({
-      $or: [
-        { supabaseId: supabaseUser.id },
-        { email: emailLower }
-      ]
-    }).populate('shopId');
-
-    // Multi-role enablement: All roles (including invited staff, managers, and karigars) can complete verification
+    // Resolve by Supabase ID only. Email is never a linking key.
+    let user = await User.findOne({ supabaseId: supabaseUser.id }).populate('shopId');
     if (!user) {
-      const name = supabaseUser.user_metadata?.name || 'Shop Owner';
-      const shopName = supabaseUser.user_metadata?.shopName || `${name}'s Shop`;
-      const phone = supabaseUser.user_metadata?.phone || '';
-      const address = supabaseUser.user_metadata?.address || '';
-
-      user = new User({
-        name,
-        email: emailLower,
-        role: 'owner',
-        supabaseId: supabaseUser.id,
-      });
-      await user.save();
-
-      const shop = new Shop({
-        shopName,
-        ownerId: user._id,
-        phone,
-        address,
-      });
-      await shop.save();
-
-      user.shopId = shop._id;
-      await user.save();
-
-      // Populate reference for response
-      user.shopId = shop;
+      user = await createOwnerProfileForSupabaseUser(supabaseUser);
+      user.shopId = await Shop.findById(user.shopId);
     }
 
     res.json({
@@ -346,7 +266,7 @@ export const verifyEmail = async (req, res) => {
       email: user.email,
       role: user.role,
       avatar: user.avatar,
-      shopId: user.shopId ? user.shopId._id : null,
+      shopId: user.shopId ? (user.shopId._id || user.shopId.id) : null,
       shopName: user.shopId ? user.shopId.shopName : '',
       token: sessionToken,
     });

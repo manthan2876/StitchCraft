@@ -16,16 +16,7 @@ import OrderDetails from './pages/OrderDetails';
 import NewOrder from './pages/NewOrder';
 import EditOrder from './pages/EditOrder';
 import Payments from './pages/Payments';
-import Ledger from './pages/Ledger';
-import Delivery from './pages/Delivery';
-import Notifications from './pages/Notifications';
-import Karigars from './pages/Karigars';
-import KarigarDetails from './pages/KarigarDetails';
-import Inventory from './pages/Inventory';
-import Invoices from './pages/Invoices';
-import InvoiceDetails from './pages/InvoiceDetails';
 import PublicInvoice from './pages/PublicInvoice';
-import StaffManagement from './pages/StaffManagement';
 import NotFound from './pages/NotFound';
 import { useAuth } from './hooks/useAuth';
 import { canAccessPath, normalizeRole } from './config/roleNavigation';
@@ -83,16 +74,7 @@ export const App = () => {
                 <Route path="/orders/:id" element={<RoleGuard><OrderDetails /></RoleGuard>} />
                 <Route path="/new-order" element={<RoleGuard><NewOrder /></RoleGuard>} />
                 <Route path="/orders/:id/edit" element={<RoleGuard><EditOrder /></RoleGuard>} />
-                <Route path="/invoices" element={<RoleGuard><Invoices /></RoleGuard>} />
-                <Route path="/invoices/:id" element={<RoleGuard><InvoiceDetails /></RoleGuard>} />
                 <Route path="/payments" element={<RoleGuard><Payments /></RoleGuard>} />
-                <Route path="/ledger" element={<RoleGuard><Ledger /></RoleGuard>} />
-                <Route path="/deliveries" element={<RoleGuard><Delivery /></RoleGuard>} />
-                <Route path="/notifications" element={<RoleGuard><Notifications /></RoleGuard>} />
-                <Route path="/karigars" element={<RoleGuard><Karigars /></RoleGuard>} />
-                <Route path="/karigars/:id" element={<RoleGuard><KarigarDetails /></RoleGuard>} />
-                <Route path="/staff" element={<RoleGuard><StaffManagement /></RoleGuard>} />
-                <Route path="/inventory" element={<RoleGuard><Inventory /></RoleGuard>} />
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
               </Route>
 

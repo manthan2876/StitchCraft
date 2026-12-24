@@ -253,6 +253,41 @@ const List<String> createTableStatements = [
     FOREIGN KEY (inventory_item_id) REFERENCES inventory (id) ON DELETE CASCADE
   )
   ''',
+  // Garments Table (solo-tailor redesign, Phase 3.2 / 5)
+  '''
+  CREATE TABLE IF NOT EXISTS garments (
+    id TEXT PRIMARY KEY,
+    shop_id TEXT NOT NULL,
+    order_id TEXT NOT NULL,
+    tag_no INTEGER NOT NULL,
+    garment_type TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    urgent INTEGER DEFAULT 0,
+    price_paise INTEGER DEFAULT 0,
+    lining_paise INTEGER DEFAULT 0,
+    alteration_count INTEGER DEFAULT 0,
+    has_sample INTEGER DEFAULT 0,
+    sample_returned_at TEXT,
+    delivered_at TEXT,
+    version INTEGER DEFAULT 1,
+    sync_status INTEGER DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  )
+  ''',
+  // Garment Photos Table (solo-tailor redesign, Phase 3.2 / 5)
+  '''
+  CREATE TABLE IF NOT EXISTS garment_photos (
+    id TEXT PRIMARY KEY,
+    shop_id TEXT NOT NULL,
+    garment_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    version INTEGER DEFAULT 1,
+    sync_status INTEGER DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  )
+  ''',
 ];
 
 const Map<int, List<String>> upgradeTableStatements = {
@@ -382,5 +417,49 @@ const Map<int, List<String>> upgradeTableStatements = {
       updated_at INTEGER NOT NULL
     )
     ''',
+  ],
+  10: [
+    '''
+    CREATE TABLE IF NOT EXISTS garments (
+      id TEXT PRIMARY KEY,
+      shop_id TEXT NOT NULL,
+      order_id TEXT NOT NULL,
+      tag_no INTEGER NOT NULL,
+      garment_type TEXT NOT NULL,
+      due_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      urgent INTEGER DEFAULT 0,
+      price_paise INTEGER DEFAULT 0,
+      lining_paise INTEGER DEFAULT 0,
+      alteration_count INTEGER DEFAULT 0,
+      has_sample INTEGER DEFAULT 0,
+      sample_returned_at TEXT,
+      delivered_at TEXT,
+      version INTEGER DEFAULT 1,
+      sync_status INTEGER DEFAULT 1,
+      updated_at INTEGER NOT NULL
+    )
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS garment_photos (
+      id TEXT PRIMARY KEY,
+      shop_id TEXT NOT NULL,
+      garment_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      storage_path TEXT NOT NULL,
+      version INTEGER DEFAULT 1,
+      sync_status INTEGER DEFAULT 1,
+      updated_at INTEGER NOT NULL
+    )
+    ''',
+    'ALTER TABLE orders ADD COLUMN tag_no INTEGER',
+    'ALTER TABLE orders ADD COLUMN garment_type TEXT',
+    'ALTER TABLE orders ADD COLUMN urgent INTEGER DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN has_sample INTEGER DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN alteration_count INTEGER DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN price_paise INTEGER DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN lining_paise INTEGER DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN sample_returned_at TEXT',
+    'ALTER TABLE orders ADD COLUMN delivered_at TEXT',
   ],
 };

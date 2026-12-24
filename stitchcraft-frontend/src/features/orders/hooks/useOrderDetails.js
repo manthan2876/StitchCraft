@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../../services/api';
-import { getSignedUrl } from '../../../services/supabase';
+import { getSignedUrl } from '../../../services/storage';
 
 export const useOrderDetails = () => {
   const { id } = useParams();

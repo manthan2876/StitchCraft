@@ -238,7 +238,7 @@ class NotificationService {
           visibility: NotificationVisibility.public,
         ),
       ),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       payload: payloadString,
     );
   }

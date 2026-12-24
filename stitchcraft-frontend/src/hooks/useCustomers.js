@@ -21,9 +21,7 @@ export const useCustomers = () => {
 
   // Re-fetch when search changes
   useEffect(() => {
-    if (localStorage.getItem('stitchcraft_token')) {
-      fetchCustomers(searchQuery);
-    }
+    fetchCustomers(searchQuery);
   }, [searchQuery]);
 
   // Create a new customer profile

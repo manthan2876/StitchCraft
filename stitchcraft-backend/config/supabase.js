@@ -8,6 +8,10 @@ const isTest = isTestRuntime();
 
 const supabaseUrl = process.env.SUPABASE_URL || (isTest ? 'https://placeholder.supabase.co' : null);
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || (isTest ? 'placeholder-key-for-test-suite' : null);
+const supabaseAnonKey =
+  process.env.SUPABASE_PUBLISHABLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  (isTest ? 'placeholder-publishable-key-for-test-suite' : null);
 
 if (!supabaseUrl || !supabaseKey) {
   throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required');
@@ -50,3 +54,16 @@ export const createAuthClient = () => createClient(
   supabaseKey,
   { auth: serverAuthOptions },
 );
+
+// Per-user Supabase client carrying the caller's access token. Express verifies the
+// JWT and this client enforces RLS as the signed-in user; the secret key is not used
+// for tenant reads or writes.
+export const createPerUserClient = (accessToken) => {
+  if (!supabaseUrl || !supabaseAnonKey) {
+    throw new Error('SUPABASE_PUBLISHABLE_KEY is required for per-user Supabase clients');
+  }
+  return createClient(supabaseUrl, supabaseAnonKey, {
+    auth: serverAuthOptions,
+    accessToken: async () => accessToken,
+  });
+};

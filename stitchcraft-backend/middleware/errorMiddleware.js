@@ -11,8 +11,13 @@ export const errorHandler = (err, req, res, next) => {
     : (err?.message || 'Internal Server Error');
 
   const body = { message };
-  if (!isProd && err?.stack) {
-    body.stack = err.stack;
+  if (err?.code) {
+    body.error = {
+      code: err.code,
+      message,
+      details: err.details ?? [],
+      requestId: req?.requestId,
+    };
   }
 
   res.status(statusCode).json(body);

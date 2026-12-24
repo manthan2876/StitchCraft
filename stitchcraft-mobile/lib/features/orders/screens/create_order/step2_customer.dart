@@ -838,34 +838,22 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                         NeoCard(
                           child: CheckboxListTile(
                             value: _saveToDeviceContacts,
-                            onChanged: _isContactAlreadySaved
-                                ? null
-                                : (val) {
-                                    setState(
-                                      () =>
-                                          _saveToDeviceContacts = val ?? false,
-                                    );
-                                    _scheduleCustomerDraftSave();
-                                  },
+                            onChanged: null,
                             title: Text(
                               context.loc.save_contact_to_phone,
                               style: TextStyle(
-                                color: _isContactAlreadySaved
-                                    ? AppTheme.darkGrey
-                                    : theme.colorScheme.onSurface,
+                                color: AppTheme.darkGrey,
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            subtitle: _isContactAlreadySaved
-                                ? Text(
-                                    context.loc.already_in_contacts,
-                                    style: const TextStyle(
-                                      color: AppTheme.trustGreen,
-                                      fontSize: 12,
-                                    ),
-                                  )
-                                : null,
+                            subtitle: const Text(
+                              'Saving to the phone is disabled',
+                              style: TextStyle(
+                                color: AppTheme.darkGrey,
+                                fontSize: 12,
+                              ),
+                            ),
                             controlAffinity: ListTileControlAffinity.leading,
                             contentPadding: EdgeInsets.zero,
                             activeColor: AppTheme.brandPurple,

@@ -35,9 +35,7 @@ export const useLedger = () => {
   };
 
   useEffect(() => {
-    if (localStorage.getItem('stitchcraft_token')) {
-      loadData();
-    }
+    loadData();
   }, []);
 
   // Log a new custom tailoring order

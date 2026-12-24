@@ -192,7 +192,6 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                               nameController.text = picked.fullName;
                               phoneController.text = picked.phoneNumber;
                               isContactAlreadySaved = picked.phoneNumber.isNotEmpty;
-                              saveToDeviceContacts = picked.phoneNumber.isEmpty;
                             });
                           }
                         },
@@ -241,30 +240,22 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                     NeoCard(
                       child: CheckboxListTile(
                         value: saveToDeviceContacts,
-                        onChanged: isContactAlreadySaved
-                            ? null
-                            : (val) => setSheetState(
-                                () => saveToDeviceContacts = val ?? false,
-                              ),
+                        onChanged: null,
                         title: Text(
                           ctx.loc.save_contact_to_phone,
                           style: TextStyle(
-                            color: isContactAlreadySaved
-                                ? AppTheme.darkGrey
-                                : theme.colorScheme.onSurface,
+                            color: AppTheme.darkGrey,
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        subtitle: isContactAlreadySaved
-                            ? Text(
-                                ctx.loc.already_in_contacts,
-                                style: const TextStyle(
-                                  color: AppTheme.trustGreen,
-                                  fontSize: 12,
-                                ),
-                              )
-                            : null,
+                        subtitle: const Text(
+                          'Saving to the phone is disabled',
+                          style: TextStyle(
+                            color: AppTheme.darkGrey,
+                            fontSize: 12,
+                          ),
+                        ),
                         controlAffinity: ListTileControlAffinity.leading,
                         contentPadding: EdgeInsets.zero,
                         activeColor: AppTheme.brandPurple,
@@ -348,15 +339,6 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                               customerId: customerId,
                             );
                             customerId = created['id']?.toString() ?? customerId;
-                          }
-
-                          // Automatically save to mobile phone directory if selected
-                          if (saveToDeviceContacts) {
-                            DeviceContactsService().saveContactToPhone(
-                              fullName: name,
-                              phoneNumber: phone,
-                              email: email,
-                            );
                           }
 
                           if (ctx.mounted) {

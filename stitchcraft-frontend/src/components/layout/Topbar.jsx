@@ -8,7 +8,7 @@ import {
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useState, useEffect } from 'react';
-import { getSignedUrl } from '../../services/supabase';
+import { getSignedUrl } from '../../services/storage';
 import { api } from '../../services/api';
 import { formatDate } from '../../utils/formatters';
 

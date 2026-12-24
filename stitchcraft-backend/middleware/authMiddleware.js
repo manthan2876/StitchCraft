@@ -1,12 +1,12 @@
 import { supabaseAuthAdmin } from '../config/supabase.js';
-import User from '../models/User.js';
-import Shop from '../models/Shop.js';
-import { PERMISSIONS, ROLE_PERMISSIONS, hasPermission } from '../config/permissions.js';
+import { findUserBySupabaseId } from '../config/userResolver.js';
+import { ROLE_PERMISSIONS } from '../config/permissions.js';
 
 /**
  * Authentication middleware
- * Verifies JWT token from Authorization header and attaches the user and active shop membership context.
- * Supports multi-role authentication (owner, manager, karigar, staff).
+ * Verifies JWT token from Authorization header and attaches the user and active shop context.
+ * Tenant boundary is derived from the caller's shop only; X-Shop-Id is ignored.
+ * Supports existing roles during transition; one owner per shop is the target state.
  */
 export const protect = async (req, res, next) => {
   let token;
@@ -26,22 +26,12 @@ export const protect = async (req, res, next) => {
         return res.status(401).json({ message: 'Not authorized, Supabase token failed: ' + (error?.message || 'Invalid user') });
       }
 
-      // Find the application profile by Supabase user ID or email
-      let user = await User.findOne({
-        $or: [
-          { supabaseId: supabaseUser.id },
-          { email: supabaseUser.email.toLowerCase() }
-        ]
-      }).select('-password');
+      // Resolve the application profile by Supabase user ID only. Email is never
+      // used as a linking key because it can be reassigned or unverified.
+      const user = await findUserBySupabaseId(supabaseUser.id);
 
       if (!user) {
         return res.status(401).json({ message: 'User profile not found in application database' });
-      }
-
-      // Link legacy profiles that do not yet have a Supabase user ID.
-      if (!user.supabaseId) {
-        user.supabaseId = supabaseUser.id;
-        await user.save();
       }
 
       if (user.status === 'deleting') {
@@ -52,28 +42,13 @@ export const protect = async (req, res, next) => {
         return res.status(401).json({ message: 'Not authorized, user membership is inactive or has been revoked' });
       }
 
-      // Verify active shop membership context and prevent cross-shop tenant boundary leaks
-      const requestedShopId = req.headers['x-shop-id'];
-      if (requestedShopId) {
-        const shop = await Shop.findById(requestedShopId);
-        if (!shop) {
-          return res.status(404).json({ message: 'Active shop not found' });
-        }
-
-        const isOwner = String(shop.ownerId) === String(user._id);
-        const isMember = user.shopId && String(user.shopId) === String(requestedShopId);
-
-        if (!isOwner && !isMember) {
-          return res.status(403).json({
-            message: 'Access denied. Not authorized for this shop.',
-          });
-        }
-
-        req.shopId = requestedShopId;
-      } else if (user.shopId) {
-        req.shopId = user.shopId;
+      // Tenant boundary is derived from the caller's shop only. X-Shop-Id and
+      // client-supplied shop switching are intentionally ignored (closes F1/F2).
+      if (user.shopId) {
+        req.shopId = typeof user.shopId === 'object' ? (user.shopId._id || user.shopId.id) : user.shopId;
       }
 
+      req.supabaseToken = token;
       req.user = user;
       next();
     } catch (error) {

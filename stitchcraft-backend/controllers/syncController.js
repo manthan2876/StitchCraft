@@ -16,6 +16,7 @@ import { updateCustomerService, createCustomerService, deleteCustomerService } f
 import { recordOrderPaymentAtomic } from '../services/financialService.js';
 import { recordInventoryMovement, MOVEMENT_TYPES } from '../services/inventoryService.js';
 import { sortMutationsByDependency, SYNC_REGISTRY } from '../config/syncRegistry.js';
+import { sanitizeSyncPayload, isShopUpdateAllowed } from '../config/syncPolicy.js';
 
 // @desc    Batch push client mutations respecting dependency precedence (Phase 5, 9.2)
 // @route   POST /api/sync/push
@@ -40,7 +41,7 @@ export const pushMutations = async (req, res) => {
       const entityId = m.entityId || m.entity_id || m.record_id;
       const operation = (m.operation || m.action || '').toLowerCase();
       const baseVersion = m.baseVersion ?? m.base_version;
-      const payload = m.payload || {};
+      let payload = sanitizeSyncPayload(m.payload || {});
 
       if (!mutationId) {
         results.push({
@@ -68,12 +69,30 @@ export const pushMutations = async (req, res) => {
 
         // 0. Shop Settings (Priority 0)
         if (entityType === 'shops' || entityType === 'shop_settings') {
-          const shop = await Shop.findById(shopId);
-          if (shop) {
-            Object.assign(shop, payload);
-            shop.version = Number(shop.version || 1) + 1;
-            resultData = await shop.save();
+          if (!isShopUpdateAllowed(req.user)) {
+            results.push({
+              clientMutationId: mutationId,
+              status: 'rejected',
+              code: 'FORBIDDEN',
+              error: 'Only the shop owner can update shop settings',
+            });
+            continue;
           }
+
+          const shop = await Shop.findById(shopId);
+          if (!shop) {
+            results.push({
+              clientMutationId: mutationId,
+              status: 'rejected',
+              code: 'NOT_FOUND',
+              error: 'Shop not found',
+            });
+            continue;
+          }
+
+          Object.assign(shop, payload);
+          shop.version = Number(shop.version || 1) + 1;
+          resultData = await shop.save();
         }
 
         // 1. Customers (Priority 2)

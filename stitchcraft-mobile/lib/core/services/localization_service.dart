@@ -7,13 +7,13 @@ class LocalizationService {
   factory LocalizationService() => _instance;
   LocalizationService._internal();
 
-  final ValueNotifier<Locale> localeNotifier = ValueNotifier<Locale>(const Locale('en', ''));
+  final ValueNotifier<Locale> localeNotifier = ValueNotifier<Locale>(const Locale('gu', ''));
 
   String get currentLanguage => localeNotifier.value.languageCode;
 
   Future<void> loadLanguage() async {
     final prefs = await SharedPreferences.getInstance();
-    final String code = prefs.getString('language') ?? 'en';
+    final String code = prefs.getString('language') ?? 'gu';
     if (localeNotifier.value.languageCode != code) {
       localeNotifier.value = Locale(code, '');
     }
