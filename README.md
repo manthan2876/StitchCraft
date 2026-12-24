@@ -9,9 +9,9 @@ StitchCraft is a full-stack, multi-tenant tailor shop management platform design
 
 | Component | Technology | Directory |
 |---|---|---|
-| **Backend API** | Node.js 22, Express v5, Supabase PostgreSQL, Supabase Auth/Storage, Helmet, multi-tier rate limiting | [`stitchcraft-backend/`](./stitchcraft-backend/) |
-| **Web Dashboard** | React 19, Vite 8, Tailwind CSS v4, React Router v7, Supabase client, tri-lingual i18n | [`stitchcraft-frontend/`](./stitchcraft-frontend/) |
-| **Mobile App** | Flutter, Dart, Supabase Auth, encrypted SQLite (`sqflite_sqlcipher`), Workmanager, WhatsApp, PDF, tri-lingual i18n | [`stitchcraft-mobile/`](./stitchcraft-mobile/) |
+| **Backend API** | Node.js 22, Express v5, Supabase PostgreSQL, Supabase Auth/Storage, Helmet, multi-tier rate limiting | [`services/api/`](./services/api/) |
+| **Web Dashboard** | React 19, Vite 8, Tailwind CSS v4, React Router v7, Supabase client, tri-lingual i18n | [`apps/web/`](./apps/web/) |
+| **Mobile App** | Flutter, Dart, Supabase Auth, encrypted SQLite (`sqflite_sqlcipher`), Workmanager, WhatsApp, PDF, tri-lingual i18n | [`apps/mobile/`](./apps/mobile/) |
 | **Database** | PostgreSQL migrations (document store `app_records` + typed domain tables, RLS enabled) | [`supabase/`](./supabase/) |
 
 The backend manages authentication, password recovery, business logic, tenant isolation (`shopId`), multi-role access control (`owner`, `manager`, `karigar`, `staff`), shop staff invitation, udhar balance aggregation, and transactional database mutations.
@@ -43,13 +43,13 @@ Existing project-level documents: [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`SECU
 ### Prerequisites
 
 - **Node.js**: `v22.x` or newer and npm
-- **Flutter SDK**: compatible with the Dart constraint in [`stitchcraft-mobile/pubspec.yaml`](./stitchcraft-mobile/pubspec.yaml) (sdk `^3.10.7`)
+- **Flutter SDK**: compatible with the Dart constraint in [`apps/mobile/pubspec.yaml`](./apps/mobile/pubspec.yaml) (sdk `^3.10.7`)
 - **Supabase project**: configured with PostgreSQL, Auth, and Storage
 
 ### 1. Backend (`stitchcraft-backend`)
 
 ```bash
-cd stitchcraft-backend
+cd services/api
 npm ci
 cp .env.example .env
 # edit .env with your Supabase service-role key and URL
@@ -60,7 +60,7 @@ npm test         # backend test suites (57 tests across 18 suites)
 ### 2. Web Dashboard (`stitchcraft-frontend`)
 
 ```bash
-cd stitchcraft-frontend
+cd apps/web
 npm ci
 cp .env.example .env
 # edit .env with VITE_API_URL and Supabase client keys
@@ -72,7 +72,7 @@ npm run build    # production build to dist/
 ### 3. Mobile App (`stitchcraft-mobile`)
 
 ```bash
-cd stitchcraft-mobile
+cd apps/mobile
 cp env/env.example.json env/dev.json
 cp lib/firebase_options.dart.example lib/firebase_options.dart
 flutter pub get

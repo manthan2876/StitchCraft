@@ -209,7 +209,7 @@ Phone regex: `^[0-9+]{10,15}$` after stripping spaces/dashes. Email regex bounde
 
 ## Tests
 
-57 tests across 18 suites in `stitchcraft-backend/test/`:
+57 tests across 18 suites in `services/api/test/`:
 `financial_integrity`, `idempotency_and_inventory`, `ledger_and_expenses`, `order_lifecycle`, `pending_balances`, `public_invoice_hardening`, `security_and_scoping`, `shop_isolation`, `staff_management`. Run with `npm test` (Node.js native runner). Syntax check: `find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check`.
 
 No OpenAPI/Swagger spec or Postman collection exists in the repository; this reference is derived from route/controller source.

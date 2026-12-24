@@ -1,0 +1,44 @@
+name: API CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'services/api/**'
+      - 'contracts/**'
+      - '.github/workflows/api.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/api/**'
+      - 'contracts/**'
+      - '.github/workflows/api.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend syntax and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/api/package-lock.json
+      - name: Configure backend environment placeholder
+        run: cp .env.example .env
+      - run: npm ci
+      - name: Check JavaScript syntax
+        run: |
+          find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - run: npm test

@@ -1,16 +1,9 @@
-name: CI
+# Deprecated: use api.yml, web.yml, and mobile.yml for path-filtered CI.
+# Kept manual-only so it does not duplicate those workflows.
+name: CI (legacy)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'stitchcraft-backend/**'
-      - 'stitchcraft-frontend/**'
-      - 'stitchcraft-mobile/**'
-      - 'docs/**'
-      - '.github/workflows/ci.yml'
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -6,9 +6,9 @@ StitchCraft is a full-stack, multi-tenant tailor shop management platform. This 
 
 Three independently deployable parts share a single Supabase PostgreSQL project:
 
-1. **Backend API** (`stitchcraft-backend/`) — Node.js 22, Express v5, ESM. The single source of truth for business logic, tenant isolation, authorization, and data persistence. Exposes REST over HTTP.
-2. **Web Dashboard** (`stitchcraft-frontend/`) — React 19, Vite 8, Tailwind CSS v4, React Router v7. Administrative workspace consumed by shop owners/managers/staff. Calls the backend API and Supabase directly for auth/media.
-3. **Mobile App** (`stitchcraft-mobile/`) — Flutter, Dart. Workshop-floor companion for owners/karigars. Calls the backend API (REST via `http` with Supabase bearer auth) and Supabase directly for auth; keeps an offline-first encrypted SQLite cache.
+1. **Backend API** (`services/api/`) — Node.js 22, Express v5, ESM. The single source of truth for business logic, tenant isolation, authorization, and data persistence. Exposes REST over HTTP.
+2. **Web Dashboard** (`apps/web/`) — React 19, Vite 8, Tailwind CSS v4, React Router v7. Administrative workspace consumed by shop owners/managers/staff. Calls the backend API and Supabase directly for auth/media.
+3. **Mobile App** (`apps/mobile/`) — Flutter, Dart. Workshop-floor companion for owners/karigars. Calls the backend API (REST via `http` with Supabase bearer auth) and Supabase directly for auth; keeps an offline-first encrypted SQLite cache.
 
 Database: Supabase PostgreSQL. The backend writes through a document adapter (`config/supabaseModel.js`) into a centralized `app_records` table (`collection`, `source_id`, `document` JSONB). Typed domain tables (`users`, `shops`, `customers`, `orders`, `payments`, `transactions`, `ledger_entries`, `inventory`, `karigars`, `machines`, `deliveries`, `notifications`, `action_logs`, plus `inventory_movements`, `sync_mutations`, `shop_memberships`) exist for reporting and a future relational migration. Row Level Security (RLS) is enabled on all tables; the backend connects exclusively with the server-side `service_role` key, which bypasses RLS. Direct client (anon) access has no permissive public policies.
 
@@ -37,7 +37,7 @@ Backend API (Express)  <---->  Supabase PostgreSQL (service_role, RLS bypassed)
 
 ## Modules
 
-### Backend (`stitchcraft-backend/`)
+### Backend (`services/api/`)
 
 | Module | Responsibility |
 |---|---|
@@ -62,7 +62,7 @@ Backend API (Express)  <---->  Supabase PostgreSQL (service_role, RLS bypassed)
 | `seed.js` | Seeds demo shop, karigars, orders |
 | `scripts/migrate_to_relational.js` | Migration script to normalized relational tables |
 
-### Frontend (`stitchcraft-frontend/`)
+### Frontend (`apps/web/`)
 
 | Module | Responsibility |
 |---|---|
@@ -85,7 +85,7 @@ Order statuses (backend + frontend): `Incoming → Measuring → Cutting → Sti
 
 Aster (lining) deduction statuses: `Stitching`, `Checking`, `Ready`, `Delivered`.
 
-### Mobile (`stitchcraft-mobile/`)
+### Mobile (`apps/mobile/`)
 
 | Module | Responsibility |
 |---|---|

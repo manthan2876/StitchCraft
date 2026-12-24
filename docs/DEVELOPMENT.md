@@ -5,16 +5,16 @@ Local setup, environment configuration, development workflow, coding conventions
 ## Prerequisites
 
 - **Node.js**: `v22.x` or newer and npm (engines: `node >= 22.0.0` for backend)
-- **Flutter SDK**: compatible with Dart constraint in `stitchcraft-mobile/pubspec.yaml` (`sdk: ^3.10.7`); Android SDK with device/emulator (API 21+) or iOS simulator with Xcode (macOS). The repository contains `android/` and `linux/` Flutter configs; no `ios/` directory is present in the tree.
+- **Flutter SDK**: compatible with Dart constraint in `apps/mobile/pubspec.yaml` (`sdk: ^3.10.7`); Android SDK with device/emulator (API 21+) or iOS simulator with Xcode (macOS). The repository contains `android/` and `linux/` Flutter configs; no `ios/` directory is present in the tree.
 - **Supabase project**: PostgreSQL, Auth, and Storage configured
 - **Firebase project** (optional): only required for FCM push notifications
 
 ## Module setup
 
-### 1. Backend — `stitchcraft-backend/`
+### 1. Backend — `services/api/`
 
 ```bash
-cd stitchcraft-backend
+cd services/api
 npm ci
 cp .env.example .env
 # edit .env (see .env.example for required/optional keys)
@@ -34,10 +34,10 @@ Required `.env` values:
 
 Validation is fail-fast: `config/env.js` `validateRuntimeEnv()` throws on missing/invalid values at startup. In test runtime (`NODE_TEST_CONTEXT` set, non-production) placeholder values are accepted.
 
-### 2. Frontend — `stitchcraft-frontend/`
+### 2. Frontend — `apps/web/`
 
 ```bash
-cd stitchcraft-frontend
+cd apps/web
 npm ci
 cp .env.example .env
 # edit .env (VITE_API_URL, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY)
@@ -50,10 +50,10 @@ npm run preview  # preview production build
 
 `.env` variables are prefixed `VITE_` (and `NEXT_PUBLIC_` for Vercel–Supabase integration). Never prefix `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_JWT_SECRET` with `VITE_`/`NEXT_PUBLIC_`.
 
-### 3. Mobile — `stitchcraft-mobile/`
+### 3. Mobile — `apps/mobile/`
 
 ```bash
-cd stitchcraft-mobile
+cd apps/mobile
 cp env/env.example.json env/dev.json
 cp lib/firebase_options.dart.example lib/firebase_options.dart
 flutter pub get
@@ -77,12 +77,12 @@ Release builds require `android/key.properties` with production keystore values;
 ## Environment files (never commit)
 
 These must remain local and are ignored by Git:
-- `stitchcraft-backend/.env`
-- `stitchcraft-frontend/.env`
-- `stitchcraft-mobile/env/dev.json`, `env/prod.json`
-- `stitchcraft-mobile/lib/firebase_options.dart`
-- `stitchcraft-mobile/android/app/google-services.json`
-- `stitchcraft-mobile/ios/Runner/GoogleService-Info.plist` (if created)
+- `services/api/.env`
+- `apps/web/.env`
+- `apps/mobile/env/dev.json`, `env/prod.json`
+- `apps/mobile/lib/firebase_options.dart`
+- `apps/mobile/android/app/google-services.json`
+- `apps/mobile/ios/Runner/GoogleService-Info.plist` (if created)
 - `android/key.properties` and production keystores
 
 If a Firebase key is exposed, rotate/revoke it in Google/Firebase — removing the file alone does not invalidate an already-exposed key.
@@ -93,13 +93,13 @@ Run every check for each module you changed (these are also the CI checks):
 
 ```bash
 # Backend
-(cd stitchcraft-backend && npm ci && npm test && find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check)
+(cd services/api && npm ci && npm test && find . -name node_modules -prune -o -type f -name '*.js' -print0 | xargs -0 -n1 node --check)
 
 # Frontend
-(cd stitchcraft-frontend && npm ci && npm run lint && npm test && npm run build)
+(cd apps/web && npm ci && npm run lint && npm test && npm run build)
 
 # Mobile
-(cd stitchcraft-mobile && cp env/env.example.json env/dev.json && cp lib/firebase_options.dart.example lib/firebase_options.dart && flutter pub get && flutter analyze && flutter test)
+(cd apps/mobile && cp env/env.example.json env/dev.json && cp lib/firebase_options.dart.example lib/firebase_options.dart && flutter pub get && flutter analyze && flutter test)
 ```
 
 Note: `node --check` syntax-checks `.js` files only. `flutter analyze` runs Dart static analysis (CI uses `flutter analyze --no-fatal-infos` so Flutter 3.50 `material.dart` deprecation info notices are non-fatal, while warnings and errors remain fatal).

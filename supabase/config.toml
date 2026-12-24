@@ -1,0 +1,12 @@
+project_id = "stitchcraft"
+
+[api]
+enabled = true
+port = 54321
+
+[db]
+port = 54322
+
+[studio]
+enabled = true
+port = 54323
