@@ -17,7 +17,7 @@ class ProfileService {
 
       final profileResponse = await http
           .get(
-            Uri.parse('${AuthService.baseUrl}/auth/profile'),
+            Uri.parse('${AuthService.baseUrl}/me'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
@@ -31,7 +31,27 @@ class ProfileService {
         );
       }
 
-      final data = json.decode(profileResponse.body) as Map<String, dynamic>;
+      final payload = json.decode(profileResponse.body) as Map<String, dynamic>;
+      final inner = payload['data'] is Map<String, dynamic>
+          ? payload['data'] as Map<String, dynamic>
+          : payload;
+      final profile = inner['profile'] is Map<String, dynamic>
+          ? inner['profile'] as Map<String, dynamic>
+          : <String, dynamic>{};
+      final shop = inner['shop'] is Map<String, dynamic>
+          ? inner['shop'] as Map<String, dynamic>
+          : <String, dynamic>{};
+      final data = <String, dynamic>{
+        ...profile,
+        if (profile['display_name'] != null) 'name': profile['display_name'],
+        'role': profile['role'] ?? 'owner',
+        if (shop['id'] != null) 'shopId': shop['id'],
+        if (shop['name'] != null) 'shopName': shop['name'],
+        if (shop['phone'] != null) 'phone': shop['phone'],
+        if (shop['address'] != null) 'address': shop['address'],
+        'shop': shop,
+        'profile': profile,
+      };
       final avatarPath = data['avatar'] as String?;
 
       // If the stored value is already a full https URL, use it directly
@@ -165,8 +185,8 @@ class ProfileService {
       if (name != null) bodyMap['name'] = name;
       if (avatar != null) bodyMap['avatar'] = avatar;
 
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/auth/profile'),
+      final response = await http.patch(
+        Uri.parse('${AuthService.baseUrl}/me'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
@@ -175,10 +195,14 @@ class ProfileService {
       );
 
       if (response.statusCode == 200) {
-        return json.decode(response.body) as Map<String, dynamic>;
+        final payload = json.decode(response.body) as Map<String, dynamic>;
+        return payload['data'] is Map<String, dynamic>
+            ? payload['data'] as Map<String, dynamic>
+            : payload;
       } else {
+        final errBody = json.decode(response.body);
         throw Exception(
-          json.decode(response.body)['message'] ?? 'Update failed',
+          errBody['error']?['message'] ?? errBody['message'] ?? 'Update failed',
         );
       }
     } catch (e) {
@@ -197,7 +221,7 @@ class ProfileService {
 
       final response = await http
           .get(
-            Uri.parse('${AuthService.baseUrl}/shops'),
+            Uri.parse('${AuthService.baseUrl}/me'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
@@ -208,7 +232,15 @@ class ProfileService {
       if (response.statusCode != 200) {
         throw Exception('Shops request failed (HTTP ${response.statusCode}).');
       }
-      return json.decode(response.body) as List<dynamic>;
+      final payload = json.decode(response.body) as Map<String, dynamic>;
+      final inner = payload['data'] is Map<String, dynamic>
+          ? payload['data'] as Map<String, dynamic>
+          : payload;
+      final shop = inner['shop'];
+      if (shop is Map<String, dynamic> && shop.isNotEmpty) {
+        return [shop];
+      }
+      return [];
     } catch (e) {
       developer.log('Error fetching shops', name: 'ProfileService', error: e);
       rethrow;

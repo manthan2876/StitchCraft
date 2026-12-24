@@ -4,24 +4,41 @@ import { assertApiUrl } from '../services/api';
 
 export const AuthContext = createContext();
 
+const normalizeMeResponse = (payload) => {
+  const data = payload?.data ?? payload;
+  if (!data?.profile && !data?.shop) return data;
+  const profile = data.profile ?? {};
+  const shop = data.shop ?? {};
+  return {
+    ...profile,
+    _id: profile.id,
+    id: profile.id,
+    name: profile.display_name || shop.name || '',
+    language: profile.language,
+    role: 'owner',
+    shopId: shop.id || null,
+    shopName: shop.name || '',
+    shop,
+    profile,
+  };
+};
+
 const fetchAppUser = async (token) => {
   const API_URL = assertApiUrl();
-  const res = await fetch(`${API_URL}/auth/login`, {
-    method: 'POST',
+  const res = await fetch(`${API_URL}/me`, {
+    method: 'GET',
     headers: {
-      'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({}),
     cache: 'no-store',
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const error = new Error(data.message || 'Unable to load profile');
+    const error = new Error(data?.error?.message || data?.message || 'Unable to load profile');
     error.status = res.status;
     throw error;
   }
-  return data;
+  return normalizeMeResponse(data);
 };
 
 export const AuthProvider = ({ children }) => {
@@ -104,21 +121,27 @@ export const AuthProvider = ({ children }) => {
     }
 
     const API_URL = assertApiUrl();
-    const res = await fetch(`${API_URL}/auth/register`, {
+    const res = await fetch(`${API_URL}/me/bootstrap`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${data.session.access_token}`,
       },
-      body: JSON.stringify({ name, email: email.trim().toLowerCase(), password, shopName, phone, address }),
+      body: JSON.stringify({
+        displayName: name,
+        shopName: shopName || `${name}'s Shop`,
+        phone,
+        address,
+      }),
       cache: 'no-store',
     });
     const registered = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(registered.message || 'Registration failed');
+    if (!res.ok) throw new Error(registered?.error?.message || registered?.message || 'Registration failed');
 
-    setUser(registered);
-    localStorage.setItem('stitchcraft_user', JSON.stringify(registered));
-    return registered;
+    const normalized = normalizeMeResponse(registered);
+    setUser(normalized);
+    localStorage.setItem('stitchcraft_user', JSON.stringify(normalized));
+    return normalized;
   };
 
   const logout = async () => {

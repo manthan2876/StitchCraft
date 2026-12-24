@@ -1,8 +1,7 @@
 {
-  "buildCommand": "cd apps/web && npm ci && npm run build",
-  "outputDirectory": "apps/web/dist",
+  "buildCommand": "npm ci && npm run build",
+  "outputDirectory": "dist",
   "installCommand": "echo skip-root-install",
-  "ignoreCommand": "[ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && git cat-file -e \"$VERCEL_GIT_PREVIOUS_SHA\" 2>/dev/null && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" \"$VERCEL_GIT_COMMIT_SHA\" -- apps/web/ || exit 1",
   "framework": null,
   "rewrites": [
     {

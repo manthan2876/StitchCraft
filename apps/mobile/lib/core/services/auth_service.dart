@@ -57,7 +57,7 @@ class AuthService {
 
       // 2. Provision the user profile and default shop through /v1/me/bootstrap
       final response = await http.post(
-        Uri.parse('$baseUrl/v1/me/bootstrap'),
+        Uri.parse('$baseUrl/me/bootstrap'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
@@ -134,9 +134,11 @@ class AuthService {
           );
         } else {
           String tokenHash = cleanToken;
-          if (cleanToken.contains('token=')) {
+          if (cleanToken.contains('token=') || cleanToken.contains('token_hash=')) {
             final uri = Uri.tryParse(cleanToken);
-            tokenHash = uri?.queryParameters['token'] ?? cleanToken;
+            tokenHash = uri?.queryParameters['token_hash'] ??
+                uri?.queryParameters['token'] ??
+                cleanToken;
           }
           authResp = await Supabase.instance.client.auth.verifyOTP(
             tokenHash: tokenHash,
@@ -158,7 +160,7 @@ class AuthService {
 
       final shopName = cleanEmail.split('@').first;
       final bootstrapResponse = await http.post(
-        Uri.parse('$baseUrl/v1/me/bootstrap'),
+        Uri.parse('$baseUrl/me/bootstrap'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $sessionToken',
@@ -264,7 +266,7 @@ class AuthService {
       // The API provisions/loads the app profile; the SDK session retains the
       // Load the app profile and shop via /v1/me
       final response = await http.get(
-        Uri.parse('$baseUrl/v1/me'),
+        Uri.parse('$baseUrl/me'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $accessToken',
