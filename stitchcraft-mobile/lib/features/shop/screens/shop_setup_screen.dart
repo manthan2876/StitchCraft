@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/widgets/voice_text_field.dart';
 
@@ -37,7 +36,7 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
                 decoration: BoxDecoration(
                   color: theme.cardTheme.color,
                   shape: BoxShape.circle,
-                  border: Border.all(color: AppTheme.brandPurple, width: 2),
+                  border: Border.all(color: theme.colorScheme.primary, width: 2),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.1),
@@ -45,10 +44,10 @@ class _ShopSetupScreenState extends State<ShopSetupScreen> {
                     ),
                   ],
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.camera_alt,
                   size: 40,
-                  color: AppTheme.brandPurple,
+                  color: theme.colorScheme.primary,
                 ),
               ),
             ),

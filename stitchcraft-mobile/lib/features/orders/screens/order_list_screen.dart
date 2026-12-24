@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
@@ -41,6 +42,30 @@ class _OrderListScreenState extends State<OrderListScreen> {
     _selectedStatusTab = _getInitialStatusTab(widget.statusFilter);
     _loadOrders();
   }
+
+  static const List<String> _allStatusTabs = [
+    'All',
+    'Due Today',
+    'Late',
+    'Pending',
+    'Unpaid',
+    'Incoming',
+    'Measuring',
+    'Cutting',
+    'Stitching',
+    'Checking',
+    'Ready',
+    'Delivered',
+    'Cancelled',
+  ];
+
+  static const List<String> _quickStatusTabs = [
+    'All',
+    'Due Today',
+    'Late',
+    'Pending',
+    'Unpaid',
+  ];
 
   String _getInitialStatusTab(String filter) {
     if (filter.isEmpty || filter.toLowerCase() == 'all') return 'All';
@@ -117,9 +142,16 @@ class _OrderListScreenState extends State<OrderListScreen> {
                 'sync_status': 0,
                 'updated_at': DateTime.now().millisecondsSinceEpoch,
               };
-              final hasPending = await _localDb.hasPendingMutation('orders', id);
+              final hasPending = await _localDb.hasPendingMutation(
+                'orders',
+                id,
+              );
               if (!hasPending) {
-                await _localDb.insertRecord('orders', sqliteRecord, fromRepository: true);
+                await _localDb.insertRecord(
+                  'orders',
+                  sqliteRecord,
+                  fromRepository: true,
+                );
               }
             }
             list = await _localDb.getAllOrders();
@@ -142,46 +174,9 @@ class _OrderListScreenState extends State<OrderListScreen> {
     List<Map<String, dynamic>> result = _allOrders;
 
     // 1. Status Filter
-    if (_selectedStatusTab == 'Due Today') {
-      final now = DateTime.now();
-      final startOfToday = DateTime(now.year, now.month, now.day);
-      result = result.where((o) {
-        final status = (o['status'] ?? '').toString().toLowerCase();
-        if (status == 'delivered' || status == 'cancelled') return false;
-        final due = _parseDate(o['due_date']);
-        return due != null &&
-            due.year == startOfToday.year &&
-            due.month == startOfToday.month &&
-            due.day == startOfToday.day;
-      }).toList();
-    } else if (_selectedStatusTab == 'Late') {
-      final now = DateTime.now();
-      final startOfToday = DateTime(now.year, now.month, now.day);
-      result = result.where((o) {
-        final status = (o['status'] ?? '').toString().toLowerCase();
-        if (status == 'delivered' || status == 'cancelled') return false;
-        final due = _parseDate(o['due_date']);
-        return due != null && due.isBefore(startOfToday);
-      }).toList();
-    } else if (_selectedStatusTab == 'Unpaid') {
-      result = result.where((o) {
-        final total = (o['total_amount'] as num?)?.toDouble() ??
-            (o['price'] as num?)?.toDouble() ??
-            0.0;
-        final advance = (o['advance_amount'] as num?)?.toDouble() ?? 0.0;
-        return (total - advance) > 0;
-      }).toList();
-    } else if (_selectedStatusTab == 'Pending') {
-      result = result.where((o) {
-        final status = (o['status'] ?? '').toString().toLowerCase();
-        return status != 'delivered' && status != 'cancelled';
-      }).toList();
-    } else if (_selectedStatusTab != 'All') {
-      result = result.where((o) {
-        final status = (o['status'] ?? '').toString().toLowerCase();
-        return status == _selectedStatusTab.toLowerCase();
-      }).toList();
-    }
+    result = result
+        .where((o) => _matchesStatus(o, _selectedStatusTab))
+        .toList();
 
     // 2. Search Query Filter
     if (_searchQuery.isNotEmpty) {
@@ -198,10 +193,223 @@ class _OrderListScreenState extends State<OrderListScreen> {
     });
   }
 
+  bool _matchesStatus(Map<String, dynamic> order, String tab) {
+    if (tab == 'All') return true;
+
+    if (tab == 'Due Today') {
+      final now = DateTime.now();
+      final startOfToday = DateTime(now.year, now.month, now.day);
+      final status = (order['status'] ?? '').toString().toLowerCase();
+      if (status == 'delivered' || status == 'cancelled') return false;
+      final due = _parseDate(order['due_date']);
+      return due != null &&
+          due.year == startOfToday.year &&
+          due.month == startOfToday.month &&
+          due.day == startOfToday.day;
+    }
+
+    if (tab == 'Late') {
+      final now = DateTime.now();
+      final startOfToday = DateTime(now.year, now.month, now.day);
+      final status = (order['status'] ?? '').toString().toLowerCase();
+      if (status == 'delivered' || status == 'cancelled') return false;
+      final due = _parseDate(order['due_date']);
+      return due != null && due.isBefore(startOfToday);
+    }
+
+    if (tab == 'Unpaid') {
+      final total =
+          (order['total_amount'] as num?)?.toDouble() ??
+          (order['price'] as num?)?.toDouble() ??
+          0.0;
+      final advance = (order['advance_amount'] as num?)?.toDouble() ?? 0.0;
+      return (total - advance) > 0;
+    }
+
+    if (tab == 'Pending') {
+      final status = (order['status'] ?? '').toString().toLowerCase();
+      return status != 'delivered' && status != 'cancelled';
+    }
+
+    final status = (order['status'] ?? '').toString().toLowerCase();
+    return status == tab.toLowerCase();
+  }
+
+  int _statusCount(String tab) {
+    return _allOrders.where((o) => _matchesStatus(o, tab)).length;
+  }
+
+  String _formatOrderDate(DateTime? date) {
+    if (date == null) return 'No due date';
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final base = '${date.day} ${months[date.month - 1]}';
+    return date.year == DateTime.now().year ? base : '$base ${date.year}';
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  Widget _orderTag({required String idStr, required ThemeData theme}) {
+    final label = idStr.isEmpty
+        ? 'Order'
+        : idStr.length > 14
+        ? idStr.substring(0, 14)
+        : idStr;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppRadii.pill),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: Text(
+        'Order #$label',
+        style: theme.textTheme.labelSmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
   DateTime? _parseDate(Object? value) {
     if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
     if (value == null) return null;
     return DateTime.tryParse(value.toString());
+  }
+
+  Future<void> _openFilterSheet() async {
+    final initialTab = _selectedStatusTab;
+    String tempTab = initialTab;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (context, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Filter by status',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => setSheetState(() => tempTab = 'All'),
+                          child: const Text('Clear'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                          ),
+                      itemCount: _allStatusTabs.length,
+                      itemBuilder: (context, index) {
+                        final tab = _allStatusTabs[index];
+                        final isSelected = tempTab == tab;
+                        final count = _statusCount(tab);
+                        return InkWell(
+                          onTap: () => setSheetState(() => tempTab = tab),
+                          borderRadius: BorderRadius.circular(AppRadii.pill),
+                          child: Container(
+                            height: 48,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? Theme.of(context).colorScheme.primary
+                                        .withValues(alpha: 0.12)
+                                  : Theme.of(context).colorScheme.surface,
+                              borderRadius: BorderRadius.circular(
+                                AppRadii.pill,
+                              ),
+                              border: Border.all(
+                                color: isSelected
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(context).colorScheme.outline,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    tab == 'All'
+                                        ? '${context.loc.all} ($count)'
+                                        : '$tab ($count)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                                if (isSelected)
+                                  Icon(
+                                    Icons.check,
+                                    size: 18,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          setState(() => _selectedStatusTab = tempTab);
+                          _applyFilters();
+                        },
+                        child: const Text('Apply'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -234,69 +442,94 @@ class _OrderListScreenState extends State<OrderListScreen> {
             ),
           ),
 
-          // Status tabs row
+          // Quick status filters; all remaining statuses live in the filter sheet.
           Container(
-            height: 48,
+            height: 64,
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              children:
-                  [
-                    'All',
-                    'Due Today',
-                    'Late',
-                    'Pending',
-                    'Ready',
-                    'Unpaid',
-                    'Incoming',
-                    'Measuring',
-                    'Cutting',
-                    'Stitching',
-                    'Checking',
-                    'Delivered',
-                    'Cancelled',
-                  ].map((tab) {
-                    final isSelected = _selectedStatusTab == tab;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8.0),
-                      child: GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _selectedStatusTab = tab;
-                          });
-                          _applyFilters();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
+              children: [
+                ..._quickStatusTabs.map((tab) {
+                  final isSelected = _selectedStatusTab == tab;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8.0),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        setState(() {
+                          _selectedStatusTab = tab;
+                        });
+                        _applyFilters();
+                      },
+                      child: Container(
+                        height: 48,
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? theme.colorScheme.primary
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(AppRadii.pill),
+                          border: Border.all(
                             color: isSelected
-                                ? AppTheme.brandPurple
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: isSelected
-                                  ? Colors.transparent
-                                  : Colors.white10,
-                            ),
-                          ),
-                          child: Text(
-                            tab == 'All' ? context.loc.all : tab,
-                            style: TextStyle(
-                              color: isSelected
-                                  ? Colors.white
-                                  : AppTheme.darkGrey,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
+                                ? Colors.transparent
+                                : theme.colorScheme.outline,
                           ),
                         ),
+                        child: Text(
+                          tab == 'All'
+                              ? '${context.loc.all} (${_statusCount(tab)})'
+                              : '$tab (${_statusCount(tab)})',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: isSelected
+                                ? theme.colorScheme.onPrimary
+                                : theme.colorScheme.onSurface,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 2,
+                          textAlign: TextAlign.center,
+                        ),
                       ),
-                    );
-                  }).toList(),
+                    ),
+                  );
+                }),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: InkWell(
+                    onTap: _openFilterSheet,
+                    borderRadius: BorderRadius.circular(AppRadii.pill),
+                    child: Container(
+                      height: 48,
+                      alignment: Alignment.center,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface,
+                        borderRadius: BorderRadius.circular(AppRadii.pill),
+                        border: Border.all(color: theme.colorScheme.outline),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.tune,
+                            size: 18,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Filters',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurface,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 8),
@@ -368,7 +601,12 @@ class _OrderListScreenState extends State<OrderListScreen> {
                     color: AppTheme.brandPurple,
                     child: ListView.builder(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(16, 0, 16, widget.isTab ? 96 : 24),
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        0,
+                        16,
+                        widget.isTab ? 96 : 24,
+                      ),
                       itemCount: _filteredOrders.length,
                       itemBuilder: (context, index) {
                         final order = _filteredOrders[index];
@@ -392,10 +630,24 @@ class _OrderListScreenState extends State<OrderListScreen> {
                         );
                         final String status = order['status'] ?? 'pending';
                         final dueDate = _parseDate(order['due_date']);
-                        final dueText = dueDate == null
-                            ? 'No due date'
-                            : 'Due ${dueDate.day}/${dueDate.month}/${dueDate.year}';
+                        final dueText = _formatOrderDate(dueDate);
+                        final isOverdue =
+                            dueDate != null &&
+                            dueDate.isBefore(DateTime.now()) &&
+                            !_isSameDay(dueDate, DateTime.now()) &&
+                            ![
+                              'delivered',
+                              'cancelled',
+                            ].contains(status.toLowerCase());
                         final isPendingSync = (order['sync_status'] ?? 0) != 0;
+                        final rawGarment =
+                            (order['garment_type'] ??
+                                    order['description'] ??
+                                    '')
+                                .toString();
+                        final garmentText = rawGarment.isEmpty
+                            ? 'Order'
+                            : rawGarment;
 
                         return NeoCard(
                           onTap: () async {
@@ -406,47 +658,59 @@ class _OrderListScreenState extends State<OrderListScreen> {
                             );
                             _loadOrders();
                           },
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.all(4),
-                            leading: CircleAvatar(
-                              backgroundColor: AppTheme.brandPurple.withValues(
-                                alpha: 0.15,
-                              ),
-                              child: Text(
-                                idStr.isNotEmpty
-                                    ? idStr.substring(
-                                        0,
-                                        idStr.length > 3 ? 3 : idStr.length,
-                                      )
-                                    : 'ORD',
-                                style: const TextStyle(
-                                  color: AppTheme.brandPurple,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            title: Text(
-                              nameStr,
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            subtitle: Column(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        nameStr,
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    StatusBadge(status: status, compact: true),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        garmentText,
+                                        style: theme.textTheme.bodyMedium,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _orderTag(idStr: idStr, theme: theme),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
                                 Text(
-                                  '$dueText • Balance ${CurrencyUtils.formatINR(balance, showDecimals: false)}',
+                                  '$dueText • '
+                                  'Balance ${CurrencyUtils.formatINR(balance, showDecimals: false)}'
+                                  '${isOverdue ? ' • Late' : ''}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                                 if (isPendingSync) ...[
-                                  const SizedBox(height: 3),
+                                  const SizedBox(height: 8),
                                   const PendingChip(compact: true),
                                 ],
                               ],
-                            ),
-                            trailing: StatusBadge(
-                              status: status,
-                              compact: true,
                             ),
                           ),
                         );

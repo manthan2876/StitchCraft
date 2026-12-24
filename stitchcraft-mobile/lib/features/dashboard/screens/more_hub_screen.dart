@@ -42,8 +42,7 @@ class _MoreHubScreenState extends State<MoreHubScreen> {
             ('Workshop & Partner Jobs', Icons.handshake_outlined, '/my_jobs'),
             if (isOwnerOrManager)
               ('Inventory', Icons.inventory_2_outlined, '/inventory'),
-            if (isOwnerOrManager)
-              ('Repairs', Icons.build_outlined, '/repairs'),
+            if (isOwnerOrManager) ('Repairs', Icons.build_outlined, '/repairs'),
           ],
         ),
       if (!isKarigar)
@@ -68,17 +67,18 @@ class _MoreHubScreenState extends State<MoreHubScreen> {
           if (isOwnerOrManager)
             (context.loc.profile, Icons.person_outline, '/profile'),
           if (isOwnerOrManager)
-            (context.loc.shop_settings, Icons.settings_outlined, '/shop_settings'),
+            (
+              context.loc.shop_settings,
+              Icons.settings_outlined,
+              '/shop_settings',
+            ),
           (context.loc.sync_status_title, Icons.sync, '/sync_status'),
         ],
       ),
     ];
 
     return Scaffold(
-      appBar: CustomAppBar(
-        title: context.loc.settings_and_hub,
-        automaticallyImplyLeading: false,
-      ),
+      appBar: CustomAppBar(title: 'More', automaticallyImplyLeading: false),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
         children: [

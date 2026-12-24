@@ -46,7 +46,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         });
 
         final prefs = await SharedPreferences.getInstance();
-        final alertedIds = prefs.getStringList('alerted_notification_ids') ?? [];
+        final alertedIds =
+            prefs.getStringList('alerted_notification_ids') ?? [];
         final List<String> newAlertedIds = List.from(alertedIds);
         bool updated = false;
 
@@ -55,9 +56,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           final String message = n['message'] ?? '';
           final String type = (n['type'] ?? '').toString();
           final bool isRead = n['read'] ?? false;
-          final isPushType = type == 'low_stock' || type == 'order_due_reminder';
+          final isPushType =
+              type == 'low_stock' || type == 'order_due_reminder';
           if (!isRead && !alertedIds.contains(id) && isPushType) {
-            await NotificationService().showInstantNotification("StitchCraft Alert", message, id: id.hashCode);
+            await NotificationService().showInstantNotification(
+              "StitchCraft Alert",
+              message,
+              id: id.hashCode,
+            );
             newAlertedIds.add(id);
             updated = true;
           }
@@ -138,20 +144,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1.0),
-          child: Container(
-            color: theme.dividerColor,
-            height: 1.0,
-          ),
+          child: Container(color: theme.dividerColor, height: 1.0),
         ),
       ),
       body: RefreshIndicator(
         onRefresh: _fetchNotifications,
         color: AppTheme.brandPurple,
         child: _isLoading && _notifications.isEmpty
-            ? const Center(child: CircularProgressIndicator(color: AppTheme.brandPurple))
+            ? const Center(
+                child: CircularProgressIndicator(color: AppTheme.brandPurple),
+              )
             : _notifications.isEmpty
-                ? _buildEmptyState()
-                : _buildNotificationsList(),
+            ? _buildEmptyState()
+            : _buildNotificationsList(),
       ),
       floatingActionButton: _notifications.any((n) => n['read'] == false)
           ? FloatingActionButton(
@@ -187,15 +192,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             Text(
               'All Caught Up!',
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.onSurface,
-                  ),
+                fontWeight: FontWeight.bold,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
               'No new alerts or stock notifications.',
               style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.6),
               ),
             ),
           ],
@@ -229,25 +236,30 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         return Container(
           margin: const EdgeInsets.only(bottom: 12),
           decoration: BoxDecoration(
-            color: isRead 
+            color: isRead
                 ? theme.cardTheme.color ?? theme.colorScheme.surface
                 : AppTheme.brandPurple.withValues(alpha: 0.08),
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: isRead 
+              color: isRead
                   ? theme.dividerColor.withValues(alpha: 0.5)
                   : AppTheme.brandPurple.withValues(alpha: 0.3),
               width: 1,
             ),
           ),
           child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 8,
+            ),
             leading: CircleAvatar(
-              backgroundColor: isRead 
+              backgroundColor: isRead
                   ? theme.colorScheme.onSurface.withValues(alpha: 0.06)
                   : AppTheme.brandPurple.withValues(alpha: 0.15),
               child: Icon(
-                isRead ? Icons.notifications_none_rounded : Icons.notifications_active_rounded,
+                isRead
+                    ? Icons.notifications_none_rounded
+                    : Icons.notifications_active_rounded,
                 color: isRead ? AppTheme.darkGrey : AppTheme.brandPurple,
               ),
             ),
@@ -265,7 +277,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     child: Text(
                       formattedDate,
                       style: TextStyle(
-                        color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                        color: theme.colorScheme.onSurface.withValues(
+                          alpha: 0.6,
+                        ),
                         fontSize: 11,
                       ),
                     ),
@@ -274,13 +288,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             trailing: !isRead
                 ? InkWell(
                     onTap: () => _markAsRead(notificationId),
+                    borderRadius: BorderRadius.circular(24),
                     child: Container(
-                      padding: const EdgeInsets.all(4),
+                      padding: const EdgeInsets.all(18),
                       decoration: const BoxDecoration(
                         color: AppTheme.brandPurple,
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.done, size: 12, color: Colors.white),
+                      child: const Icon(
+                        Icons.done,
+                        size: 12,
+                        color: Colors.white,
+                      ),
                     ),
                   )
                 : null,

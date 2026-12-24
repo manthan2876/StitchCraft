@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
+import 'package:stitchcraft/core/widgets/wizard_progress.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/device_contacts_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
@@ -37,7 +39,14 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
   bool _isNewCustomer = false;
   bool _saveToDeviceContacts = true;
   bool _isContactAlreadySaved = false;
+  bool _hasRestoredCustomerDraft = false;
+  String? _nameError;
+  String? _phoneError;
+  String? _selectionError;
+  String? _contactError;
+  Timer? _customerDraftTimer;
   final _deviceContactsService = DeviceContactsService();
+  static const _customerDraftKey = 'draft_order_customer';
 
   @override
   void didChangeDependencies() {
@@ -52,7 +61,92 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
       }
       _loadCustomers();
       _checkSavedDraft();
+      _restoreCustomerDraft();
     }
+  }
+
+  Future<void> _restoreCustomerDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final draftJson = prefs.getString(_customerDraftKey);
+      if (draftJson == null || draftJson.isEmpty) return;
+
+      final draft = json.decode(draftJson);
+      if (draft is! Map<String, dynamic> || !mounted) return;
+
+      final wizardData = draft['wizardData'];
+      final customer = draft['customer'];
+      setState(() {
+        if (wizardData is Map) {
+          _wizardData = Map<String, dynamic>.from(wizardData);
+        }
+        _isNewCustomer = draft['isNewCustomer'] == true;
+        final newCustomer = draft['newCustomer'];
+        if (newCustomer is Map) {
+          _newCustNameController.text = newCustomer['name']?.toString() ?? '';
+          _newCustPhoneController.text = newCustomer['phone']?.toString() ?? '';
+          _saveToDeviceContacts =
+              newCustomer['saveToDeviceContacts'] as bool? ?? true;
+        }
+        if (customer is Map) {
+          _selectedCustomer = Map<String, dynamic>.from(customer);
+        }
+        _hasRestoredCustomerDraft = true;
+      });
+    } catch (e, stackTrace) {
+      developer.log(
+        'Could not restore the customer step draft: $e',
+        name: 'CustomerSelectionScreen',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  void _scheduleCustomerDraftSave() {
+    _customerDraftTimer?.cancel();
+    _customerDraftTimer = Timer(
+      const Duration(milliseconds: 300),
+      _saveCustomerDraft,
+    );
+  }
+
+  Future<void> _saveCustomerDraft() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final name = _newCustNameController.text.trim();
+      final phone = _newCustPhoneController.text.trim();
+      if (name.isEmpty && phone.isEmpty && _selectedCustomer == null) {
+        await prefs.remove(_customerDraftKey);
+        return;
+      }
+
+      await prefs.setString(
+        _customerDraftKey,
+        json.encode({
+          'isNewCustomer': _isNewCustomer,
+          'newCustomer': {
+            'name': _newCustNameController.text,
+            'phone': _newCustPhoneController.text,
+            'saveToDeviceContacts': _saveToDeviceContacts,
+          },
+          'customer': _selectedCustomer,
+          'wizardData': _wizardData,
+        }),
+      );
+    } catch (e, stackTrace) {
+      developer.log(
+        'Could not save the customer step draft: $e',
+        name: 'CustomerSelectionScreen',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> _persistCustomerDraft() async {
+    _customerDraftTimer?.cancel();
+    await _saveCustomerDraft();
   }
 
   Future<void> _checkSavedDraft() async {
@@ -88,7 +182,9 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
         final seenPhones = <String>{};
         final uniqueList = <dynamic>[];
         for (final c in data) {
-          final phone = PhoneUtils.sanitizePhoneNumber((c['phone'] ?? '').toString());
+          final phone = PhoneUtils.sanitizePhoneNumber(
+            (c['phone'] ?? '').toString(),
+          );
           if (phone.isNotEmpty) {
             if (seenPhones.add(phone)) {
               uniqueList.add(c);
@@ -110,11 +206,15 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
       try {
         final prefs = await SharedPreferences.getInstance();
         final shopId = prefs.getString('shopId');
-        final localData = await LocalDatabaseService().getAllCustomers(shopId: shopId);
+        final localData = await LocalDatabaseService().getAllCustomers(
+          shopId: shopId,
+        );
         final seenPhones = <String>{};
         final uniqueList = <dynamic>[];
         for (final c in localData) {
-          final phone = PhoneUtils.sanitizePhoneNumber((c['phone'] ?? '').toString());
+          final phone = PhoneUtils.sanitizePhoneNumber(
+            (c['phone'] ?? '').toString(),
+          );
           if (phone.isNotEmpty) {
             if (seenPhones.add(phone)) {
               uniqueList.add(c);
@@ -153,47 +253,51 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
   }
 
   Future<void> _pickFromContacts() async {
-    final result = await _deviceContactsService.pickContact(context);
+    final result = await _deviceContactsService.pickContact(
+      context,
+      onMessage: (message) {
+        if (mounted) setState(() => _contactError = message);
+      },
+    );
     if (result != null && mounted) {
       setState(() {
         _newCustNameController.text = result.fullName;
         _newCustPhoneController.text = result.phoneNumber;
         _isContactAlreadySaved = result.phoneNumber.isNotEmpty;
         _saveToDeviceContacts = result.phoneNumber.isEmpty;
+        _contactError = result.phoneNumber.isEmpty
+            ? 'Selected contact does not have a phone number.'
+            : null;
       });
+      _scheduleCustomerDraftSave();
     }
   }
 
-  void _onNext() {
+  Future<void> _onNext() async {
     if (_wizardData == null) return;
 
     if (_isNewCustomer) {
       final newName = _newCustNameController.text.trim();
       final newPhone = _newCustPhoneController.text.trim();
-      if (newName.isEmpty || newPhone.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Please enter name and phone for the new customer'),
-            backgroundColor: AppTheme.alertRed,
-          ),
-        );
-        return;
-      }
-
       final cleanPhone = PhoneUtils.sanitizePhoneNumber(newPhone);
-      if (cleanPhone.length < 10) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Please enter a valid 10-digit mobile number'),
-            backgroundColor: AppTheme.alertRed,
-          ),
-        );
+      setState(() {
+        _nameError = newName.isEmpty ? 'Please enter the customer name.' : null;
+        _phoneError = newPhone.isEmpty
+            ? 'Please enter a phone number.'
+            : cleanPhone.length < 10
+            ? 'Please enter a valid 10-digit mobile number.'
+            : null;
+      });
+      if (_nameError != null || _phoneError != null) {
         return;
       }
 
       // Check if duplicate phone exists in loaded customers
       final match = _customers.cast<Map<String, dynamic>?>().firstWhere(
-        (c) => c != null && PhoneUtils.sanitizePhoneNumber((c['phone'] ?? '').toString()) == cleanPhone,
+        (c) =>
+            c != null &&
+            PhoneUtils.sanitizePhoneNumber((c['phone'] ?? '').toString()) ==
+                cleanPhone,
         orElse: () => null,
       );
 
@@ -212,7 +316,9 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                   setState(() {
                     _isNewCustomer = false;
                     _selectedCustomer = match;
+                    _selectionError = null;
                   });
+                  _scheduleCustomerDraftSave();
                 },
                 child: const Text('Select Existing'),
               ),
@@ -229,37 +335,45 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
         return;
       }
 
-      _proceedWithNewCustomer(newName, cleanPhone);
+      await _proceedWithNewCustomer(newName, cleanPhone);
     } else {
       if (_selectedCustomer == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Please select an existing customer or toggle to register a new one',
-            ),
-            backgroundColor: AppTheme.alertRed,
-          ),
+        setState(
+          () => _selectionError =
+              'Select a customer or choose New Customer to continue.',
         );
         return;
       }
       _wizardData!['customer'] = _selectedCustomer;
       _wizardData!.remove('newCustomer');
-      Navigator.pushNamed(context, '/create_order_step1', arguments: _wizardData);
+      await _persistCustomerDraft();
+      if (!mounted) return;
+      Navigator.pushNamed(
+        context,
+        '/create_order_step1',
+        arguments: _wizardData,
+      );
     }
   }
 
-  void _proceedWithNewCustomer(String newName, String cleanPhone) {
+  Future<void> _proceedWithNewCustomer(
+    String newName,
+    String cleanPhone,
+  ) async {
     _wizardData!['newCustomer'] = {
       'name': newName,
       'phone': cleanPhone,
       'saveToDeviceContacts': _saveToDeviceContacts,
     };
     _wizardData!.remove('customer');
+    await _persistCustomerDraft();
+    if (!mounted) return;
     Navigator.pushNamed(context, '/create_order_step1', arguments: _wizardData);
   }
 
   @override
   void dispose() {
+    _customerDraftTimer?.cancel();
     _searchController.dispose();
     _newCustNameController.dispose();
     _newCustPhoneController.dispose();
@@ -346,9 +460,54 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(title: const Text('New order · 1 of 5 · Customer')),
+      appBar: AppBar(
+        title: const Text('New order · 1 of 5 · Customer'),
+        bottom: const WizardProgress(currentStep: 1),
+      ),
       body: Column(
         children: [
+          if (_hasRestoredCustomerDraft)
+            Material(
+              color: AppTheme.pending.withValues(alpha: 0.12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.restore,
+                      color: AppTheme.pending,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Customer details restored from your unfinished order.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Discard restored customer details',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () async {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.remove(_customerDraftKey);
+                        if (!mounted) return;
+                        setState(() {
+                          _hasRestoredCustomerDraft = false;
+                          _newCustNameController.clear();
+                          _newCustPhoneController.clear();
+                          _selectedCustomer = null;
+                          _isNewCustomer = false;
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // Draft Resume Banner (UX-04)
           if (_savedDraft != null) ...[
             Container(
@@ -357,19 +516,33 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
               color: AppTheme.pending.withValues(alpha: 0.15),
               child: Row(
                 children: [
-                  const Icon(Icons.history_edu_outlined, color: AppTheme.pending, size: 20),
+                  const Icon(
+                    Icons.history_edu_outlined,
+                    color: AppTheme.pending,
+                    size: 20,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       'Unfinished order draft: ${_savedDraft!['garmentType'] ?? 'Garment'}',
-                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
                   TextButton(
                     onPressed: () {
-                      Navigator.pushNamed(context, '/create_order_step5', arguments: _savedDraft);
+                      Navigator.pushNamed(
+                        context,
+                        '/create_order_step5',
+                        arguments: _savedDraft,
+                      );
                     },
-                    child: Text(context.loc.resume_draft, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(
+                      context.loc.resume_draft,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close, size: 16),
@@ -396,7 +569,15 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                           ? AppTheme.brandPurple
                           : theme.cardColor,
                     ),
-                    onPressed: () => setState(() => _isNewCustomer = false),
+                    onPressed: () {
+                      setState(() {
+                        _isNewCustomer = false;
+                        _selectionError = null;
+                        _nameError = null;
+                        _phoneError = null;
+                      });
+                      _scheduleCustomerDraftSave();
+                    },
                     child: Text(
                       'Existing Customer',
                       style: TextStyle(
@@ -415,7 +596,13 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                           ? AppTheme.brandPurple
                           : theme.cardColor,
                     ),
-                    onPressed: () => setState(() => _isNewCustomer = true),
+                    onPressed: () {
+                      setState(() {
+                        _isNewCustomer = true;
+                        _selectionError = null;
+                      });
+                      _scheduleCustomerDraftSave();
+                    },
                     child: Text(
                       'New Customer',
                       style: TextStyle(
@@ -442,9 +629,14 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
                 icon: const Icon(Icons.person_pin_circle_outlined, size: 18),
-                label: Text(context.loc.walk_in_customer, style: const TextStyle(fontWeight: FontWeight.bold)),
+                label: Text(
+                  context.loc.walk_in_customer,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
                 onPressed: () {
-                  final wizardData = Map<String, dynamic>.from(_wizardData ?? {});
+                  final wizardData = Map<String, dynamic>.from(
+                    _wizardData ?? {},
+                  );
                   wizardData['customer'] = {
                     'id': 'walk_in_${DateTime.now().millisecondsSinceEpoch}',
                     'name': 'Walk-in Customer',
@@ -459,6 +651,17 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
               ),
             ),
           ),
+          if (_selectionError != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _selectionError!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
 
           Expanded(
@@ -496,7 +699,9 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                                     onTap: () {
                                       setState(() {
                                         _selectedCustomer = c;
+                                        _selectionError = null;
                                       });
+                                      _scheduleCustomerDraftSave();
                                     },
                                     child: ListTile(
                                       leading: CircleAvatar(
@@ -582,18 +787,31 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                             onPressed: _pickFromContacts,
                           ),
                         ),
+                        if (_contactError != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _contactError!,
+                            style: TextStyle(color: theme.colorScheme.error),
+                          ),
+                        ],
                         const SizedBox(height: 16),
                         TextField(
                           controller: _newCustNameController,
+                          maxLength: 100,
                           style: TextStyle(color: theme.colorScheme.onSurface),
                           onChanged: (_) {
-                            if (_isContactAlreadySaved) {
-                              setState(() => _isContactAlreadySaved = false);
-                            }
+                            setState(() {
+                              _nameError = null;
+                              if (_isContactAlreadySaved) {
+                                _isContactAlreadySaved = false;
+                              }
+                            });
+                            _scheduleCustomerDraftSave();
                           },
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Customer Full Name',
                             prefixIcon: Icon(Icons.person_outline),
+                            errorText: _nameError,
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -602,13 +820,18 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                           keyboardType: TextInputType.phone,
                           style: TextStyle(color: theme.colorScheme.onSurface),
                           onChanged: (_) {
-                            if (_isContactAlreadySaved) {
-                              setState(() => _isContactAlreadySaved = false);
-                            }
+                            setState(() {
+                              _phoneError = null;
+                              if (_isContactAlreadySaved) {
+                                _isContactAlreadySaved = false;
+                              }
+                            });
+                            _scheduleCustomerDraftSave();
                           },
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             labelText: 'Mobile Phone Number',
                             prefixIcon: Icon(Icons.phone_outlined),
+                            errorText: _phoneError,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -617,9 +840,13 @@ class _CustomerSelectionScreenState extends State<CustomerSelectionScreen> {
                             value: _saveToDeviceContacts,
                             onChanged: _isContactAlreadySaved
                                 ? null
-                                : (val) => setState(
-                                    () => _saveToDeviceContacts = val ?? false,
-                                  ),
+                                : (val) {
+                                    setState(
+                                      () =>
+                                          _saveToDeviceContacts = val ?? false,
+                                    );
+                                    _scheduleCustomerDraftSave();
+                                  },
                             title: Text(
                               context.loc.save_contact_to_phone,
                               style: TextStyle(

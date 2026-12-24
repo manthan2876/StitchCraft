@@ -17,14 +17,19 @@ class DeviceContactsService {
 
   /// Picks a contact by requesting runtime permission and opening the native contact picker.
   /// If the external picker fails on OEM devices, gracefully falls back to an in-app searchable contact picker.
-  Future<PickedContactResult?> pickContact(BuildContext context) async {
+  Future<PickedContactResult?> pickContact(
+    BuildContext context, {
+    ValueChanged<String>? onMessage,
+  }) async {
     try {
       // 1. Ensure runtime READ_CONTACTS permission is granted
       final permissionStatus = await FlutterContacts.permissions.request(PermissionType.read);
       final hasPermission = permissionStatus == PermissionStatus.granted ||
           permissionStatus == PermissionStatus.limited;
       if (!hasPermission) {
-        if (context.mounted) {
+        if (onMessage != null) {
+          onMessage('Contacts permission is required to select from contacts.');
+        } else if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Contacts permission is required to select from contacts.'),
@@ -80,7 +85,9 @@ class DeviceContactsService {
       }
 
       if (phones.isEmpty) {
-        if (context.mounted) {
+        if (onMessage != null) {
+          onMessage('Selected contact does not have a phone number.');
+        } else if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text('Selected contact does not have a phone number.'),

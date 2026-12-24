@@ -8,74 +8,92 @@ class ProfileService {
   final _authService = AuthService();
 
   // Fetch complete profile with signed avatar URL
-  Future<Map<String, dynamic>?> fetchProfile() async {
+  Future<Map<String, dynamic>> fetchProfile() async {
     try {
       final token = await _authService.getToken();
-      if (token == null) return null;
+      if (token == null) {
+        throw StateError('No saved sign-in token is available.');
+      }
 
-      final profileResponse = await http.get(
-        Uri.parse('${AuthService.baseUrl}/auth/profile'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
+      final profileResponse = await http
+          .get(
+            Uri.parse('${AuthService.baseUrl}/auth/profile'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
 
-      if (profileResponse.statusCode == 200) {
-        final data = json.decode(profileResponse.body) as Map<String, dynamic>;
-        final avatarPath = data['avatar'] as String?;
+      if (profileResponse.statusCode != 200) {
+        throw Exception(
+          'Profile request failed (HTTP ${profileResponse.statusCode}).',
+        );
+      }
 
-        // If the stored value is already a full https URL, use it directly
-        if (avatarPath != null && avatarPath.startsWith('http')) {
-          return data; // already a usable URL, no need to sign
-        }
+      final data = json.decode(profileResponse.body) as Map<String, dynamic>;
+      final avatarPath = data['avatar'] as String?;
 
-        // Only try to get a signed URL if there's a real uploaded photo
-        // (not null, empty, or the default placeholder 'profile.png')
-        final isDefaultAvatar = avatarPath == null ||
-            avatarPath.isEmpty ||
-            avatarPath == 'profile.png';
+      // If the stored value is already a full https URL, use it directly
+      if (avatarPath != null && avatarPath.startsWith('http')) {
+        return data; // already a usable URL, no need to sign
+      }
 
-        if (!isDefaultAvatar) {
-          try {
-            final encodedPath = Uri.encodeComponent(avatarPath);
-            final viewUrlResponse = await http.get(
-              Uri.parse('${AuthService.baseUrl}/upload/view-url/profile-images/$encodedPath'),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-              },
-            );
-            if (viewUrlResponse.statusCode == 200) {
-              final viewData = json.decode(viewUrlResponse.body);
-              final signedUrl = viewData['signedUrl'] as String?;
-              // Only use if we got a valid https URL back
-              if (signedUrl != null && signedUrl.startsWith('http')) {
-                data['avatar'] = signedUrl;
-              } else {
-                data['avatar'] = null;
-              }
+      // Only try to get a signed URL if there's a real uploaded photo
+      // (not null, empty, or the default placeholder 'profile.png')
+      final isDefaultAvatar =
+          avatarPath == null ||
+          avatarPath.isEmpty ||
+          avatarPath == 'profile.png';
+
+      if (!isDefaultAvatar) {
+        try {
+          final encodedPath = Uri.encodeComponent(avatarPath);
+          final viewUrlResponse = await http
+              .get(
+                Uri.parse(
+                  '${AuthService.baseUrl}/upload/view-url/profile-images/$encodedPath',
+                ),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+              )
+              .timeout(const Duration(seconds: 30));
+          if (viewUrlResponse.statusCode == 200) {
+            final viewData = json.decode(viewUrlResponse.body);
+            final signedUrl = viewData['signedUrl'] as String?;
+            // Only use if we got a valid https URL back
+            if (signedUrl != null && signedUrl.startsWith('http')) {
+              data['avatar'] = signedUrl;
             } else {
-              developer.log(
-                'Avatar signing failed (${viewUrlResponse.statusCode}): ${viewUrlResponse.body}',
-                name: 'ProfileService',
-              );
               data['avatar'] = null;
             }
-          } catch (e) {
-            developer.log('Error loading avatar view url: $e', name: 'ProfileService');
+          } else {
+            developer.log(
+              'Avatar signing failed (${viewUrlResponse.statusCode}).',
+              name: 'ProfileService',
+            );
             data['avatar'] = null;
           }
-        } else {
-          // No real avatar uploaded yet - clear so UI shows initials
+        } catch (e, stackTrace) {
+          developer.log(
+            'Error loading avatar view URL',
+            name: 'ProfileService',
+            error: e,
+            stackTrace: stackTrace,
+          );
           data['avatar'] = null;
         }
-        return data;
+      } else {
+        // No real avatar uploaded yet - clear so UI shows initials
+        data['avatar'] = null;
       }
+      return data;
     } catch (e) {
-      developer.log("Error fetching profile: $e", name: 'ProfileService');
+      developer.log('Error fetching profile', name: 'ProfileService', error: e);
+      rethrow;
     }
-    return null;
   }
 
   // Upload photo to Supabase storage bucket via signed upload URL
@@ -110,19 +128,20 @@ class ProfileService {
       final urlData = json.decode(urlResponse.body);
       final signedUrl = urlData['signedUrl'] as String?;
       if (signedUrl == null) {
-        throw Exception("Signed URL not found in response: ${urlResponse.body}");
+        throw Exception(
+          "Signed URL not found in response: ${urlResponse.body}",
+        );
       }
 
       // 2. Put bytes directly to Supabase storage (no auth header needed)
       final uploadResponse = await http.put(
         Uri.parse(signedUrl),
-        headers: {
-          'Content-Type': 'image/jpeg',
-        },
+        headers: {'Content-Type': 'image/jpeg'},
         body: bytes,
       );
 
-      if (uploadResponse.statusCode == 200 || uploadResponse.statusCode == 201) {
+      if (uploadResponse.statusCode == 200 ||
+          uploadResponse.statusCode == 201) {
         return fileName;
       } else {
         throw Exception("Supabase upload failed: ${uploadResponse.body}");
@@ -134,7 +153,10 @@ class ProfileService {
   }
 
   // Update profile details
-  Future<Map<String, dynamic>?> updateProfile({String? name, String? avatar}) async {
+  Future<Map<String, dynamic>?> updateProfile({
+    String? name,
+    String? avatar,
+  }) async {
     try {
       final token = await _authService.getToken();
       if (token == null) return null;
@@ -155,7 +177,9 @@ class ProfileService {
       if (response.statusCode == 200) {
         return json.decode(response.body) as Map<String, dynamic>;
       } else {
-        throw Exception(json.decode(response.body)['message'] ?? 'Update failed');
+        throw Exception(
+          json.decode(response.body)['message'] ?? 'Update failed',
+        );
       }
     } catch (e) {
       developer.log("Update profile error: $e", name: 'ProfileService');
@@ -167,54 +191,70 @@ class ProfileService {
   Future<List<dynamic>> fetchShops() async {
     try {
       final token = await _authService.getToken();
-      if (token == null) return [];
-
-      final response = await http.get(
-        Uri.parse('${AuthService.baseUrl}/shops'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-
-      if (response.statusCode == 200) {
-        return json.decode(response.body) as List<dynamic>;
+      if (token == null) {
+        throw StateError('No saved sign-in token is available.');
       }
+
+      final response = await http
+          .get(
+            Uri.parse('${AuthService.baseUrl}/shops'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (response.statusCode != 200) {
+        throw Exception('Shops request failed (HTTP ${response.statusCode}).');
+      }
+      return json.decode(response.body) as List<dynamic>;
     } catch (e) {
-      developer.log("Fetch shops error: $e", name: 'ProfileService');
+      developer.log('Error fetching shops', name: 'ProfileService', error: e);
+      rethrow;
     }
-    return [];
   }
 
   // Switch shop
-  Future<Map<String, dynamic>?> switchShop(String shopId) async {
+  Future<Map<String, dynamic>> switchShop(String shopId) async {
     try {
       final token = await _authService.getToken();
-      if (token == null) return null;
-
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/auth/switch-shop/$shopId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body) as Map<String, dynamic>;
-        final newToken = data['token'] as String?;
-        if (newToken != null) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString('token', newToken);
-          if (data['shopId'] != null) {
-            await prefs.setString('shopId', data['shopId']);
-          }
-        }
-        return data;
+      if (token == null) {
+        throw StateError('No saved sign-in token is available.');
       }
-    } catch (e) {
-      developer.log("Switch shop error: $e", name: 'ProfileService');
+
+      final response = await http
+          .put(
+            Uri.parse('${AuthService.baseUrl}/auth/switch-shop/$shopId'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
+
+      if (response.statusCode != 200) {
+        throw Exception('Shop switch failed (HTTP ${response.statusCode}).');
+      }
+      final data = json.decode(response.body) as Map<String, dynamic>;
+      final prefs = await SharedPreferences.getInstance();
+      final activeShopId = data['shopId']?.toString();
+      if (activeShopId != null && activeShopId.isNotEmpty) {
+        await prefs.setString('shopId', activeShopId);
+      }
+      final shopName = data['shopName']?.toString();
+      if (shopName != null && shopName.isNotEmpty) {
+        await prefs.setString('shopName', shopName);
+      }
+      return data;
+    } catch (e, stackTrace) {
+      developer.log(
+        'Switch shop failed',
+        name: 'ProfileService',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
     }
-    return null;
   }
 }

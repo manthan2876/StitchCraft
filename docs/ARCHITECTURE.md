@@ -1,249 +1,151 @@
-# 🏛️ StitchCraft Architecture
+# Architecture Guide
 
-> **Current implementation note:** This document predates the Phase 2–7 implementation work. The current source-synchronized architecture, sync registries, financial/inventory services, permission model, relational migration, and verification results are maintained in [`audit/CURRENT_IMPLEMENTATION_STATUS.md`](./audit/CURRENT_IMPLEMENTATION_STATUS.md).
+StitchCraft is a full-stack, multi-tenant tailor shop management platform. This document describes the system boundaries, modules, data flows, validation pipeline, and security architecture as implemented in the source code.
 
-This document describes the high-level architecture, multi-tenant boundaries, security posture, validation layers, data patterns, and testing strategy for StitchCraft.
+## System overview
 
----
+Three independently deployable parts share a single Supabase PostgreSQL project:
 
-## 1. System Overview
+1. **Backend API** (`stitchcraft-backend/`) — Node.js 22, Express v5, ESM. The single source of truth for business logic, tenant isolation, authorization, and data persistence. Exposes REST over HTTP.
+2. **Web Dashboard** (`stitchcraft-frontend/`) — React 19, Vite 8, Tailwind CSS v4, React Router v7. Administrative workspace consumed by shop owners/managers/staff. Calls the backend API and Supabase directly for auth/media.
+3. **Mobile App** (`stitchcraft-mobile/`) — Flutter, Dart. Workshop-floor companion for owners/karigars. Calls the backend API (REST via `http` with Supabase bearer auth) and Supabase directly for auth; keeps an offline-first encrypted SQLite cache.
 
-StitchCraft is a full-stack, multi-tenant tailor shop management system designed for Indian masterji shops and boutiques. The platform unites a responsive web dashboard, a native mobile application, and a hardened Express API backed by Supabase PostgreSQL.
+Database: Supabase PostgreSQL. The backend writes through a document adapter (`config/supabaseModel.js`) into a centralized `app_records` table (`collection`, `source_id`, `document` JSONB). Typed domain tables (`users`, `shops`, `customers`, `orders`, `payments`, `transactions`, `ledger_entries`, `inventory`, `karigars`, `machines`, `deliveries`, `notifications`, `action_logs`, plus `inventory_movements`, `sync_mutations`, `shop_memberships`) exist for reporting and a future relational migration. Row Level Security (RLS) is enabled on all tables; the backend connects exclusively with the server-side `service_role` key, which bypasses RLS. Direct client (anon) access has no permissive public policies.
 
-```mermaid
-graph TD
-    subgraph Clients
-        Web["Web Dashboard (React 19, Vite 8, Tailwind v4)"]
-        Mobile["Mobile App (Flutter, SQLCipher SQLite, Workmanager)"]
-    end
+## High-level data flow
 
-    subgraph Backend Services
-        API["Express API v5 (Node.js 22)"]
-        SecMiddleware["Security & Rate Limiters (Helmet, express-rate-limit)"]
-        ValMiddleware["Input Validation Middleware"]
-        AuthMiddleware["Auth & Shop Scope Middleware (protect, authorize)"]
-        ModelAdapter["SupabaseModel Document Adapter & Table Validators"]
-        Services["Domain Services (order, ledger, customer, notification, account)"]
-    end
-
-    subgraph Data & Cloud
-        SupaDB[("Supabase PostgreSQL")]
-        SupaAuth["Supabase Auth"]
-        SupaStorage["Supabase Storage (Signed URLs)"]
-        FCM["Firebase Cloud Messaging (FCM Push)"]
-        VercelAnalytics["Vercel Web Analytics"]
-        WhatsApp["WhatsApp Web / App (Direct Messaging)"]
-    end
-
-    Web -->|HTTPS REST| SecMiddleware
-    Mobile -->|HTTPS REST| SecMiddleware
-    Web -->|Client Auth & Uploads| SupaAuth
-    Mobile -->|Client Auth| SupaAuth
-    Web -->|Usage Metrics| VercelAnalytics
-    API -.->|Push Notifications| FCM
-    Mobile -.->|Push Alerts| FCM
-    Mobile -->|Direct Updates| WhatsApp
-
-    SecMiddleware --> ValMiddleware
-    ValMiddleware --> AuthMiddleware
-    AuthMiddleware --> API
-    API --> Services
-    Services --> ModelAdapter
-    ModelAdapter -->|Service Role SQL| SupaDB
-    API -->|Signed URL Generation| SupaStorage
+```
+Mobile / Web client
+        | HTTPS (REST + Supabase client)
+        v
+Backend API (Express)  <---->  Supabase PostgreSQL (service_role, RLS bypassed)
+        |                      ^
+  authMiddleware (JWT verify)  |  service-role key only (server)
+        v                      |
+  validationMiddleware         |
+  controller + service         |
+  SupabaseModel adapter        |
+        v                      |
+  app_records (JSONB) / domain tables
 ```
 
-The Express API is the single source of truth for business rules, calculations, and data mutation. Clients never perform unchecked write operations or duplicate authorization logic.
+- Every state-changing request carries `Authorization: Bearer <Supabase access token>`.
+- `authMiddleware.protect` verifies the token via `supabaseAuthAdmin.auth.getUser(token)`, loads the application `User` profile, enforces active membership status, and resolves the active `shopId` (from `X-Shop-Id` header or the user's `shopId`). Cross-shop access is rejected with 403.
+- `validationMiddleware` validates request bodies before handlers run (two-tier validation: middleware + `tableValidators.js` schema rules at write time).
+- Writes go through `SupabaseModel.createDocumentModel(collection)`, which validates the document, assigns auto-IDs (`ORD-`, `CUST-` prefixes), upserts into `app_records`, and optionally mirrors to a typed domain table via dual-write when `isDualWriteEnabled()`.
+- Reads filter by `shopId` pushed down to PostgREST via JSONB expression indexes (`document->>shopId`), then apply in-memory `matches()` filtering for the full query.
 
----
+## Modules
 
-## 2. Multi-Tenant Shop Isolation & Role-Based Access Control
+### Backend (`stitchcraft-backend/`)
 
-StitchCraft is multi-tenant by design. A single user profile can own or associate with multiple tailor shops, but operational data is strictly partitioned.
+| Module | Responsibility |
+|---|---|
+| `server.js` | Express app entry: Helmet, CORS, JSON parsers, rate limiters, route mount, graceful SIGTERM/SIGINT shutdown |
+| `config/db.js` | Runtime env validation (`validateRuntimeEnv`) + connection config |
+| `config/env.js` | `isTestRuntime`, `isServiceRoleKey`, `validateRuntimeEnv` (fail-fast env validation) |
+| `config/supabase.js` | Supabase clients: `supabase` (service-role DB/Storage, `accessToken` override prevents user-session header leakage), `supabaseAuthAdmin`, `createAuthClient` (per-request, non-persisting) |
+| `config/supabaseModel.js` | `SupabaseModel` document-to-table adapter: query pushdown, hydration, `$or`/`$in`/`$regex` operators, auto-ID, optimistic concurrency (`expectedVersion` → 409), dual-write to domain tables |
+| `config/cors.js` | Origin whitelist: default vercel origins + `CLIENT_URL`/`ALLOWED_ORIGINS`; no-origin requests (mobile/curl) allowed; localhost allowed only in non-production |
+| `config/permissions.js` | Permission registry (`PERMISSIONS`), role→permission matrix (`ROLE_PERMISSIONS`), owner=`*`, manager, staff, karigar/tailor |
+| `controllers/` | Route handlers: `auth`, `customer`, `order`, `shop`, `staff`, `inventory`, `karigar`, `machine`, `ledger`, `delivery`, `dashboard`, `notification`, `upload`, `account`, `repair`, `sync`, `report` |
+| `middleware/authMiddleware.js` | `protect`, `authorize(...roles)`, `requirePermission(...)`, `requireAnyPermission(...)` |
+| `middleware/validationMiddleware.js` | Field-level validation for customers, orders, payments, inventory, karigars, machines, expenses, register, forgot/reset password |
+| `middleware/securityMiddleware.js` | Rate limiters: API (300/15m), auth (10/15m), upload (30/15m), destructive (10/15m), public invoice (60/15m); ID + share-token param validation |
+| `middleware/errorMiddleware.js` | Centralized error handler |
+| `models/` | Supabase document adapters per collection (User, Shop, Customer, Order, Payment, Transaction, LedgerEntry, Inventory, Karigar, Machine, Delivery, Notification, Measurement, ActionLog) |
+| `routes/` | `index.js` central router (mounts sub-routes, applies destructive limiter to all DELETEs, `/api/status`, `/api/health`), plus per-resource route files |
+| `services/` | `orderService` (create/update/delete/delegate/revoke/sanitize for partner tailor), `orderLifecycle`, `financialService` (atomic payment/refund), `ledgerService`, `notificationService` (in-app + FCM dispatch), `customerService`, `accountService` (export/import/delete), `serializerService` (role-based field stripping), `queryMetrics`, `dualWriteService` |
+| `utils/identifiers.js` | `isValidIdentifier` (UUID / `ORD-` / bounded length) |
+| `utils/tableValidators.js` | `validateDocument(collection, doc)` — schema rules per collection; throws `ValidationError` (400) |
+| `test/` | 57 tests across 18 suites using Node.js native runner (`node --test`) |
+| `seed.js` | Seeds demo shop, karigars, orders |
+| `scripts/migrate_to_relational.js` | Migration script to normalized relational tables |
 
-1. **Tenant Identifier (`shopId`)**:
-   - Every domain entity (`Order`, `Customer`, `Karigar`, `Machine`, `Inventory`, `Payment`, `Transaction`, `LedgerEntry`, `Delivery`, `Notification`) carries a mandatory `shopId`.
-2. **Context Resolution**:
-   - The `protect` middleware verifies the incoming Supabase bearer token and attaches the authenticated user record (`req.user`) including their active `shopId` and shop-specific role.
-   - Users can switch their active branch context at any time via `PUT /api/auth/switch-shop/:id`.
-3. **Query Scoping**:
-   - All controller queries and service functions scope database operations using `{ shopId: req.user.shopId }`.
-   - `SupabaseModel` filters data sets and prevents cross-tenant records from being queried or mutated.
-4. **Isolated Resource Access**:
-   - Cross-shop boundary checks are verified by automated tests (`shop_isolation.test.js`), ensuring users cannot read or mutate data belonging to other tailor shops even if an entity's primary ID is known.
+### Frontend (`stitchcraft-frontend/`)
 
-### Role Authorization & Capabilities Matrix
+| Module | Responsibility |
+|---|---|
+| `src/App.jsx` | Route hierarchy + navigation shell |
+| `src/main.jsx` | Entry point, Vercel Analytics |
+| `src/pages/` | Full-page route components: Dashboard, Orders, OrderDetails, NewOrder (3-step wizard), EditOrder, Customers, CustomerDetails, Karigars, KarigarDetails, Machines, Inventory, Payments, Ledger, Invoices, InvoiceDetails, PublicInvoice, Delivery, StaffManagement, Notifications, Profile, Login, Signup, ForgotPassword, ResetPassword, NotFound |
+| `src/features/` | domain hooks + components (dashboard, orders, inventory, ledger, profile) |
+| `src/components/common/` | shared atoms (Button, Card, InputField, Modal) |
+| `src/components/layout/` | App shell (AppLayout, Sidebar, Topbar) |
+| `src/context/` | `AuthContext` (Supabase session + profile), `ThemeContext` (dark/light), `LanguageContext` (i18n EN/HI/GU, 558 keys) |
+| `src/hooks/` | `useAuth`, `useCustomers`, `useLedger` |
+| `src/services/api.js` | Fetch-based API client with auth interceptor; `src/services/supabase.js` Supabase client + signed URL helper |
+| `src/utils/formValidators.js` | ReDoS-safe field validation (email ≤254 chars, phone 10–15 digits, bounds) |
+| `src/config/constants.js` | apparel types, order statuses, units |
+| `src/config/locales/` | `en.json`, `gu.json`, `hi.json` |
+| `test/` | form_validators + formatters (Node native runner) |
+| `e2e/` | Playwright e2e suite |
 
-StitchCraft defines four explicit user roles per shop branch:
+Order statuses (backend + frontend): `Incoming → Measuring → Cutting → Stitching → Checking → Ready → Delivered → Cancelled`.
 
-| Capability | Owner | Manager | Staff | Karigar |
-|---|:---:|:---:|:---:|:---:|
-| View Dashboard & Analytics | ✅ | ✅ | ❌ | ❌ |
-| Order Creation & Lifecycle | ✅ | ✅ | ✅ (Assigned) | ✅ (Status only) |
-| Customer Profiles & Measurements | ✅ | ✅ | ✅ | ❌ |
-| Khata Ledger & Udhar Recovery | ✅ | ✅ | ❌ | ❌ |
-| Shop Expenses Management | ✅ | ✅ (Read/Create) | ❌ | ❌ |
-| Inventory & Lining (Aster) Stock | ✅ | ✅ | ✅ (Read) | ❌ |
-| Karigar & Machine Registry | ✅ | ✅ | ❌ | ❌ |
-| Staff Invitation & Role Delegation | ✅ | ❌ | ❌ | ❌ |
-| Shop Settings (UPI, GST, Logo) | ✅ | ❌ | ❌ | ❌ |
-| Data Export / Import / Wiping | ✅ | ❌ | ❌ | ❌ |
-| Account Deletion | ✅ | ❌ | ❌ | ❌ |
+Aster (lining) deduction statuses: `Stitching`, `Checking`, `Ready`, `Delivered`.
 
-- **Staff Management (`/api/staff`)**: Mounted at `/api/staff`, allowing shop owners to list, invite, update roles (`owner`, `manager`, `staff`, `karigar`), toggle active status, and unlink members. Managers can view staff but cannot modify roles. Standard staff and karigars are blocked with HTTP 403.
-- **Role Enforcement Status**: While the 4-role matrix (`owner`, `manager`, `staff`, `karigar`) is architecturally defined and verified by unit tests, `authMiddleware.js` currently enforces owner privileges on sensitive mutation endpoints, pending persistent multi-role assignment rollout in the database layer.
+### Mobile (`stitchcraft-mobile/`)
 
----
+| Module | Responsibility |
+|---|---|
+| `lib/main.dart` | Entry point: compile-time env config, Supabase + mobile service init |
+| `lib/core/config/` | `api_config.dart`, `app_env.dart` (env validation incl. HTTPS-in-release rule), `database_tables.dart`, `sync_registry.dart`, `theme.dart` |
+| `lib/core/models/` | `CustomerModel`, `OrderModel`, `MeasurementModel`, `UserModel`, `RepairJobModel`, `LiningItemModel`, `GalleryItemModel` |
+| `lib/core/services/` | `auth_service` (Supabase auth + session), `database_service` (orchestrator), `local_db_service` (SQLCipher encrypted SQLite, v5 schema, FK on), `sync_service` (bi-directional REST sync), `sync_worker` (Workmanager callback, 15 min), `whatsapp_service`, `pdf_service`, `notification_service` (local + FCM), `profile_service`, `localization_service`, `theme_service`, `device_contacts_service` |
+| `lib/core/services/database/` | SQLite extension mixins: customer, measurement, order, user, others |
+| `lib/core/theme/` | `app_theme.dart` (Masterji Dark/Light), `design_tokens.dart` (48 dp min touch target, status hues) |
+| `lib/core/widgets/` | NeoCard, PrimaryButton, CustomAppBar, VoiceTextField, SyncIndicator, StateViews, RecordPaymentSheet, WizardProgress, AppSkeleton |
+| `lib/core/localization/` | `AppLocalizations` + generated en/gu/hi classes (183 keys per language) |
+| `lib/features/auth/` | Login, Signup, RoleSelection, VerifyEmailSheet |
+| `lib/features/dashboard/` | MainNavigationContainer, DashboardScreen, MetricCard, DrawerMenu, ActionCard, LineChartPainter |
+| `lib/features/orders/` | 5-step create_order wizard (step1 garment, step2 customer, step3 measurements, step4 material, step5 details) + OrderList, OrderDetails, CustomerList, CustomerDetails, InvoiceDetails, Deliveries |
+| `lib/features/khata/` | KhataScreen, IncomeList, ExpensesList, UdharList (pending balances + WhatsApp reminder) |
+| `lib/features/shop/` | ShopHub, ShopSetup, ShopSettings, Karigars, KarigarDetails, Inventory, InventoryDetails |
+| `lib/features/repairs/` | RepairDashboard |
+| `lib/features/profile/` | ProfileScreen (profile/shops/settings/security tabs), SyncStatusScreen |
+| `lib/features/notifications/` | NotificationsScreen |
+| `lib/features/onboarding/` | Splash, LanguageSelection, OnboardingCarousel |
+| `test/` | unit_test.dart (theming, phone, env, currency, user role, WhatsApp, theme service), widget_test.dart (NeoCard, SyncIndicator, CreateRepairTicketSheet, dashboard graph isolation, login/signup flows, khata, notifications, language switching) |
 
-## 3. End-to-End Validation Layer
+## Data flows
 
-Data validity is enforced across three distinct tiers:
+### Order creation
+1. Client POSTs `/api/orders` with `customerName`, `apparelType`/items, `deliveryDate`, `price`, `aster` fields, idempotency key.
+2. `validationMiddleware.validateOrderCreateRequest` + `tableValidators.js` `orders` rules validate.
+3. `createOrderService` creates the order with auto-ID `ORD-XXXXXXXX`, snapshots customer measurements into `order.measurementsSnapshot`, creates ledger/payment records.
+4. If `needsAster` and status enters an `ASTAR_DEDUCT_STATUSES` stage, aster quantity is deducted from active inventory; cancelling restores it.
+5. Role-based serialization (`serializeOrderForRole`) strips internal costs/margins/staff assignments for non-owner views; partner-tailor view shows agreed outsourced cost, due date one day earlier, stripped customer address/transactions.
 
-```mermaid
-sequenceDiagram
-    participant User as User / Client UI
-    participant Frontend as Frontend Validator (formValidators.js)
-    participant Middleware as Request Validator (validationMiddleware.js)
-    participant Model as Schema Validator (tableValidators.js)
-    participant DB as Supabase PostgreSQL
+### Payment recording
+1. POST `/api/orders/:id/payments`. Payments are never updated directly.
+2. Each payment creates an immutable `Transaction`; `syncPaymentFromTransactions()` recalculates `totalPaid`, `balanceAmount`, and status (`Pending`/`Partial`/`Paid`).
 
-    User->>Frontend: Enters input (Email, Phone, Measurements, Price)
-    Note over Frontend: Client-side validation: format, bounds, ReDoS-safe patterns
-    Frontend->>Middleware: HTTP POST/PUT (JSON body)
-    Note over Middleware: Request sanitization, schema check, boundary limits
-    alt Validation Failure
-        Middleware-->>Frontend: 400 Bad Request with field errors
-    else Validation Success
-        Middleware->>Model: Execute save / update
-        Note over Model: Deep entity schema validation before DB write
-        Model->>DB: Persist document
-        DB-->>Model: Success
-        Model-->>Middleware: Persisted record
-        Middleware-->>Frontend: 200/201 Success Response
-    end
-```
+### Udhar (pending balances)
+`GET /api/customers/pending-balances` aggregates outstanding balances across unpaid/partial orders grouped by customer; formats WhatsApp reminder links.
 
-### Tier 1: Client-Side Form Validation (`stitchcraft-frontend/src/utils/formValidators.js`)
-- Instant feedback before form submission.
-- Enforces RFC 5321 length limits (`<= 254` characters) and linear-time regexes for emails.
-- Validates Indian and international phone numbers (10 to 15 digits), required fields, positive currency values, and numeric measurement bounds.
+### Offline / sync (mobile)
+1. Writes go to local encrypted SQLite first; a `sync_mutations` queue tracks pending creates/updates/deletes.
+2. `SyncService` pushes pending creates, sends authenticated DELETE for local deletions, pulls remote changes without auto-deleting local records, and surfaces malformed responses.
+3. `SyncWorker` registers one authenticated, connected periodic task every 15 minutes; failed tasks return failure for platform retry.
+4. `SyncStatusScreen` shows offline queues, last sync timestamps, failed mutation details, and a manual "Sync Now" trigger.
 
-### Tier 2: Route & Request Validation Middleware (`stitchcraft-backend/middleware/validationMiddleware.js`)
-- Intercepts requests before reaching controllers.
-- Validates request body structure, allowed enums (`status`, `itemType`, `specialization`), numeric ranges, and date formats.
-- Prevents malformed or malicious payloads from triggering unexpected server exceptions.
+## Security architecture
 
-### Tier 3: Database & Schema Validation (`stitchcraft-backend/utils/tableValidators.js`)
-- Runs within `SupabaseModel` lifecycle hooks before insert/update across 13 entity tables.
-- Validates required fields, data types, and relational constraints across all models.
+- **Tenant isolation**: every operational collection filtered on `shopId` (`req.user.shopId`); `protect` middleware enforces; `X-Shop-Id` header validated against ownership/membership.
+- **Role-based access**: `owner` (`*`), `manager`, `staff`, `karigar`/`tailor` permission matrix in `config/permissions.js`; enforced via `authorize`, `requirePermission`, `requireAnyPermission`. Owner-only: deletions, shop export/delete, staff role assignment/removal.
+- **Two-tier validation**: request middleware + `tableValidators.js` schema rules at the model layer.
+- **ReDoS protection**: bounded, deterministic non-backtracking regexes; input length bounds before matching (email ≤254).
+- **Rate limiting**: multi-tier (API/auth/upload/destructive/public invoice) via `express-rate-limit`; destructive limiter applied to all DELETE routes.
+- **Secrets**: `SUPABASE_SERVICE_ROLE_KEY` server-only, validated to be a service-role key (`sb_secret_` prefix or JWT `role === service_role`); anon keys cannot write `app_records`. Per-request `createAuthClient` never persists sessions; `accessToken` override on the server client prevents user sessions overriding the service-role header.
+- **CORS**: strict origin whitelist; 403 on disallowed origins; no-origin (mobile/curl) permitted; localhost only in non-production.
+- **Public invoices**: `GET /api/orders/public/:token` uses opaque `shareToken`/`shareTokenHash`, enforces revocation + 30-day expiry (HTTP 410), strips wholesale costs, profit margins, karigar assignments, internal notes; 60/15m rate limit.
+- **Storage**: private buckets `profile-images`, `maap-images` (10 MB, MIME-restricted); signed URLs via `/api/upload`.
+- **Graceful shutdown**: SIGTERM/SIGINT with 10s force-exit fallback.
+- **Firebase Admin** (optional): FCM push dispatch; gracefully handles unconfigured credentials.
 
----
+## Trust boundaries
 
-## 4. Security Architecture
-
-### Security Headers
-- Protected via `helmet` with custom cross-origin resource policies for media access.
-
-### Multi-Tier Rate Limiting (`express-rate-limit`)
-- **API Limiter**: 300 requests / 15 minutes per IP across all `/api` routes.
-- **Auth & Password Recovery Limiter**: 10 requests / 15 minutes per IP on `/api/auth/login`, `/api/auth/register`, `/api/auth/verify`, `/api/auth/forgot-password`, and `/api/auth/reset-password`.
-- **Upload Limiter**: 30 requests / 15 minutes per IP on `/api/upload/*`.
-- **Destructive Actions Limiter**: 10 requests / 15 minutes per IP on sensitive operations (account deletion, database exports/imports, password updates, and **all HTTP `DELETE` requests** across `/api`).
-
-### Role-Based Authorization (`authorize`)
-- Strict multi-role checking (`owner`, `manager`, `karigar`, `staff`).
-- Destructive operations (account deletion, database wiping, expense deletion, shop deletion) and administrative staff delegation strictly require the `owner` role.
-- Managers are permitted day-to-day workshop coordination (orders, customers, inventory, khata, viewing staff) without access to destructive or owner-only settings.
-
-### Public Receipt & Tokenized Invoice Sanitization
-- Public client invoices accessible via `/api/orders/public/:token` (or order ID fallback) strictly sanitize all internal workshop data before rendering.
-- Strips internal profit margins, wholesale fabric costs, assigned karigar IDs, and internal audit notes.
-- Generates dynamic UPI payment QR codes using the shop's configured `upiId` (VPA) for instant client settlement.
-- Expired or revoked share tokens cleanly display an invalid/expired state without leaking information.
-
-### Password Recovery Security
-- Implements secure, time-bounded crypto reset tokens with automatic invalidation upon successful reset.
-- Rate-limited to prevent brute-force attacks, with server-side validation enforcing a minimum of 6 characters and strict email format checks.
-
-### ReDoS & Injection Hardening
-- All regular expressions in backend middleware and frontend validators are bounded and linear (deterministic, non-backtracking).
-- Zero open alerts in GitHub CodeQL across code scanning, Dependabot, and secret scanning.
-
-### Token Security & Sensitive Data Handling
-- Supabase Auth tokens are managed through managed session lifecycles without exposing raw credentials in client storage.
-- Local mobile SQLite databases are encrypted at rest using AES via `sqflite_sqlcipher`.
-
----
-
-## 5. Key Business & Data Patterns
-
-### Immutable Payment Ledger
-Payments are **never updated directly**.
-- Every payment or refund produces an immutable `Transaction` record.
-- `syncPaymentFromTransactions()` aggregates all transactions to calculate `paidAmount`, `balanceAmount`, and payment `status` (`Pending`, `Partial`, `Paid`).
-
-### Udhar & Pending Balances Aggregation
-- Outstanding customer balances are computed on demand across all unpaid or partially paid orders via `/api/customers/pending-balances`.
-- Generates pre-formatted WhatsApp payment reminder messages containing customer name, shop details, total due, and payment prompts for one-tap dispatch.
-
-### Shop Branding & Invoice Customization
-- Shop owners can configure custom invoice prefixes (e.g., `INV`, `SC`), GSTIN identification numbers, shop logo URLs, and UPI IDs (VPAs).
-- Invoices dynamically compute invoice numbers using the configured prefix and render the shop logo and UPI QR code.
-
-### Measurement Snapshotting
-- When creating an order, the customer's current measurements are snapshotted into `order.measurementsSnapshot`.
-- Future customer measurement changes do not retroactively alter completed or in-progress orders.
-
-### Inventory & Lining (Aster) Deductions
-- When an order transitions into active workshop stages defined by `ASTAR_DEDUCT_STATUSES` (`['Stitching', 'Checking', 'Ready', 'Delivered']`), required astar/fabric quantities are deducted from active inventory records.
-- Cancelling an order automatically restores the deducted inventory quantity.
-
-### Offline-First Mobile Architecture & Sync Monitor
-- Mobile app persists data locally in an encrypted SQLite database (`LocalDatabaseService` using `sqflite_sqlcipher`).
-- Mobile screens perform direct reads and writes to local SQLite, ensuring zero UI latency and offline operation.
-- `SyncWorker` powered by `workmanager` runs background synchronization every 15 minutes via `SyncService().syncAll()` to reconcile customers, orders, expenses, and inventory with the REST API.
-- `SyncStatusScreen` provides visibility into the offline queue (pending orders, customers, inventory), last sync timestamps, and a manual "Sync Now" trigger with retry logic.
-
-### Customer WhatsApp Integration
-- `WhatsAppService` generates direct WhatsApp messaging links (`https://wa.me/`) with pre-composed order updates for booking, trial ready, delivery notices, and pending balance (udhar) reminders.
-
-### Full Tri-Lingual Internationalization (i18n)
-- Native localization in **English (`en`)**, **Gujarati (`gu`)**, and **Hindi (`hi`)**.
-- **Web Frontend**: Managed via `LanguageContext` and `translations.js` with 558 synchronized translation keys loaded from locale JSONs. Real-time language switching in the top bar.
-- **Mobile App**: Managed via Flutter ARB files (`app_en.arb`, `app_gu.arb`, `app_hi.arb`) and synchronized `AppLocalizations` delegates with 183 translation keys across all 3 languages.
-
----
-
-## 6. Testing & Quality Assurance
-
-StitchCraft maintains automated test suites across all three modules:
-
-### Backend (`node --test`) — 150 Automated Tests Across 55 Suites
-- **`financial_integrity.test.js`**: Payment idempotency, duplicate transaction prevention, immutable refund records, and credit delivery checks.
-- **`idempotency_and_inventory.test.js`**: Order and customer idempotency keys, single-fire aster stock deduction/restoration, Indian currency formatting, and inventory adjustments.
-- **`ledger_and_expenses.test.js`**: Khata financial summaries, running cash book balance, and category reporting.
-- **`order_lifecycle.test.js`**: Order creation math, aster deductions, status progressions, note appending, and payment transitions.
-- **`pending_balances.test.js`**: Udhar calculation math across orders and pre-filled WhatsApp reminder generation.
-- **`public_invoice_hardening.test.js`**: Opaque share token validation, payload sanitization (phone/address/cost stripping), 410 on revoked/expired links, and rate limiting.
-- **`security_and_scoping.test.js`**: Role authorization, rate-limiting handlers, ReDoS bounds, public receipt sanitization, partner outsource privacy, notification dispatch fallbacks, and identifier validation.
-- **`shop_isolation.test.js`**: Cross-tenant data isolation, identifier leakage prevention, and multi-shop boundary controls.
-- **`staff_management.test.js`**: Multi-role authorization policies, owner vs manager privileges, role updates, and member unlinking.
-
-### Frontend (`node --test`) — 18 Automated Tests Across 11 Suites
-- **`form_validators.test.js`**: Form validation rules, regex edge cases, required fields, and boundary checks.
-- **`formatters.test.js`**: Currency (₹ INR) and date formatting helpers.
-
-### Mobile (`flutter test`)
-- **`unit_test.dart`**: App theme, color palettes, and configuration unit tests.
-- **`widget_test.dart`**: Widget interaction and UI component rendering tests.
-
----
-
-## 7. Deployment Architecture
-
-| Service | Hosting Platform | Config File | Notes |
-|---|---|---|---|
-| Backend API | Render Web Service | `render.yaml` | Node.js 22, connects to Supabase via service role |
-| Web Dashboard | Vercel | `vercel.json` | Vite SPA build command and `dist` output configuration |
-| Database & Storage | Supabase | `supabase/migrations/` | PostgreSQL with relational tables & signed storage |
-| Mobile App | Android / iOS | `pubspec.yaml` | Release APK / AppBundle |
+- Backend trusts only the Supabase service-role key for DB writes; end-user tokens are verified but never used as the DB authorization header.
+- Mobile/backend boundary: backend URLs must be HTTPS in release builds (enforced by `AppEnv.validate`); HTTP allowed only for local development.
+- Client-side (web/mobile) never sees `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`, or `POSTGRES_*` vars.

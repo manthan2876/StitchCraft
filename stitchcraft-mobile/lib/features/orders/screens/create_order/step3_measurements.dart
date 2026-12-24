@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/widgets/voice_text_field.dart';
+import 'package:stitchcraft/core/widgets/wizard_progress.dart';
 
 class MeasurementInputScreen extends StatefulWidget {
   const MeasurementInputScreen({super.key});
@@ -85,7 +86,11 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Order draft state was missing. Start again from Step 1.')),
+            const SnackBar(
+              content: Text(
+                'Order draft state was missing. Start again from Step 1.',
+              ),
+            ),
           );
           Navigator.pushReplacementNamed(context, '/create_order_step1');
         });
@@ -247,7 +252,7 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
     return normalizedField;
   }
 
-  void _onNext() {
+  Future<void> _onNext() async {
     if (_wizardData == null) return;
 
     if (_isBodyMeasurement) {
@@ -310,11 +315,19 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
 
     // Autosave draft (UX-04)
     try {
-      SharedPreferences.getInstance().then((prefs) {
-        prefs.setString('draft_order_wizard', json.encode(_wizardData));
-      });
-    } catch (_) {}
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('draft_order_wizard', json.encode(_wizardData));
+      await prefs.remove('draft_order_customer');
+    } catch (e, stackTrace) {
+      developer.log(
+        'Could not save the order draft: $e',
+        name: 'MeasurementInputScreen',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
 
+    if (!mounted) return;
     Navigator.pushNamed(context, '/create_order_step4', arguments: _wizardData);
   }
 
@@ -333,7 +346,10 @@ class _MeasurementInputScreenState extends State<MeasurementInputScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(title: Text('New order · 3 of 5 · $garmentTitle')),
+      appBar: AppBar(
+        title: Text('New order · 3 of 5 · $garmentTitle'),
+        bottom: const WizardProgress(currentStep: 3),
+      ),
       body: Column(
         children: [
           // Mode and unit controls

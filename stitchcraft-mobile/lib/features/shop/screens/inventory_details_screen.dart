@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
+import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:http/http.dart' as http;
 import 'dart:developer' as developer;
@@ -59,7 +61,10 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
       developer.log("Error loading inventory item: $e");
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     } finally {
@@ -72,38 +77,36 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
     final itemId = _item!['_id'] ?? _item!['id'];
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
-    final theme = Theme.of(context);
 
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: theme.cardTheme.color,
+        backgroundColor: Theme.of(context).cardTheme.color,
         title: Text(
           'Delete Material',
           style: TextStyle(
-            color: theme.colorScheme.onSurface,
+            color: Theme.of(context).colorScheme.onSurface,
             fontWeight: FontWeight.bold,
           ),
         ),
         content: Text(
           'Are you sure you want to permanently delete this item from your stock?',
           style: TextStyle(
-            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
+            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-              ),
-            ),
+            child: const Text('Cancel'),
           ),
-          TextButton(
+          ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete', style: TextStyle(color: AppTheme.alertRed, fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.alertRed,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Delete'),
           ),
         ],
       ),
@@ -146,26 +149,26 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
     String selectedCategory = _item!['itemType'] ?? 'Fabric';
     if (!_categories.contains(selectedCategory)) selectedCategory = 'Other';
     final qtyController = TextEditingController(text: _item!['quantity']?.toString());
+    final unitController = TextEditingController(text: _item!['unit'] ?? 'meters');
     final costController = TextEditingController(text: _item!['costPerUnit']?.toString());
     final limitController = TextEditingController(text: _item!['minQuantity']?.toString());
-    final unitController = TextEditingController(text: _item!['unit'] ?? 'meters');
 
     final updated = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       backgroundColor: theme.scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.card)),
       ),
       builder: (ctx) {
         return StatefulBuilder(
           builder: (modalCtx, setModalState) {
             return Padding(
               padding: EdgeInsets.fromLTRB(
-                20,
-                20,
-                20,
-                MediaQuery.of(modalCtx).viewInsets.bottom + 20,
+                AppSpacing.medium,
+                AppSpacing.medium,
+                AppSpacing.medium,
+                MediaQuery.of(modalCtx).viewInsets.bottom + AppSpacing.medium,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -181,6 +184,7 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
                         ),
                       ),
                       IconButton(
+                        tooltip: 'Close',
                         icon: const Icon(Icons.close),
                         onPressed: () => Navigator.pop(modalCtx, false),
                       ),
@@ -261,18 +265,13 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
                     children: [
                       TextButton(
                         onPressed: () => Navigator.pop(modalCtx, false),
-                        child: Text(
-                          'Cancel',
-                          style: TextStyle(
-                            color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                          ),
-                        ),
+                        child: const Text('Cancel'),
                       ),
                       const SizedBox(width: 12),
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.brandPurple,
-                          foregroundColor: Colors.white,
+                          backgroundColor: theme.colorScheme.primary,
+                          foregroundColor: theme.colorScheme.onPrimary,
                         ),
                         onPressed: () async {
                           final name = nameController.text.trim();
@@ -336,12 +335,20 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: Text(title),
+      appBar: CustomAppBar(
+        title: title,
         actions: _item != null
             ? [
-                IconButton(icon: const Icon(Icons.edit_outlined), onPressed: _editItem),
-                IconButton(icon: const Icon(Icons.delete_outline, color: AppTheme.alertRed), onPressed: _deleteItem),
+                IconButton(
+                  tooltip: 'Edit',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: _editItem,
+                ),
+                IconButton(
+                  tooltip: 'Delete',
+                  icon: const Icon(Icons.delete_outline, color: AppTheme.alertRed),
+                  onPressed: _deleteItem,
+                ),
               ]
             : null,
       ),
@@ -359,7 +366,6 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Inventory specs NeoCard
                       NeoCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,13 +382,13 @@ class _InventoryDetailsScreenState extends State<InventoryDetailsScreen> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: (isLowStock ? AppTheme.alertRed : AppTheme.trustGreen).withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(12),
+                                    color: (isLowStock ? AppTheme.late : AppTheme.done).withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(AppRadii.control),
                                   ),
                                   child: Text(
                                     isLowStock ? 'LOW STOCK' : 'IN STOCK',
                                     style: TextStyle(
-                                      color: isLowStock ? AppTheme.alertRed : AppTheme.trustGreen,
+                                      color: isLowStock ? AppTheme.late : AppTheme.done,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
                                     ),

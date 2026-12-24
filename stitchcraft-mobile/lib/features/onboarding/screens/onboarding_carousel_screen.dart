@@ -36,7 +36,7 @@ class _OnboardingCarouselScreenState extends State<OnboardingCarouselScreen> {
                   child: Text(
                     context.loc.onboarding_skip,
                     style: TextStyle(
-                      color: AppTheme.darkGrey,
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -67,7 +67,7 @@ class _OnboardingCarouselScreenState extends State<OnboardingCarouselScreen> {
                 borderRadius: BorderRadius.circular(4),
                 child: LinearProgressIndicator(
                   value: (_currentPage + 1) / _pageCount,
-                  backgroundColor: AppTheme.lightGrey,
+                          color: AppTheme.late.withValues(alpha: 0.2),
                   valueColor: const AlwaysStoppedAnimation<Color>(
                     AppTheme.brandPurple,
                   ),
@@ -160,7 +160,7 @@ class _OnboardingCarouselScreenState extends State<OnboardingCarouselScreen> {
                 ),
               ],
             ),
-            child: Icon(iconData, size: 80, color: AppTheme.brandPurple),
+            child: Icon(iconData, size: 80, color: AppTheme.late),
           ),
           const SizedBox(height: 40),
           Text(
@@ -176,7 +176,7 @@ class _OnboardingCarouselScreenState extends State<OnboardingCarouselScreen> {
             copy.$2,
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium?.copyWith(
-              color: AppTheme.darkGrey,
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
             ),
           ),
           const SizedBox(height: 20),

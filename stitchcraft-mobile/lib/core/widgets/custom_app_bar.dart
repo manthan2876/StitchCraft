@@ -12,6 +12,8 @@ class CustomAppBar extends StatefulWidget implements PreferredSizeWidget {
   final List<Widget>? actions;
   final bool automaticallyImplyLeading;
   final Widget? leading;
+  final double? toolbarHeight;
+  final int maxTitleLines;
 
   const CustomAppBar({
     super.key,
@@ -22,14 +24,17 @@ class CustomAppBar extends StatefulWidget implements PreferredSizeWidget {
     this.actions,
     this.automaticallyImplyLeading = true,
     this.leading,
+    this.toolbarHeight,
+    this.maxTitleLines = 1,
   });
 
   @override
   State<CustomAppBar> createState() => _CustomAppBarState();
 
   @override
-  Size get preferredSize =>
-      Size.fromHeight(kToolbarHeight + (bottom?.preferredSize.height ?? 0.0));
+  Size get preferredSize => Size.fromHeight(
+    (toolbarHeight ?? kToolbarHeight) + (bottom?.preferredSize.height ?? 0.0),
+  );
 }
 
 class _CustomAppBarState extends State<CustomAppBar> {
@@ -47,15 +52,25 @@ class _CustomAppBarState extends State<CustomAppBar> {
   }
 
   Future<void> _loadAppBarData() async {
-    // 1. Fetch Sync Status
-    final status = await _syncService.getSyncStatus();
-    // 2. Fetch User Profile
-    final profile = await _profileService.fetchProfile();
     final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic>? profile;
+    Map<String, dynamic>? status;
+
+    try {
+      status = await _syncService.getSyncStatus();
+    } catch (_) {
+      status = const {'pendingCount': 0};
+    }
+
+    try {
+      profile = await _profileService.fetchProfile();
+    } catch (_) {
+      profile = null;
+    }
 
     if (mounted) {
       setState(() {
-        _pendingSyncCount = status['pendingCount'] ?? 0;
+        _pendingSyncCount = (status?['pendingCount'] as num?)?.toInt() ?? 0;
         if (profile != null) {
           _avatarUrl = profile['avatar'] as String?;
           final name = profile['name'] as String? ?? 'Masterji Ramesh';
@@ -64,8 +79,12 @@ class _CustomAppBarState extends State<CustomAppBar> {
               .map((n) => n.isNotEmpty ? n[0] : '')
               .join('')
               .toUpperCase();
-        } else {
+        }
+
+        if (_avatarUrl == null || _avatarUrl!.isEmpty) {
           _avatarUrl = prefs.getString('userAvatar');
+        }
+        if (_initials.isEmpty) {
           final name = prefs.getString('userName') ?? 'Masterji';
           _initials = name.isNotEmpty ? name[0].toUpperCase() : 'M';
         }
@@ -110,10 +129,19 @@ class _CustomAppBarState extends State<CustomAppBar> {
   @override
   Widget build(BuildContext context) {
     return AppBar(
-      title: Text(widget.title),
+      toolbarHeight: widget.toolbarHeight,
+      title: Text(
+        widget.title,
+        maxLines: widget.maxTitleLines,
+        softWrap: true,
+        overflow: widget.maxTitleLines > 1
+            ? TextOverflow.visible
+            : TextOverflow.ellipsis,
+      ),
       bottom: widget.bottom,
       automaticallyImplyLeading: widget.automaticallyImplyLeading,
-      leading: widget.leading ??
+      leading:
+          widget.leading ??
           (widget.showDrawerButton
               ? IconButton(
                   icon: const Icon(Icons.menu),

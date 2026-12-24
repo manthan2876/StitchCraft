@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
+import 'package:stitchcraft/core/widgets/wizard_progress.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:http/http.dart' as http;
@@ -42,18 +43,27 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
         backgroundColor: theme.cardTheme.color,
         title: Text(
           'Select Fabric Photo Source',
-          style: TextStyle(color: theme.colorScheme.onSurface, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            color: theme.colorScheme.onSurface,
+            fontWeight: FontWeight.bold,
+          ),
         ),
         actions: [
           TextButton.icon(
             onPressed: () => Navigator.pop(context, ImageSource.camera),
             icon: const Icon(Icons.camera_alt, color: AppTheme.brandPurple),
-            label: Text('Camera', style: TextStyle(color: theme.colorScheme.onSurface)),
+            label: Text(
+              'Camera',
+              style: TextStyle(color: theme.colorScheme.onSurface),
+            ),
           ),
           TextButton.icon(
             onPressed: () => Navigator.pop(context, ImageSource.gallery),
             icon: const Icon(Icons.photo_library, color: AppTheme.brandPurple),
-            label: Text('Gallery', style: TextStyle(color: theme.colorScheme.onSurface)),
+            label: Text(
+              'Gallery',
+              style: TextStyle(color: theme.colorScheme.onSurface),
+            ),
           ),
         ],
       ),
@@ -84,7 +94,11 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Order draft state was missing. Start again from Step 1.')),
+            const SnackBar(
+              content: Text(
+                'Order draft state was missing. Start again from Step 1.',
+              ),
+            ),
           );
           Navigator.pushReplacementNamed(context, '/create_order_step1');
         });
@@ -99,20 +113,24 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
       try {
         final token = await _authService.getToken();
         if (token != null) {
-          final response = await http.get(
-            Uri.parse('${AuthService.baseUrl}/inventory'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          ).timeout(const Duration(seconds: 8));
+          final response = await http
+              .get(
+                Uri.parse('${AuthService.baseUrl}/inventory'),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+              )
+              .timeout(const Duration(seconds: 8));
 
           if (response.statusCode == 200) {
             items = json.decode(response.body) as List;
           }
         }
       } catch (e) {
-        developer.log("Remote lining inventory unavailable; trying local SQLite: $e");
+        developer.log(
+          "Remote lining inventory unavailable; trying local SQLite: $e",
+        );
       }
 
       if (items.isEmpty) {
@@ -125,8 +143,12 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
 
       bool isLiningOrFabric(dynamic item) {
         if (item is! Map) return false;
-        final type = (item['itemType'] ?? item['category'] ?? '').toString().toLowerCase();
-        final name = (item['itemName'] ?? item['name'] ?? '').toString().toLowerCase();
+        final type = (item['itemType'] ?? item['category'] ?? '')
+            .toString()
+            .toLowerCase();
+        final name = (item['itemName'] ?? item['name'] ?? '')
+            .toString()
+            .toLowerCase();
         final desc = (item['description'] ?? '').toString().toLowerCase();
         return type.contains('lining') ||
             type.contains('fabric') ||
@@ -194,7 +216,20 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(title: const Text('New order · 4 of 5 · Material')),
+      appBar: AppBar(
+        title: const Text('New order · 4 of 5 · Material'),
+        bottom: const WizardProgress(currentStep: 4),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: PrimaryButton(
+            text: 'Next: Confirm Details',
+            onPressed: _onNext,
+          ),
+        ),
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -342,12 +377,19 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
                             padding: const EdgeInsets.symmetric(vertical: 8),
                             child: Row(
                               children: [
-                                const Icon(Icons.info_outline, size: 16, color: AppTheme.safetyOrange),
+                                const Icon(
+                                  Icons.info_outline,
+                                  size: 16,
+                                  color: AppTheme.safetyOrange,
+                                ),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     'No lining materials found in stock.',
-                                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 13),
+                                    style: TextStyle(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                 ),
                                 TextButton(
@@ -358,7 +400,8 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
                             ),
                           )
                         : DropdownButtonFormField<Map<String, dynamic>>(
-                            dropdownColor: theme.cardTheme.color ?? AppTheme.darkCard,
+                            dropdownColor:
+                                theme.cardTheme.color ?? AppTheme.darkCard,
                             isExpanded: true,
                             decoration: const InputDecoration(
                               labelText: 'Select Lining Stock',
@@ -367,14 +410,19 @@ class _MaterialSelectionScreenState extends State<MaterialSelectionScreen> {
                             value: _selectedLiningItem,
                             items: _inventoryItems.map((item) {
                               final mapItem = item as Map<String, dynamic>;
-                              final name = mapItem['itemName'] ?? mapItem['name'] ?? 'Material';
+                              final name =
+                                  mapItem['itemName'] ??
+                                  mapItem['name'] ??
+                                  'Material';
                               final qty = mapItem['quantity'] ?? 0;
                               final unit = mapItem['unit'] ?? 'm';
                               return DropdownMenuItem(
                                 value: mapItem,
                                 child: Text(
                                   '$name (Stock: $qty $unit)',
-                                  style: TextStyle(color: theme.colorScheme.onSurface),
+                                  style: TextStyle(
+                                    color: theme.colorScheme.onSurface,
+                                  ),
                                   overflow: TextOverflow.ellipsis,
                                   maxLines: 1,
                                 ),

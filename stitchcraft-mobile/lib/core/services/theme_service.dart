@@ -6,11 +6,13 @@ class ThemeService {
   factory ThemeService() => _instance;
   ThemeService._internal();
 
-  final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+  final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier<ThemeMode>(
+    ThemeMode.light,
+  );
 
   Future<void> loadTheme() async {
     final prefs = await SharedPreferences.getInstance();
-    final String mode = prefs.getString('themeMode') ?? 'dark';
+    final String mode = prefs.getString('themeMode') ?? 'light';
     if (mode == 'light') {
       themeNotifier.value = ThemeMode.light;
     } else if (mode == 'dark') {

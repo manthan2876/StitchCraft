@@ -48,3 +48,6 @@ stitchcraft-mobile/android/local.properties
 stitchcraft-mobile/android/key.properties
 *.keystore
 *.jks
+
+# kilo ai editor specific files
+.kilo/*

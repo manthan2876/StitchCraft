@@ -51,7 +51,7 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen> {
                     const Icon(
                       Icons.verified_user_outlined,
                       size: 72,
-                      color: AppTheme.brandPurple,
+                      color: AppTheme.late,
                     ),
                     const SizedBox(height: 24),
                     Text(

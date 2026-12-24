@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -22,20 +23,26 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProviderStateMixin {
+class _ProfileScreenState extends State<ProfileScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
   final _authService = AuthService();
   final _profileService = ProfileService();
-  
+
   Map<String, dynamic>? _userProfile;
   List<dynamic> _shops = [];
   bool _isLoading = false;
   bool _isSaving = false;
-  
+  String? _profileLoadError;
+  Timer? _profileLoadTimeout;
+  Completer<List<dynamic>>? _profileLoadCompleter;
+
   final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _currentPasswordController = TextEditingController();
+  final TextEditingController _currentPasswordController =
+      TextEditingController();
   final TextEditingController _newPasswordController = TextEditingController();
-  final TextEditingController _confirmPasswordController = TextEditingController();
+  final TextEditingController _confirmPasswordController =
+      TextEditingController();
 
   @override
   void initState() {
@@ -46,6 +53,11 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
   @override
   void dispose() {
+    _profileLoadTimeout?.cancel();
+    final pendingLoad = _profileLoadCompleter;
+    if (pendingLoad != null && !pendingLoad.isCompleted) {
+      pendingLoad.completeError(StateError('Profile screen closed.'));
+    }
     _tabController.dispose();
     _nameController.dispose();
     _currentPasswordController.dispose();
@@ -56,15 +68,46 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
   Future<void> _loadProfile() async {
     if (!mounted) return;
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _profileLoadError = null;
+    });
     try {
-      final profile = await _profileService.fetchProfile();
-      final shops = await _profileService.fetchShops();
+      const timeout = Duration(seconds: 12);
+      final completer = Completer<List<dynamic>>();
+      _profileLoadCompleter = completer;
+      unawaited(
+        Future.wait<dynamic>([
+          _profileService.fetchProfile(),
+          _profileService.fetchShops(),
+        ]).then<void>(
+          (results) {
+            if (!completer.isCompleted) completer.complete(results);
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (!completer.isCompleted) {
+              completer.completeError(error, stackTrace);
+            }
+          },
+        ),
+      );
+      _profileLoadTimeout = Timer(timeout, () {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            TimeoutException('Profile data took too long to load.', timeout),
+          );
+        }
+      });
+      final results = await completer.future;
+      final profile = results[0] as Map<String, dynamic>?;
+      final shops = results[1] as List<dynamic>;
       if (!mounted) return;
       if (profile != null) {
         final prefs = await SharedPreferences.getInstance();
-        if (profile['name'] != null) await prefs.setString('userName', profile['name']);
-        if (profile['role'] != null) await prefs.setString('userRole', profile['role']);
+        if (profile['name'] != null)
+          await prefs.setString('userName', profile['name']);
+        if (profile['role'] != null)
+          await prefs.setString('userRole', profile['role']);
         if (profile['avatar'] != null) {
           await prefs.setString('userAvatar', profile['avatar']);
         } else {
@@ -78,9 +121,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             orElse: () => null,
           );
           if (activeShop != null) {
-            if (activeShop['shopName'] != null) await prefs.setString('shopName', activeShop['shopName']);
-            if (activeShop['upiId'] != null) await prefs.setString('shopUpi', activeShop['upiId']);
-            if (activeShop['gstin'] != null) await prefs.setString('shopGstin', activeShop['gstin']);
+            if (activeShop['shopName'] != null)
+              await prefs.setString('shopName', activeShop['shopName']);
+            if (activeShop['upiId'] != null)
+              await prefs.setString('shopUpi', activeShop['upiId']);
+            if (activeShop['gstin'] != null)
+              await prefs.setString('shopGstin', activeShop['gstin']);
           }
         }
 
@@ -91,13 +137,24 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       }
       setState(() {
         _shops = shops;
+        if (profile == null) {
+          _profileLoadError =
+              'Could not load your profile. Check your connection and try again.';
+        }
       });
     } catch (e) {
       developer.log("Error loading profile: $e");
-    } finally {
       if (mounted) {
-        setState(() => _isLoading = false);
+        setState(
+          () => _profileLoadError =
+              'Could not load your profile or shops. ${e.toString()}',
+        );
       }
+    } finally {
+      _profileLoadTimeout?.cancel();
+      _profileLoadTimeout = null;
+      _profileLoadCompleter = null;
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -105,18 +162,24 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     final picker = ImagePicker();
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: AppTheme.darkCard,
+      backgroundColor: Theme.of(context).cardColor,
       builder: (context) => SafeArea(
         child: Wrap(
           children: [
             ListTile(
               leading: const Icon(Icons.photo_library, color: Colors.white),
-              title: const Text('Gallery', style: TextStyle(color: Colors.white)),
+              title: const Text(
+                'Gallery',
+                style: TextStyle(color: Colors.white),
+              ),
               onTap: () => Navigator.pop(context, ImageSource.gallery),
             ),
             ListTile(
               leading: const Icon(Icons.camera_alt, color: Colors.white),
-              title: const Text('Camera', style: TextStyle(color: Colors.white)),
+              title: const Text(
+                'Camera',
+                style: TextStyle(color: Colors.white),
+              ),
               onTap: () => Navigator.pop(context, ImageSource.camera),
             ),
           ],
@@ -143,20 +206,29 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       final extension = pickedFile.name.split('.').last;
       final fileName = '${userId}_$timestamp.$extension';
 
-      final uploadedName = await _profileService.uploadProfilePhoto(bytes, fileName);
+      final uploadedName = await _profileService.uploadProfilePhoto(
+        bytes,
+        fileName,
+      );
       if (uploadedName != null) {
         await _profileService.updateProfile(avatar: uploadedName);
         await _loadProfile();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Profile photo updated successfully!'), backgroundColor: AppTheme.trustGreen),
+             const SnackBar(
+               content: Text('Profile photo updated successfully!'),
+               backgroundColor: AppTheme.done,
+            ),
           );
         }
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to upload photo: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Failed to upload photo: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     } finally {
@@ -170,19 +242,27 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     if (!mounted) return;
     setState(() => _isSaving = true);
     try {
-      final updated = await _profileService.updateProfile(name: _nameController.text.trim());
+      final updated = await _profileService.updateProfile(
+        name: _nameController.text.trim(),
+      );
       if (updated != null) {
         _loadProfile();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Profile Updated Successfully!'), backgroundColor: AppTheme.trustGreen),
+            const SnackBar(
+              content: Text('Profile Updated Successfully!'),
+              backgroundColor: AppTheme.trustGreen,
+            ),
           );
         }
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     } finally {
@@ -196,7 +276,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     if (!mounted) return;
     if (_newPasswordController.text != _confirmPasswordController.text) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('New password and confirm password do not match'), backgroundColor: AppTheme.alertRed),
+        const SnackBar(
+          content: Text('New password and confirm password do not match'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       return;
     }
@@ -221,16 +304,24 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
         _confirmPasswordController.clear();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Password Changed Successfully!'), backgroundColor: AppTheme.trustGreen),
+            const SnackBar(
+              content: Text('Password Changed Successfully!'),
+              backgroundColor: AppTheme.trustGreen,
+            ),
           );
         }
       } else {
-        throw Exception(json.decode(response.body)['message'] ?? 'Password update failed');
+        throw Exception(
+          json.decode(response.body)['message'] ?? 'Password update failed',
+        );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Error: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     } finally {
@@ -244,9 +335,15 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.darkCard,
-        title: const Text('Logout', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: const Text('Are you sure you want to logout?', style: TextStyle(color: AppTheme.darkGrey)),
+        backgroundColor: Theme.of(context).cardColor,
+        title: const Text(
+          'Logout',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
+content: Text(
+          'Are you sure you want to logout?',
+          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -254,7 +351,13 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Logout', style: TextStyle(color: AppTheme.alertRed, fontWeight: FontWeight.bold)),
+            child: const Text(
+              'Logout',
+              style: TextStyle(
+                color: AppTheme.alertRed,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
@@ -270,7 +373,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Logout failed: $e'), backgroundColor: AppTheme.alertRed),
+          SnackBar(
+            content: Text('Logout failed: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
         );
       }
     }
@@ -278,17 +384,31 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
   Future<void> _downloadData() async {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Triggered data download check. Backup file generated.'), backgroundColor: AppTheme.trustGreen),
+      const SnackBar(
+        content: Text('Triggered data download check. Backup file generated.'),
+        backgroundColor: AppTheme.trustGreen,
+      ),
     );
   }
 
   Future<void> _deleteAccount() async {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Account deletion request queued. 14-day recovery window active.'), backgroundColor: AppTheme.alertRed),
+      const SnackBar(
+        content: Text(
+          'Account deletion request queued. 14-day recovery window active.',
+        ),
+        backgroundColor: AppTheme.alertRed,
+      ),
     );
   }
 
-  Future<void> _addShop(String name, String phone, String address, String upiId, String gstin) async {
+  Future<void> _addShop(
+    String name,
+    String phone,
+    String address,
+    String upiId,
+    String gstin,
+  ) async {
     setState(() => _isLoading = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -310,7 +430,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Shop registered successfully'), backgroundColor: AppTheme.trustGreen),
+          const SnackBar(
+            content: Text('Shop registered successfully'),
+            backgroundColor: AppTheme.trustGreen,
+          ),
         );
         _loadProfile();
       } else {
@@ -318,7 +441,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Error: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       if (mounted) {
         setState(() => _isLoading = false);
@@ -326,7 +452,14 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     }
   }
 
-  Future<void> _editShop(String id, String name, String phone, String address, String upiId, String gstin) async {
+  Future<void> _editShop(
+    String id,
+    String name,
+    String phone,
+    String address,
+    String upiId,
+    String gstin,
+  ) async {
     setState(() => _isLoading = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -348,7 +481,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
       if (response.statusCode == 200) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Shop updated successfully'), backgroundColor: AppTheme.trustGreen),
+          const SnackBar(
+            content: Text('Shop updated successfully'),
+            backgroundColor: AppTheme.trustGreen,
+          ),
         );
         _loadProfile();
       } else {
@@ -356,7 +492,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Error: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       if (mounted) {
         setState(() => _isLoading = false);
@@ -369,7 +508,12 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
     if (!isOwner) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Permission denied: Only the shop owner can delete a shop.'), backgroundColor: AppTheme.alertRed),
+        const SnackBar(
+          content: Text(
+            'Permission denied: Only the shop owner can delete a shop.',
+          ),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       return;
     }
@@ -379,11 +523,19 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Shop?'),
-        content: const Text('Are you sure you want to delete this shop? All linked data will be removed.'),
+        content: const Text(
+          'Are you sure you want to delete this shop? All linked data will be removed.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.alertRed, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.alertRed,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
@@ -407,7 +559,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
 
       if (response.statusCode == 200) {
         messenger.showSnackBar(
-          const SnackBar(content: Text('Shop deleted successfully'), backgroundColor: AppTheme.trustGreen),
+          const SnackBar(
+            content: Text('Shop deleted successfully'),
+            backgroundColor: AppTheme.trustGreen,
+          ),
         );
         _loadProfile();
       } else {
@@ -415,7 +570,10 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       }
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Error: $e'), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Error: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
       if (mounted) {
         setState(() => _isLoading = false);
@@ -455,9 +613,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
             : null,
         bottom: TabBar(
           controller: _tabController,
-          labelColor: Colors.white,
-          indicatorColor: AppTheme.brandPurple,
-          unselectedLabelColor: AppTheme.darkGrey,
+          labelColor: theme.colorScheme.primary,
+          indicatorColor: theme.colorScheme.primary,
+          unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
           isScrollable: true,
           tabs: [
             Tab(text: context.loc.profile),
@@ -469,6 +627,40 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
+          : _profileLoadError != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.person_off_outlined,
+                      size: 48,
+                      color: AppTheme.alertRed,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(_profileLoadError!, textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _loadProfile,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Try again'),
+                    ),
+                    if (_profileLoadError!.contains('(HTTP 401)')) ...[
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: () => Navigator.of(
+                          context,
+                        ).pushNamedAndRemoveUntil('/login', (route) => false),
+                        icon: const Icon(Icons.login),
+                        label: const Text('Sign in again'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            )
           : Column(
               children: [
                 // Profile Hero Header Block
@@ -483,14 +675,24 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           children: [
                             CircleAvatar(
                               radius: 40,
-                              backgroundColor: AppTheme.brandPurple,
-                              backgroundImage: avatarUrl != null && avatarUrl.isNotEmpty
+                              backgroundColor: theme.colorScheme.primary,
+                              backgroundImage:
+                                  avatarUrl != null && avatarUrl.isNotEmpty
                                   ? NetworkImage(avatarUrl)
                                   : null,
                               child: avatarUrl == null || avatarUrl.isEmpty
                                   ? Text(
-                                      initials.substring(0, initials.length > 2 ? 2 : initials.length),
-                                      style: const TextStyle(fontSize: 28, color: Colors.white, fontWeight: FontWeight.bold),
+                                      initials.substring(
+                                        0,
+                                        initials.length > 2
+                                            ? 2
+                                            : initials.length,
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 28,
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     )
                                   : null,
                             ),
@@ -499,11 +701,15 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                               right: 0,
                               child: Container(
                                 padding: const EdgeInsets.all(4),
-                                decoration: const BoxDecoration(
-                                  color: AppTheme.brandPurple,
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary,
                                   shape: BoxShape.circle,
                                 ),
-                                child: const Icon(Icons.edit, size: 16, color: Colors.white),
+                                child: const Icon(
+                                  Icons.edit,
+                                  size: 16,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
                           ],
@@ -516,22 +722,35 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                           children: [
                             Text(
                               _userProfile?['name'] ?? 'Masterji Ramesh',
-                              style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                             Text(
-                              _userProfile?['role']?.toString().toUpperCase() ?? 'OWNER',
-                              style: const TextStyle(color: AppTheme.brandPurple, fontWeight: FontWeight.bold, fontSize: 13),
+                              _userProfile?['role']?.toString().toUpperCase() ??
+                                  'OWNER',
+                              style: TextStyle(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
                             ),
                             Text(
                               _userProfile?['email'] ?? '',
-                              style: const TextStyle(color: AppTheme.darkGrey, fontSize: 13),
+                              style: TextStyle(
+                                color: theme.colorScheme.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
                             ),
                           ],
                         ),
                       ),
                       // Logout button at end of row
                       IconButton(
-                        icon: const Icon(Icons.logout_rounded, color: AppTheme.alertRed),
+                        icon: const Icon(
+                          Icons.logout_rounded,
+                          color: AppTheme.alertRed,
+                        ),
                         tooltip: 'Logout',
                         onPressed: _logout,
                       ),
@@ -545,7 +764,9 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                       ProfileTab(
                         nameController: _nameController,
                         email: _userProfile?['email'] ?? '',
-                        role: _userProfile?['role']?.toString().toUpperCase() ?? 'OWNER',
+                        role:
+                            _userProfile?['role']?.toString().toUpperCase() ??
+                            'OWNER',
                         isSaving: _isSaving,
                         onSave: _updateProfile,
                       ),
@@ -553,8 +774,18 @@ class _ProfileScreenState extends State<ProfileScreen> with SingleTickerProvider
                         shops: _shops,
                         activeShopId: _userProfile?['shopId'] as String?,
                         onSwitchShop: (shopId) async {
-                          await _profileService.switchShop(shopId);
-                          _loadProfile();
+                          try {
+                            await _profileService.switchShop(shopId);
+                            await _loadProfile();
+                          } catch (e) {
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Could not switch shops: $e'),
+                                backgroundColor: AppTheme.alertRed,
+                              ),
+                            );
+                          }
                         },
                         onAddShop: _addShop,
                         onEditShop: _editShop,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 
 class LoadingView extends StatelessWidget {
   final String? message;
@@ -7,17 +8,15 @@ class LoadingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const CircularProgressIndicator(color: AppTheme.brandPurple),
+          CircularProgressIndicator(color: theme.colorScheme.onSurfaceVariant),
           if (message != null) ...[
-            const SizedBox(height: 16),
-            Text(
-              message!,
-              style: const TextStyle(color: AppTheme.darkGrey, fontSize: 14),
-            ),
+            const SizedBox(height: AppSpacing.medium),
+            Text(message!, style: theme.textTheme.bodySmall),
           ],
         ],
       ),
@@ -46,19 +45,24 @@ class EmptyStateView extends StatelessWidget {
     final theme = Theme.of(context);
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24.0),
+        padding: const EdgeInsets.all(AppSpacing.large),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(AppSpacing.medium),
               decoration: BoxDecoration(
-                color: AppTheme.brandPurple.withValues(alpha: 0.1),
+                color: theme.colorScheme.surface,
+                border: Border.all(color: theme.colorScheme.outline),
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: 48, color: AppTheme.brandPurple),
+              child: Icon(
+                icon,
+                size: AppSizes.iconLarge,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: AppSpacing.medium),
             Text(
               title,
               textAlign: TextAlign.center,
@@ -67,23 +71,18 @@ class EmptyStateView extends StatelessWidget {
               ),
             ),
             if (subtitle != null) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: AppSpacing.small),
               Text(
                 subtitle!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: AppTheme.darkGrey, fontSize: 14),
+                style: theme.textTheme.bodySmall,
               ),
             ],
             if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: 20),
+              const SizedBox(height: AppSpacing.medium),
               ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.brandPurple,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                ),
                 onPressed: onAction,
-                icon: const Icon(Icons.add, size: 18),
+                icon: const Icon(Icons.add, size: AppSizes.iconMedium),
                 label: Text(actionLabel!),
               ),
             ],
@@ -98,34 +97,32 @@ class ErrorStateView extends StatelessWidget {
   final String message;
   final VoidCallback? onRetry;
 
-  const ErrorStateView({
-    super.key,
-    required this.message,
-    this.onRetry,
-  });
+  const ErrorStateView({super.key, required this.message, this.onRetry});
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24.0),
+        padding: const EdgeInsets.all(AppSpacing.large),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.error_outline, size: 48, color: AppTheme.alertRed),
-            const SizedBox(height: 16),
-            const Text(
-              'Something went wrong',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            const Icon(
+              Icons.error_outline,
+              size: AppSizes.iconLarge,
+              color: AppColors.late,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.medium),
+            Text('Something went wrong', style: theme.textTheme.titleSmall),
+            const SizedBox(height: AppSpacing.small),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: AppTheme.darkGrey, fontSize: 14),
+              style: theme.textTheme.bodySmall,
             ),
             if (onRetry != null) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: AppSpacing.medium),
               OutlinedButton.icon(
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh),
@@ -143,42 +140,49 @@ class OfflineBanner extends StatelessWidget {
   final int pendingCount;
   final VoidCallback? onSyncNow;
 
-  const OfflineBanner({
-    super.key,
-    this.pendingCount = 0,
-    this.onSyncNow,
-  });
+  const OfflineBanner({super.key, this.pendingCount = 0, this.onSyncNow});
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: AppTheme.warmAmber,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.medium,
+        vertical: AppSpacing.small,
+      ),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        border: Border.symmetric(
+          horizontal: BorderSide(color: AppColors.pending),
+        ),
+      ),
       child: Row(
         children: [
-          const Icon(Icons.cloud_off, color: Colors.white, size: 20),
-          const SizedBox(width: 8),
+          const Icon(
+            Icons.cloud_off,
+            color: AppColors.pending,
+            size: AppSizes.iconSmall,
+          ),
+          const SizedBox(width: AppSpacing.small),
           Expanded(
             child: Text(
               pendingCount > 0
                   ? 'Offline Mode: $pendingCount changes waiting to sync'
                   : 'Offline Mode: Changes saved locally',
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ),
           if (onSyncNow != null)
             TextButton(
               onPressed: onSyncNow,
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white,
-                visualDensity: VisualDensity.compact,
+              child: const Text(
+                'Sync',
+                style: TextStyle(fontWeight: FontWeight.w600),
               ),
-              child: const Text('Sync', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
         ],
       ),
@@ -199,16 +203,17 @@ class PendingChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Semantics(
       label: 'Local record: $label',
       child: Container(
         padding: EdgeInsets.symmetric(
-          horizontal: compact ? 6 : 10,
-          vertical: compact ? 2 : 4,
+          horizontal: compact ? AppSpacing.small : AppSpacing.medium,
+          vertical: compact ? AppSpacing.xSmall : AppSpacing.small,
         ),
         decoration: BoxDecoration(
           color: AppTheme.pending.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadii.pill),
           border: Border.all(
             color: AppTheme.pending.withValues(alpha: 0.35),
             width: 1,
@@ -219,16 +224,16 @@ class PendingChip extends StatelessWidget {
           children: [
             const Icon(
               Icons.phone_android,
-              size: 13,
-              color: AppTheme.pending,
+              size: AppSizes.iconSmall,
+              color: AppColors.pending,
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: AppSpacing.xSmall),
             Text(
               label,
               style: TextStyle(
-                fontSize: compact ? 10.5 : 12,
+                fontSize: compact ? 12 : 14,
                 fontWeight: FontWeight.w600,
-                color: AppTheme.pending,
+                color: theme.colorScheme.onSurface,
               ),
             ),
           ],
@@ -243,80 +248,92 @@ class StatusBadge extends StatelessWidget {
   final String status;
   final bool compact;
 
-  const StatusBadge({
-    super.key,
-    required this.status,
-    this.compact = false,
-  });
+  const StatusBadge({super.key, required this.status, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
     final s = status.trim();
+    final theme = Theme.of(context);
     IconData icon;
-    Color color;
+    Color markerColor;
 
     switch (s.toLowerCase()) {
+      case 'late':
+        icon = Icons.warning_amber_rounded;
+        markerColor = AppColors.late;
+        break;
       case 'incoming':
         icon = Icons.inbox_rounded;
-        color = const Color(0xFF2563EB);
+        markerColor = theme.colorScheme.onSurfaceVariant;
         break;
       case 'measuring':
         icon = Icons.straighten_rounded;
-        color = const Color(0xFF4F46E5);
+        markerColor = theme.colorScheme.onSurfaceVariant;
         break;
       case 'cutting':
         icon = Icons.content_cut_rounded;
-        color = const Color(0xFFD97706);
+        markerColor = theme.colorScheme.onSurfaceVariant;
         break;
       case 'stitching':
         icon = Icons.style_rounded;
-        color = AppTheme.brandPurple;
+        markerColor = theme.colorScheme.onSurfaceVariant;
         break;
       case 'checking':
         icon = Icons.fact_check_rounded;
-        color = const Color(0xFF0D9488);
+        markerColor = theme.colorScheme.onSurfaceVariant;
         break;
       case 'ready':
         icon = Icons.check_circle_outline_rounded;
-        color = const Color(0xFF16A34A);
+        markerColor = theme.colorScheme.onSurfaceVariant;
         break;
       case 'delivered':
         icon = Icons.task_alt_rounded;
-        color = AppTheme.trustGreen;
+        markerColor = AppColors.done;
+        break;
+      case 'pending':
+        icon = Icons.pending_outlined;
+        markerColor = AppColors.pending;
         break;
       case 'cancelled':
         icon = Icons.cancel_outlined;
-        color = AppTheme.alertRed;
+        markerColor = theme.colorScheme.onSurfaceVariant;
         break;
       default:
         icon = Icons.circle_outlined;
-        color = AppTheme.darkGrey;
+        markerColor = theme.colorScheme.onSurfaceVariant;
     }
 
     return Semantics(
       label: 'Status: $s',
       child: Container(
         padding: EdgeInsets.symmetric(
-          horizontal: compact ? 8 : 12,
-          vertical: compact ? 3 : 6,
+          horizontal: AppSpacing.small,
+          vertical: AppSpacing.xSmall,
         ),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: color.withValues(alpha: 0.4), width: 1),
+          color: markerColor.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(AppRadii.pill),
+          border: Border.all(color: markerColor.withValues(alpha: 0.35)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: compact ? 13 : 15, color: color),
-            const SizedBox(width: 5),
+            Icon(
+              icon,
+              size: compact ? 16 : AppSizes.iconMedium,
+              color: markerColor,
+            ),
+            const SizedBox(width: AppSpacing.xSmall),
             Text(
               s,
-              style: TextStyle(
-                color: color,
-                fontSize: compact ? 11 : 13,
-                fontWeight: FontWeight.bold,
-              ),
+              style:
+                  (compact
+                          ? theme.textTheme.labelSmall
+                          : theme.textTheme.bodySmall)
+                      ?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                        fontWeight: FontWeight.w500,
+                      ),
             ),
           ],
         ),
@@ -344,26 +361,31 @@ class PrimaryNextAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return SizedBox(
       height: AppTheme.primaryButtonHeight,
       width: double.infinity,
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
-          backgroundColor: backgroundColor ?? AppTheme.primaryAction,
-          foregroundColor: Colors.white,
+          backgroundColor: backgroundColor ?? theme.colorScheme.primary,
+          foregroundColor: theme.colorScheme.onPrimary,
           disabledBackgroundColor: AppTheme.disabledColor,
-          elevation: 2,
+          elevation: 0,
+          minimumSize: const Size(
+            AppSizes.minTouchTarget,
+            AppSizes.minTouchTarget,
+          ),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(AppRadii.control),
           ),
         ),
         onPressed: isLoading ? null : onPressed,
         child: isLoading
-            ? const SizedBox(
-                width: 24,
-                height: 24,
+            ? SizedBox(
+                width: AppSizes.iconMedium,
+                height: AppSizes.iconMedium,
                 child: CircularProgressIndicator(
-                  color: Colors.white,
+                  color: theme.colorScheme.onPrimary,
                   strokeWidth: 2.5,
                 ),
               )
@@ -372,12 +394,12 @@ class PrimaryNextAction extends StatelessWidget {
                 children: [
                   if (icon != null) ...[
                     Icon(icon, size: 22),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: AppSpacing.small),
                   ],
                   Text(
                     label,
                     style: const TextStyle(
-                      fontSize: 15,
+                      fontSize: 16,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.2,
                     ),
@@ -406,7 +428,10 @@ class SectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.medium,
+        vertical: AppSpacing.small,
+      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -423,14 +448,8 @@ class SectionHeader extends StatelessWidget {
                   ),
                 ),
                 if (subtitle != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.darkGrey,
-                    ),
-                  ),
+                  const SizedBox(height: AppSpacing.xSmall),
+                  Text(subtitle!, style: theme.textTheme.labelSmall),
                 ],
               ],
             ),
@@ -461,11 +480,17 @@ class ConfirmDangerDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+      ),
       title: Row(
         children: [
-          const Icon(Icons.warning_amber_rounded, color: AppTheme.alertRed, size: 28),
-          const SizedBox(width: 10),
+          const Icon(
+            Icons.warning_amber_rounded,
+            color: AppColors.late,
+            size: AppSizes.iconMedium,
+          ),
+          const SizedBox(width: AppSpacing.small),
           Expanded(
             child: Text(
               title,
@@ -476,30 +501,39 @@ class ConfirmDangerDialog extends StatelessWidget {
           ),
         ],
       ),
-      content: Text(
-        message,
-        style: const TextStyle(fontSize: 14, height: 1.4),
+      content: Text(message, style: theme.textTheme.bodyMedium),
+      actionsPadding: const EdgeInsets.fromLTRB(
+        AppSpacing.medium,
+        0,
+        AppSpacing.medium,
+        AppSpacing.medium,
       ),
-      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w600)),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(fontWeight: FontWeight.w500),
+          ),
         ),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
             backgroundColor: AppTheme.alertRed,
             foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppRadii.control),
+            ),
           ),
           onPressed: () {
             Navigator.pop(context);
             onConfirm();
           },
-          child: Text(confirmLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+          child: Text(
+            confirmLabel,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
         ),
       ],
     );
   }
 }
-

@@ -180,11 +180,11 @@ class _KhataScreenState extends State<KhataScreen>
       appBar: CustomAppBar(
         title: context.loc.khata_ledger,
         automaticallyImplyLeading: !widget.isTab,
-        bottom: TabBar(
+          bottom: TabBar(
           controller: _tabController,
           labelColor: theme.colorScheme.primary,
-          indicatorColor: AppTheme.brandPurple,
-          unselectedLabelColor: AppTheme.darkGrey,
+          indicatorColor: theme.colorScheme.primary,
+          unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
           tabs: [
             Tab(text: context.loc.udhar_ledger),
             Tab(text: context.loc.income),
@@ -208,7 +208,7 @@ class _KhataScreenState extends State<KhataScreen>
                 ? FloatingActionButton(
                     heroTag: 'add_expense_fab',
                     onPressed: _showAddExpenseModal,
-                    backgroundColor: AppTheme.brandPurple,
+                    backgroundColor: theme.colorScheme.primary,
                     tooltip: 'Add Expense',
                     child: const Icon(Icons.add, color: Colors.white),
                   )

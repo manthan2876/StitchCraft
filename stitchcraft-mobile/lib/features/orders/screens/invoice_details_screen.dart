@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/config/app_env.dart';
-import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
+import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
+import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:http/http.dart' as http;
@@ -88,7 +90,6 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
       developer.log("Remote invoice fetch note: $e; attempting local offline resolution");
     }
 
-    // Local SQLite fallback
     try {
       final localDb = LocalDatabaseService();
       final localOrder = await localDb.getRecordById('orders', orderId);
@@ -179,7 +180,6 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
       }
     }
 
-    // Check sub-items in multi-item orders
     if (order['items'] is List) {
       for (final it in (order['items'] as List)) {
         if (it is Map && (it['needsAster'] == true || it['astar_required'] == 1)) {
@@ -386,19 +386,37 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: Text(title),
+      appBar: CustomAppBar(
+        title: title,
+        actions: _order != null
+            ? [
+                IconButton(
+                  tooltip: 'Download PDF',
+                  icon: const Icon(Icons.download),
+                  onPressed: _downloadInvoicePdf,
+                ),
+                IconButton(
+                  tooltip: 'Share PDF',
+                  icon: const Icon(Icons.picture_as_pdf),
+                  onPressed: _sendInvoicePdf,
+                ),
+              ]
+            : null,
       ),
       body: _isLoading && _order == null
           ? const Center(child: CircularProgressIndicator())
           : _order == null
-              ? const Center(child: Text('Failed to load invoice', style: TextStyle(color: Colors.white)))
+              ? Center(
+                  child: Text(
+                    'Failed to load invoice',
+                    style: TextStyle(color: theme.colorScheme.onSurface),
+                  ),
+                )
               : SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Client / Shop details NeoCard
                       NeoCard(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -443,14 +461,14 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: (isPaid ? AppTheme.trustGreen : AppTheme.safetyOrange)
+                                    color: (isPaid ? AppTheme.done : AppTheme.late)
                                         .withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(12),
+                                    borderRadius: BorderRadius.circular(AppRadii.control),
                                   ),
                                   child: Text(
                                     isPaid ? 'PAID' : 'DUE',
                                     style: TextStyle(
-                                      color: isPaid ? AppTheme.trustGreen : AppTheme.safetyOrange,
+                                      color: isPaid ? AppTheme.done : AppTheme.late,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
                                     ),
@@ -473,7 +491,6 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      // Bill Items & Inventory Breakdown
                       Text(
                         'Invoice Items & Inventory Charges',
                         style: TextStyle(
@@ -487,17 +504,16 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // 1. Stitching Service Item
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Container(
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
-                                    color: AppTheme.brandPurple.withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(8),
+                                    color: theme.colorScheme.primary.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(AppRadii.control),
                                   ),
-                                  child: const Icon(Icons.content_cut, size: 18, color: AppTheme.brandPurple),
+                                  child: const Icon(Icons.content_cut, size: 18, color: AppTheme.late),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
@@ -528,7 +544,6 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                               ],
                             ),
 
-                            // 2. Inventory Material Additions (if any)
                             if (inventoryCharges.isNotEmpty) ...[
                               const Divider(height: 20),
                               Text(
@@ -545,10 +560,10 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                                 margin: const EdgeInsets.only(bottom: 8),
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.brandPurple.withValues(alpha: 0.08),
-                                  borderRadius: BorderRadius.circular(10),
+                                  color: theme.colorScheme.primary.withValues(alpha: 0.08),
+                                  borderRadius: BorderRadius.circular(AppRadii.control),
                                   border: Border.all(
-                                    color: AppTheme.brandPurple.withValues(alpha: 0.25),
+                                    color: theme.colorScheme.primary.withValues(alpha: 0.25),
                                   ),
                                 ),
                                 child: Row(
@@ -556,10 +571,10 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                                     Container(
                                       padding: const EdgeInsets.all(6),
                                       decoration: BoxDecoration(
-                                        color: AppTheme.brandPurple.withValues(alpha: 0.2),
+                                        color: theme.colorScheme.primary.withValues(alpha: 0.2),
                                         shape: BoxShape.circle,
                                       ),
-                                      child: const Icon(Icons.inventory_2, size: 16, color: AppTheme.brandPurple),
+                                      child: const Icon(Icons.inventory_2, size: 16, color: AppTheme.late),
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
@@ -580,7 +595,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                                               Container(
                                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                                 decoration: BoxDecoration(
-                                                  color: AppTheme.trustGreen.withValues(alpha: 0.15),
+                                                  color: AppTheme.done.withValues(alpha: 0.15),
                                                   borderRadius: BorderRadius.circular(6),
                                                 ),
                                                 child: const Text(
@@ -588,7 +603,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                                                   style: TextStyle(
                                                     fontSize: 10,
                                                     fontWeight: FontWeight.bold,
-                                                    color: AppTheme.trustGreen,
+                                                    color: AppTheme.done,
                                                   ),
                                                 ),
                                               ),
@@ -607,7 +622,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                                       '+${CurrencyUtils.formatINR(inv.totalCharge)}',
                                       style: const TextStyle(
                                         fontWeight: FontWeight.bold,
-                                        color: AppTheme.trustGreen,
+                                        color: AppTheme.done,
                                         fontSize: 14,
                                       ),
                                     ),
@@ -620,7 +635,6 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                       ),
                       const SizedBox(height: 20),
 
-                      // Cost totals NeoCard
                       Text(
                         context.loc.total_charges,
                         style: TextStyle(
@@ -659,14 +673,12 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      // Direct UPI Payment Card
                       _buildUpiPaymentCard(
                         theme,
                         balance,
                       ),
                       const SizedBox(height: 16),
 
-                      // WhatsApp actions
                       Text('Communication Actions', style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface, fontSize: 16)),
                       const SizedBox(height: 8),
                       Row(
@@ -674,7 +686,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                           Expanded(
                             child: ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF25D366), // WhatsApp color
+                                backgroundColor: const Color(0xFF25D366),
                                 foregroundColor: Colors.white,
                                 padding: const EdgeInsets.symmetric(vertical: 14),
                               ),
@@ -700,7 +712,6 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                       ),
                       const SizedBox(height: 16),
 
-                      // PDF Actions
                       Text('PDF Actions', style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface, fontSize: 16)),
                       const SizedBox(height: 8),
                       Row(
@@ -721,8 +732,8 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                           Expanded(
                             child: ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.brandPurple,
-                                foregroundColor: Colors.white,
+                                backgroundColor: theme.colorScheme.primary,
+                                foregroundColor: theme.colorScheme.onPrimary,
                                 padding: const EdgeInsets.symmetric(vertical: 14),
                               ),
                               onPressed: _sendInvoicePdf,
@@ -769,7 +780,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                     qrUrl,
                     fit: BoxFit.contain,
                     errorBuilder: (ctx, err, stack) => const Center(
-                      child: Icon(Icons.qr_code_2, color: Colors.black87, size: 48),
+                      child: Icon(Icons.qr_code_2, color: AppTheme.darkGrey, size: 48),
                     ),
                   ),
                 ),
@@ -792,7 +803,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
                     Text(
                       'UPI ID: $effectiveUpi',
                       style: const TextStyle(
-                        color: AppTheme.trustGreen,
+                        color: AppTheme.done,
                         fontWeight: FontWeight.bold,
                         fontSize: 11,
                         fontFamily: 'monospace',
@@ -808,7 +819,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
             width: double.infinity,
             child: ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.trustGreen,
+                backgroundColor: AppTheme.done,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 12),
               ),

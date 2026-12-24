@@ -1,6 +1,13 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/services/sync_service.dart';
+import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
+import 'package:stitchcraft/core/widgets/neo_card.dart';
+import 'package:stitchcraft/core/widgets/state_views.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 
 class SyncStatusScreen extends StatefulWidget {
@@ -15,6 +22,7 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
 
   bool _isLoading = true;
   bool _isSyncing = false;
+  bool _isOnline = false;
   String _syncProgressMessage = '';
   int _totalPending = 0;
   int _conflictCount = 0;
@@ -31,9 +39,6 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
   DateTime? _lastSyncTime;
   String? _syncError;
 
-  bool get _hasUnresolved =>
-      _totalPending > 0 || _failedRecords.isNotEmpty || _conflictCount > 0;
-
   @override
   void initState() {
     super.initState();
@@ -43,6 +48,7 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
   Future<void> _loadSyncDetails() async {
     setState(() => _isLoading = true);
     final data = await _syncService.getDetailedSyncBreakdown();
+    final isOnline = await _checkConnectivity();
     if (!mounted) return;
 
     setState(() {
@@ -55,8 +61,22 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
         data['failedRecords'] as List? ?? [],
       );
       _lastSyncTime = data['lastSyncTime'] as DateTime?;
+      _isOnline = isOnline;
       _isLoading = false;
     });
+  }
+
+  Future<bool> _checkConnectivity() async {
+    try {
+      final lookup = await InternetAddress.lookup(
+        'google.com',
+      ).timeout(const Duration(seconds: 2));
+      return lookup.isNotEmpty && lookup.first.rawAddress.isNotEmpty;
+    } on SocketException {
+      return false;
+    } on TimeoutException {
+      return false;
+    }
   }
 
   Future<void> _handleManualSync() async {
@@ -83,7 +103,7 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(context.loc.sync_success),
-            backgroundColor: AppTheme.trustGreen,
+            backgroundColor: AppTheme.done,
           ),
         );
       }
@@ -127,26 +147,81 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
     }
   }
 
+  String _statusKey(BuildContext context) {
+    if (_syncError != null || _failedRecords.isNotEmpty || _conflictCount > 0) {
+      return 'error';
+    }
+    if (!_isOnline) {
+      return 'offline';
+    }
+    if (_totalPending > 0 || _lastSyncTime == null) {
+      return 'pending';
+    }
+    return 'synced';
+  }
+
+  Color _statusColor(BuildContext context) {
+    switch (_statusKey(context)) {
+      case 'error':
+        return AppTheme.alertRed;
+      case 'offline':
+        return AppTheme.late;
+      case 'pending':
+        return AppTheme.warmAmber;
+      case 'synced':
+        return AppTheme.done;
+      default:
+        return themePrimary(context);
+    }
+  }
+
+  Color themePrimary(BuildContext context) {
+    return Theme.of(context).colorScheme.primary;
+  }
+
+  String _statusMessage(BuildContext context) {
+    if (_syncError != null) return _syncError!;
+    if (_conflictCount > 0) {
+      return '$_conflictCount sync conflicts need attention';
+    }
+    if (_failedRecords.isNotEmpty) {
+      return '${_failedRecords.length} records require attention';
+    }
+    if (!_isOnline) {
+      return _totalPending > 0
+          ? '$_totalPending changes waiting to sync · Offline'
+          : 'Offline · Reconnect to check sync status';
+    }
+    if (_totalPending > 0) {
+      return '$_totalPending ${context.loc.pending_local_changes}';
+    }
+    if (_lastSyncTime == null) return 'Never synced';
+    return context.loc.all_changes_synced;
+  }
+
+  IconData _statusIcon(BuildContext context) {
+    switch (_statusKey(context)) {
+      case 'error':
+        return Icons.error_outline;
+      case 'offline':
+        return Icons.cloud_off;
+      case 'pending':
+        return Icons.cloud_upload;
+      case 'synced':
+        return Icons.cloud_done;
+      default:
+        return Icons.info_outline;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final statusKey = _statusKey(context);
+    final statusColor = _statusColor(context);
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          context.loc.sync_offline_status,
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: context.loc.refresh_status,
-            onPressed: _isLoading || _isSyncing ? null : _loadSyncDetails,
-          ),
-        ],
-      ),
+      appBar: CustomAppBar(title: context.loc.sync_offline_status),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
@@ -159,70 +234,45 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      color: _hasUnresolved
-                          ? (_failedRecords.isNotEmpty
-                                ? AppTheme.alertRed.withValues(alpha: 0.12)
-                                : AppTheme.safetyOrange.withValues(alpha: 0.12))
-                          : AppTheme.trustGreen.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(20),
+                      color: statusColor.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(AppRadii.card),
                       border: Border.all(
-                        color: _hasUnresolved
-                            ? (_failedRecords.isNotEmpty
-                                  ? AppTheme.alertRed.withValues(alpha: 0.3)
-                                  : AppTheme.safetyOrange.withValues(
-                                      alpha: 0.3,
-                                    ))
-                            : AppTheme.trustGreen.withValues(alpha: 0.3),
+                        color: statusColor.withValues(alpha: 0.3),
                       ),
                     ),
                     child: Column(
                       children: [
                         Icon(
-                          _hasUnresolved
-                              ? (_failedRecords.isNotEmpty
-                                    ? Icons.error_outline
-                                    : Icons.cloud_upload)
-                              : Icons.cloud_done,
+                          _statusIcon(context),
                           size: 48,
-                          color: _hasUnresolved
-                              ? (_failedRecords.isNotEmpty
-                                    ? AppTheme.alertRed
-                                    : AppTheme.safetyOrange)
-                              : AppTheme.trustGreen,
+                          color: statusColor,
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          _syncError != null
-                              ? _syncError!
-                              : _failedRecords.isNotEmpty
-                              ? '${_failedRecords.length} records require attention'
-                              : _totalPending > 0
-                              ? '$_totalPending ${context.loc.pending_local_changes}'
-                              : context.loc.all_changes_synced,
+                          _statusMessage(context),
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: _hasUnresolved
-                                ? (_failedRecords.isNotEmpty
-                                      ? AppTheme.alertRed
-                                      : AppTheme.safetyOrange)
-                                : AppTheme.trustGreen,
+                            color: theme.colorScheme.onSurface,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           '${context.loc.last_sync}: ${_formatLastSync(context, _lastSyncTime)}',
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: AppTheme.darkGrey,
+                            color: theme.colorScheme.onSurfaceVariant,
                           ),
                         ),
                         if (_isSyncing) ...[
                           const SizedBox(height: 16),
-                          const LinearProgressIndicator(),
+                          LinearProgressIndicator(
+                            valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+                          ),
                           const SizedBox(height: 8),
                           Text(
                             _syncProgressMessage,
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontStyle: FontStyle.italic,
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ],
@@ -238,8 +288,11 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                     child: ElevatedButton.icon(
                       onPressed: _isSyncing ? null : _handleManualSync,
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.brandPurple,
-                        foregroundColor: Colors.white,
+                        backgroundColor: statusKey == 'error'
+                            ? AppTheme.alertRed
+                            : theme.colorScheme.primary,
+                        foregroundColor:
+                            statusKey == 'error' ? Colors.white : theme.colorScheme.onPrimary,
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(14),
@@ -325,7 +378,7 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                     const SizedBox(height: 28),
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.error_outline,
                           color: AppTheme.alertRed,
                           size: 20,
@@ -342,14 +395,8 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                     ),
                     const SizedBox(height: 12),
                     ..._failedRecords.map(
-                      (rec) => Card(
+                      (rec) => NeoCard(
                         margin: const EdgeInsets.only(bottom: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(
-                            color: AppTheme.alertRed.withValues(alpha: 0.3),
-                          ),
-                        ),
                         child: ListTile(
                           title: Text(
                             rec['title'] ?? 'Record',
@@ -361,13 +408,9 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                           subtitle: Text(
                             'Table: ${rec['table']} • ID: ${rec['id']}',
                           ),
-                          trailing: Text(
-                            context.loc.failed,
-                            style: const TextStyle(
-                              color: AppTheme.alertRed,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
+                          trailing: StatusBadge(
+                            status: 'failed',
+                            compact: true,
                           ),
                         ),
                       ),
@@ -384,16 +427,21 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
     required String label,
     required int count,
   }) {
+    final hasPending = count > 0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppTheme.lightGrey.withValues(alpha: 0.5)),
+        color: themeCardColor(context),
+        borderRadius: BorderRadius.circular(AppRadii.control),
+        border: Border.all(color: themeBorderColor(context)),
       ),
       child: Row(
         children: [
-          Icon(icon, size: 22, color: AppTheme.brandPurple),
+          Icon(
+            icon,
+            size: 22,
+            color: themePrimary(context),
+          ),
           const SizedBox(width: 14),
           Expanded(
             child: Text(
@@ -404,22 +452,30 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: count > 0
-                  ? AppTheme.safetyOrange.withValues(alpha: 0.15)
-                  : AppTheme.trustGreen.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(12),
+              color: hasPending
+                  ? AppTheme.late.withValues(alpha: 0.15)
+                  : AppTheme.done.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(AppRadii.control),
             ),
             child: Text(
-              count > 0 ? '$count ${context.loc.pending}' : context.loc.synced,
+              hasPending ? '$count ${context.loc.pending}' : context.loc.synced,
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                color: count > 0 ? AppTheme.safetyOrange : AppTheme.trustGreen,
+                color: hasPending ? AppTheme.late : AppTheme.done,
               ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  Color themeCardColor(BuildContext context) {
+    return Theme.of(context).cardColor;
+  }
+
+  Color themeBorderColor(BuildContext context) {
+    return Theme.of(context).dividerColor;
   }
 }

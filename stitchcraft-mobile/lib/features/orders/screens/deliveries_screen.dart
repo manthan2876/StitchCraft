@@ -286,13 +286,13 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  _filterChip('today', context.loc.today),
+                  _filterChip('today', context.loc.today, context),
                   const SizedBox(width: 8),
-                  _filterChip('late', context.loc.late),
+                  _filterChip('late', context.loc.late, context),
                   const SizedBox(width: 8),
-                  _filterChip('unpaid', context.loc.unpaid),
+                  _filterChip('unpaid', context.loc.unpaid, context),
                   const SizedBox(width: 8),
-                  _filterChip('all', 'All Ready'),
+                  _filterChip('all', 'All Ready', context),
                 ],
               ),
             ),
@@ -303,13 +303,23 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
                 : _filteredOrders.isEmpty
                 ? EmptyStateView(
                     icon: Icons.local_shipping_outlined,
-                    title: 'No pending deliveries',
-                    subtitle:
-                        'All orders matching this filter have been processed.',
+                    title: _filter == 'all' ? 'No pending deliveries' : 'No matches for this filter',
+                    subtitle: _filter == 'all'
+                        ? 'All orders matching this filter have been processed.'
+                        : 'Try a different filter to see more deliveries.',
+                    actionLabel: _filter == 'all' ? 'Refresh' : 'Clear filter',
+                    onAction: () {
+                      if (_filter == 'all') {
+                        _loadDeliveries(showLoading: true);
+                      } else {
+                        setState(() => _filter = 'all');
+                        _applyFilter();
+                      }
+                    },
                   )
                 : RefreshIndicator(
                     onRefresh: _loadDeliveries,
-                    color: AppTheme.brandPurple,
+                    color: theme.colorScheme.primary,
                     child: ListView.builder(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -387,8 +397,8 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
                                   Expanded(
                                     child: Text(
                                       'Order #$displayId ${dueStr.isNotEmpty ? '• $dueStr' : ''}',
-                                      style: const TextStyle(
-                                        color: AppTheme.darkGrey,
+                                      style: TextStyle(
+                                        color: theme.colorScheme.onSurfaceVariant,
                                         fontSize: 13,
                                       ),
                                       maxLines: 1,
@@ -403,7 +413,7 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
                                     style: TextStyle(
                                       color: balance > 0
                                           ? AppTheme.alertRed
-                                          : AppTheme.trustGreen,
+                                          : AppTheme.done,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 13,
                                     ),
@@ -434,7 +444,7 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
                                   Expanded(
                                     child: ElevatedButton.icon(
                                       style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppTheme.trustGreen,
+                                        backgroundColor: AppTheme.done,
                                         foregroundColor: Colors.white,
                                         minimumSize: const Size(0, 46),
                                         shape: RoundedRectangleBorder(
@@ -471,8 +481,9 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
     );
   }
 
-  Widget _filterChip(String key, String label) {
+  Widget _filterChip(String key, String label, BuildContext context) {
     final isSelected = _filter == key;
+    final primary = Theme.of(context).colorScheme.primary;
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
@@ -482,9 +493,9 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
           _applyFilter();
         }
       },
-      selectedColor: AppTheme.brandPurple.withValues(alpha: 0.2),
+      selectedColor: primary.withValues(alpha: 0.2),
       labelStyle: TextStyle(
-        color: isSelected ? AppTheme.brandPurple : null,
+        color: isSelected ? primary : null,
         fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
       ),
     );

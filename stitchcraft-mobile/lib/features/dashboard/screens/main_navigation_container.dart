@@ -1,8 +1,7 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
-import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/features/dashboard/screens/dashboard_screen.dart';
 import 'package:stitchcraft/features/orders/screens/order_list_screen.dart';
@@ -66,11 +65,7 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
   @override
   Widget build(BuildContext context) {
     if (_isCheckingAuth) {
-      return const Scaffold(
-        body: Center(
-          child: CircularProgressIndicator(color: AppTheme.brandPurple),
-        ),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final theme = Theme.of(context);
 
@@ -84,7 +79,7 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
       },
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
-        extendBody: true,
+        extendBody: false,
         body: IndexedStack(index: _selectedIndex, children: _screens),
         bottomNavigationBar: _buildBottomNavigationBar(theme),
       ),
@@ -92,51 +87,115 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
   }
 
   Widget _buildBottomNavigationBar(ThemeData theme) {
-    final isDark = theme.brightness == Brightness.dark;
-    final navBg = isDark
-        ? const Color(0xFF1E293B).withValues(alpha: 0.88)
-        : Colors.white.withValues(alpha: 0.95);
-    final borderColor = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : Colors.black.withValues(alpha: 0.08);
-
     return SafeArea(
       top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14.0, 0.0, 14.0, 10.0),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-            child: Container(
-              height: 70,
-              decoration: BoxDecoration(
-                color: navBg,
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: borderColor,
-                  width: 1,
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surface,
+          border: Border(top: BorderSide(color: theme.colorScheme.outline)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.small,
+            vertical: AppSpacing.xSmall,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: _buildNavItem(
+                  0,
+                  Icons.grid_view_outlined,
+                  context.loc.home,
+                  theme,
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: isDark
-                        ? Colors.black.withValues(alpha: 0.35)
-                        : Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
+              ),
+              Expanded(
+                child: _buildNavItem(
+                  1,
+                  Icons.shopping_bag_outlined,
+                  context.loc.orders,
+                  theme,
+                ),
+              ),
+              Expanded(
+                child: _buildNavItem(
+                  2,
+                  Icons.people_outline,
+                  context.loc.customers,
+                  theme,
+                ),
+              ),
+              SizedBox(
+                width: AppSizes.minTouchTarget,
+                child: _buildMiddleActionButton(),
+              ),
+              Expanded(
+                child: _buildNavItem(
+                  3,
+                  Icons.account_balance_wallet_outlined,
+                  context.loc.udhar_ledger,
+                  theme,
+                ),
+              ),
+              Expanded(
+                child: _buildNavItem(
+                  4,
+                  Icons.more_horiz,
+                  context.loc.more,
+                  theme,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavItem(
+    int index,
+    IconData icon,
+    String label,
+    ThemeData theme,
+  ) {
+    final isSelected = _selectedIndex == index;
+    final selectedColor = theme.colorScheme.onSurface;
+    final unselectedColor = theme.colorScheme.onSurfaceVariant;
+
+    return Semantics(
+      label: label,
+      button: true,
+      selected: isSelected,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => setState(() => _selectedIndex = index),
+          borderRadius: BorderRadius.circular(AppRadii.control),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xSmall),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  color: isSelected ? selectedColor : unselectedColor,
+                  size: AppSizes.iconMedium,
+                ),
+                const SizedBox(height: AppSpacing.xSmall),
+                Text(
+                  label,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  softWrap: true,
+                  overflow: TextOverflow.visible,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: isSelected ? selectedColor : unselectedColor,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
                   ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Expanded(child: _buildNavItem(0, Icons.grid_view_rounded, context.loc.home, isDark)),
-                  Expanded(child: _buildNavItem(1, Icons.shopping_bag_rounded, context.loc.orders, isDark)),
-                  Expanded(child: _buildNavItem(2, Icons.people_alt_rounded, context.loc.customers, isDark)),
-                  _buildMiddleActionButton(),
-                  Expanded(child: _buildNavItem(3, Icons.account_balance_wallet_rounded, context.loc.udhar_ledger, isDark)),
-                  Expanded(child: _buildNavItem(4, Icons.more_horiz_rounded, context.loc.more, isDark)),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -144,63 +203,19 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
     );
   }
 
-  Widget _buildNavItem(int index, IconData icon, String label, bool isDark) {
-    final isSelected = _selectedIndex == index;
-    final unselectedColor = isDark ? AppTheme.darkGrey : const Color(0xFF667085);
-
-    return InkWell(
-      onTap: () => setState(() => _selectedIndex = index),
-      borderRadius: BorderRadius.circular(16),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Semantics(
-            label: label,
-            button: true,
-            selected: isSelected,
-            child: Icon(
-              icon,
-              color: isSelected ? AppTheme.brandPurple : unselectedColor,
-              size: 24,
-            ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-              color: isSelected ? AppTheme.brandPurple : unselectedColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildMiddleActionButton() {
-    return Container(
-      height: 52,
-      width: 52,
-      decoration: BoxDecoration(
-        color: AppTheme.brandPurple,
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.brandPurple.withValues(alpha: 0.4),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
+    final colorScheme = Theme.of(context).colorScheme;
+    return Material(
+      color: colorScheme.primary,
+      borderRadius: BorderRadius.circular(AppRadii.control),
       child: IconButton(
         tooltip: 'Create new order',
-        icon: const Icon(Icons.add, color: Colors.white, size: 28),
-        onPressed: () {
-          Navigator.pushNamed(context, '/create_order_customer');
-        },
+        icon: Icon(
+          Icons.add,
+          color: colorScheme.onPrimary,
+          size: AppSizes.iconMedium,
+        ),
+        onPressed: () => Navigator.pushNamed(context, '/create_order_customer'),
       ),
     );
   }
