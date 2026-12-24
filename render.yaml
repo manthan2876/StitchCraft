@@ -8,7 +8,7 @@ services:
         - services/api/**
     buildCommand: npm ci
     startCommand: node src/server.js
-    healthCheckPath: /api/health
+    healthCheckPath: /v1/health
     envVars:
       - key: NODE_ENV
         value: production

@@ -4,7 +4,6 @@ import dotenv from 'dotenv';
 import { pathToFileURL } from 'node:url';
 import connectDB from './config/db.js';
 import corsMiddleware from './config/cors.js';
-import apiRouter from './routes/index.js';
 import v1Router from './routes/v1.js';
 import errorHandler from './middleware/errorMiddleware.js';
 import { apiLimiter } from './middleware/securityMiddleware.js';
@@ -25,17 +24,11 @@ app.use(corsMiddleware);
 const defaultJsonParser = express.json({ limit: '256kb' });
 const importJsonParser = express.json({ limit: '2mb' });
 app.use((req, res, next) => (
-  req.path.startsWith('/api/auth/account/')
+  req.path.startsWith('/v1/auth/account/')
     ? importJsonParser(req, res, next)
     : defaultJsonParser(req, res, next)
 ));
 
-app.use('/api', apiLimiter);
-
-// API Routes
-app.use('/api', apiRouter);
-
-// Versioned API alongside /api until clients have migrated (Phase 10, cutover).
 app.use('/v1', apiLimiter);
 app.use('/v1', v1Router);
 
