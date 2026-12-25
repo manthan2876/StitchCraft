@@ -42,11 +42,10 @@ export const useDashboard = () => {
     recentOrders: [],
     reminders: [],
     dailyStitching: [0, 0, 0, 0, 0, 0, 0],
-    karigarPerformance: [],
     machinePerformance: []
   });
 
-  const [perfTab, setPerfTab] = useState('Karigars');
+  const [perfTab, setPerfTab] = useState('Machines');
   const [loading, setLoading] = useState(true);
   const [activeDayIdx, setActiveDayIdx] = useState(() => {
     const d = new Date().getDay();
@@ -69,21 +68,76 @@ export const useDashboard = () => {
 
   const fetchStats = async () => {
     try {
-      const [todayRes, customersRes, ordersRes, balancesRes] = await Promise.all([
+      const [todayRes, customersRes, ordersRes, balancesRes, garmentsRes] = await Promise.all([
         api.get('/today'),
         api.get('/customers'),
         api.get('/orders'),
         api.get('/balances').catch(() => ({ data: { balances: [] } })),
+        api.get('/garments?limit=200').catch(() => ({ data: { garments: [] } })),
       ]);
       const todayData = unwrapData(todayRes) || {};
       const customersData = unwrapData(customersRes)?.customers || [];
       const ordersData = unwrapData(ordersRes)?.orders || [];
       const balancesData = unwrapData(balancesRes)?.balances || [];
+      const garmentsData = unwrapData(garmentsRes)?.garments || [];
+      const customersById = new Map(customersData.map((c) => [c.id, c]));
+      const garmentsByOrder = new Map();
+      for (const g of garmentsData) {
+        if (!garmentsByOrder.has(g.order_id)) garmentsByOrder.set(g.order_id, []);
+        garmentsByOrder.get(g.order_id).push(g);
+      }
       const balanceByOrder = new Map(balancesData.map((b) => [b.order_id, Number(b.balance_paise || 0)]));
       const totalRevenuePaise = balancesData.reduce((sum, b) => sum + Number(b.paid_paise || 0), 0);
       const recentOrders = ordersData.slice(0, 10).map((o) =>
-        normalizeOrder(o, { balancePaise: balanceByOrder.get(o.id) })
+        normalizeOrder(o, {
+          customer: customersById.get(o.customer_id) || null,
+          garments: garmentsByOrder.get(o.id) || [],
+          balancePaise: balanceByOrder.get(o.id),
+        })
       );
+
+      // Compute Mon-Sun daily order value (in INR) for the current week
+      const dailyStitching = [0, 0, 0, 0, 0, 0, 0];
+      const now = new Date();
+      const dayOfWeek = now.getDay(); // 0=Sun..6=Sat
+      const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + mondayOffset);
+      weekStart.setHours(0, 0, 0, 0);
+      const weekEnd = new Date(weekStart);
+      weekEnd.setDate(weekStart.getDate() + 7);
+
+      for (const order of ordersData) {
+        const rawDate = order.ordered_on || order.created_at;
+        if (!rawDate) continue;
+        const orderDate = new Date(rawDate);
+        if (Number.isNaN(orderDate.getTime())) continue;
+        if (orderDate >= weekStart && orderDate < weekEnd) {
+          const jsDay = orderDate.getDay();
+          const idx = jsDay === 0 ? 6 : jsDay - 1;
+          dailyStitching[idx] += paiseToRupees(order.total_paise);
+        }
+      }
+
+      const formatReminder = (garment, isLate) => {
+        const order = ordersData.find((o) => o.id === garment.order_id);
+        const customer = order ? customersById.get(order.customer_id) : null;
+        const tag = garment.tag_no ? `#${garment.tag_no}` : '';
+        const type = garment.garment_type || 'Garment';
+        const name = customer?.name || 'Customer';
+        const prefix = isLate ? 'Late' : 'Tomorrow';
+        return {
+          _id: garment.id,
+          orderId: garment.order_id,
+          isLate,
+          message: `${prefix}: ${type} ${tag} — ${name}`.replace(/\s+/g, ' ').trim(),
+          createdAt: garment.due_date || garment.updated_at || garment.created_at,
+        };
+      };
+
+      const reminders = [
+        ...(todayData.late || []).map((g) => formatReminder(g, true)),
+        ...(todayData.tomorrow || []).map((g) => formatReminder(g, false)),
+      ];
 
       setStats({
         todayDelivery: (todayData.today || []).length,
@@ -92,9 +146,8 @@ export const useDashboard = () => {
         totalCustomers: customersData.length,
         totalRevenue: paiseToRupees(totalRevenuePaise),
         recentOrders,
-        reminders: [...(todayData.late || []), ...(todayData.tomorrow || [])],
-        dailyStitching: [0, 0, 0, 0, 0, 0, (todayData.today || []).length],
-        karigarPerformance: [],
+        reminders,
+        dailyStitching,
         machinePerformance: [],
       });
     } catch (err) {

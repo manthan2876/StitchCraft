@@ -1,18 +1,21 @@
+import rateLimit from 'express-rate-limit';
 import { Router } from 'express';
 import { attachRequestId } from '../config/apiError.js';
 import { protect } from '../middleware/authMiddleware.js';
 import * as meController from '../controllers/v1/meController.js';
 import * as garmentsController from '../controllers/v1/garmentsController.js';
+import * as garmentCatalogController from '../controllers/v1/garmentCatalogController.js';
 import * as ordersController from '../controllers/v1/ordersController.js';
 import * as paymentsController from '../controllers/v1/paymentsController.js';
 import * as photosController from '../controllers/v1/photosController.js';
 import * as syncController from '../controllers/v1/sync.js';
 import * as customersController from '../controllers/v1/customersController.js';
+import * as measurementsController from '../controllers/v1/measurementsController.js';
 import * as calendarController from '../controllers/v1/calendarController.js';
 import * as shareLinksController from '../controllers/v1/shareLinksController.js';
 import * as accountController from '../controllers/v1/accountController.js';
 import * as publicInvoiceController from '../controllers/v1/publicInvoiceController.js';
-import { getUploadUrl } from '../controllers/uploadController.js';
+import { getUploadUrl, getViewUrl } from '../controllers/uploadController.js';
 
 const router = Router();
 
@@ -21,8 +24,16 @@ router.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// Public invoice lookup; it deliberately has no bearer token and exposes no private fields.
-router.get('/public/invoices/:token', publicInvoiceController.getPublicInvoice);
+const publicInvoiceLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { code: 'RATE_LIMITED', message: 'Too many invoice requests. Please try again shortly.' } },
+});
+
+// Public invoice lookup; rate-limited, no bearer token, exposes no private fields.
+router.get('/public/invoices/:token', publicInvoiceLimiter, publicInvoiceController.getPublicInvoice);
 
 router.use(attachRequestId);
 router.use(protect);
@@ -31,6 +42,12 @@ router.use(protect);
 router.post('/me/bootstrap', meController.bootstrapMe);
 router.get('/me', meController.getMe);
 router.patch('/me', meController.patchMe);
+
+// Garment catalog (rate card & measurement templates)
+router.get('/garment-catalog', garmentCatalogController.listCatalog);
+router.post('/garment-catalog', garmentCatalogController.createCatalogItem);
+router.patch('/garment-catalog/:id', garmentCatalogController.patchCatalogItem);
+router.delete('/garment-catalog/:id', garmentCatalogController.deleteCatalogItem);
 
 // Garments
 router.get('/garments', garmentsController.listGarments);
@@ -46,6 +63,12 @@ router.get('/customers/:id', customersController.getCustomer);
 router.patch('/customers/:id', customersController.patchCustomer);
 router.delete('/customers/:id', customersController.deleteCustomer);
 
+// Written measurements
+router.get('/customers/:id/measurements', measurementsController.listCustomerMeasurements);
+router.post('/customers/:id/measurements', measurementsController.createCustomerMeasurement);
+router.patch('/measurements/:id', measurementsController.patchMeasurement);
+router.delete('/measurements/:id', measurementsController.deleteMeasurement);
+
 // Calendar
 router.get('/today', calendarController.getToday);
 router.get('/calendar/load', calendarController.getCalendar);
@@ -55,6 +78,8 @@ router.get('/orders', ordersController.listOrders);
 router.post('/orders', ordersController.createOrder);
 router.get('/orders/:id', ordersController.getOrder);
 router.patch('/orders/:id', ordersController.patchOrder);
+router.post('/orders/:id/cancel', ordersController.cancelOrder);
+router.delete('/orders/:id', ordersController.deleteOrder);
 router.post('/orders/:id/payments', paymentsController.recordPayment);
 router.get('/orders/:id/payments', paymentsController.listPayments);
 
@@ -62,19 +87,45 @@ router.get('/orders/:id/payments', paymentsController.listPayments);
 router.post('/orders/:id/share-link', shareLinksController.createShareLink);
 router.delete('/orders/:id/share-link', shareLinksController.revokeOrderShareLink);
 
-// Balances (view enforced by RLS)
+// Balances (view enforced by RLS, paginated)
 router.get('/balances', async (req, res) => {
   const { createPerUserClient } = await import('../config/supabase.js');
   const client = createPerUserClient(req.supabaseToken);
-  const { data, error } = await client.from('order_balances').select('*').order('balance_paise', { ascending: false });
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const onlyPending = String(req.query.onlyPending || '').toLowerCase() === 'true';
+
+  let query = client
+    .from('order_balances')
+    .select('*', { count: 'exact' })
+    .order('balance_paise', { ascending: false })
+    .range(offset, offset + limit - 1);
+
+  if (onlyPending) {
+    query = query.gt('balance_paise', 0);
+  }
+
+  const { data, error, count } = await query;
   if (error) {
     return res.status(500).json({ error: { code: 'BALANCES_FAILED', message: error.message, details: [], requestId: req.requestId } });
   }
-  res.json({ data: { balances: data || [] }, requestId: req.requestId });
+  const rows = data || [];
+  const total = count ?? rows.length;
+  res.json({
+    data: {
+      balances: rows,
+      total,
+      limit,
+      offset,
+      hasMore: offset + rows.length < total,
+    },
+    requestId: req.requestId,
+  });
 });
 
 // Media
 router.post('/uploads', getUploadUrl);
+router.get('/upload/view-url', getViewUrl);
 router.post('/garments/:id/photos', photosController.attachPhoto);
 router.get('/photos/:id/url', photosController.getPhotoUrl);
 router.delete('/photos/:id', photosController.deletePhoto);

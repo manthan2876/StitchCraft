@@ -23,6 +23,7 @@ export const getPhotoUrl = async (req, res) => {
     .select('storage_path,kind')
     .eq('id', id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (photo.error) throw new Error(photo.error.message);
   if (!photo.data) {
@@ -54,6 +55,7 @@ export const attachPhoto = async (req, res) => {
     .select('id')
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (garmentError) throw new Error(garmentError.message);
   if (!garment) {

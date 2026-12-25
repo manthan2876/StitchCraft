@@ -24,13 +24,11 @@ export const EditOrder = () => {
     const [deleteError, setDeleteError] = useState('');
 
     const [formData, setFormData] = useState({
-        orderId: '', customerName: '', apparelType: '', status: 'Incoming',
+        orderId: '', customerName: '', apparelType: '', status: 'Pending',
         deliveryDate: '', price: '', fabric: '', needsAster: false,
-        asterQuantity: '', asterInventoryItem: '', asterSellingPrice: '',
-        assignedKarigar: ''
+        asterQuantity: '', asterInventoryItem: '', asterSellingPrice: ''
     });
 
-    const [karigars, setKarigars] = useState([]);
     const [inventoryItems, setInventoryItems] = useState([]);
 
     // Helper with fallbacks for translations
@@ -43,7 +41,6 @@ export const EditOrder = () => {
     const [primaryGarment, setPrimaryGarment] = useState(null);
 
     useEffect(() => {
-        setKarigars([]);
         setInventoryItems([]);
     }, []);
 
@@ -70,11 +67,10 @@ export const EditOrder = () => {
                     deliveryDate: normalized.deliveryDate ? new Date(normalized.deliveryDate).toISOString().split('T')[0] : '',
                     price: normalized.price,
                     fabric: '',
-                    needsAster: false,
+                    needsAster: Boolean(g?.liningPaise > 0),
                     asterQuantity: '',
                     asterInventoryItem: '',
-                    asterSellingPrice: '',
-                    assignedKarigar: ''
+                    asterSellingPrice: g?.liningPaise > 0 ? String(g.liningPaise / 100) : ''
                 });
             } catch (err) {
                 console.error(err);
@@ -99,9 +95,7 @@ export const EditOrder = () => {
         if (dateErr) errs.deliveryDate = dateErr;
 
         if (formData.needsAster) {
-            const qtyErr = validateNumber(formData.asterQuantity, 'Lining quantity', { allowZero: false });
-            if (qtyErr) errs.asterQuantity = qtyErr;
-            const spErr = validateNumber(formData.asterSellingPrice, 'Lining selling price', { allowZero: false });
+            const spErr = validateNumber(formData.asterSellingPrice, 'Lining charge', { allowZero: true });
             if (spErr) errs.asterSellingPrice = spErr;
         }
 
@@ -113,14 +107,20 @@ export const EditOrder = () => {
 
         setSaving(true);
         try {
+             const prevLiningPaise = Number(primaryGarment?.liningPaise || 0);
+             const newLiningPaise = formData.needsAster ? rupeesToPaise(parseFloat(formData.asterSellingPrice) || 0) : 0;
+             const liningDeltaPaise = newLiningPaise - prevLiningPaise;
+             const nextTotalPaise = Math.max(0, rupeesToPaise(Number(formData.price)) + liningDeltaPaise);
+
              await api.patch(`/orders/${id}`, {
-                 totalPaise: rupeesToPaise(Number(formData.price)),
+                 totalPaise: nextTotalPaise,
                  version: orderVersion,
              });
              if (primaryGarment) {
                  await api.patch(`/garments/${primaryGarment.id}`, {
                      status: String(formData.status).toLowerCase(),
                      dueDate: formData.deliveryDate,
+                     liningPaise: newLiningPaise,
                      version: primaryGarment.version,
                  });
              }
@@ -134,7 +134,7 @@ export const EditOrder = () => {
     const handleDeleteOrder = async () => {
         setDeleteLoading(true); setDeleteError('');
         try {
-            await api.delete(`/orders/${id}`);
+            await api.delete(`/orders/${id}`, { version: orderVersion });
             navigate('/orders');
         } catch (err) { setDeleteError(err.message || tf('failedDeleteOrder', 'Failed to delete order.')); }
         finally { setDeleteLoading(false); }
@@ -191,7 +191,7 @@ export const EditOrder = () => {
                             required
                             error={fieldErrors.deliveryDate}
                         />
-                        <InputField label={tf('fabricDetails', 'Fabric Details')} type="text" placeholder="e.g. Silk blend, provided by customer" value={formData.fabric} onChange={(e) => setFormData({ ...formData, fabric: e.target.value })} />
+                        <InputField label={tf('fabricDetails', 'Fabric Details')} type="text" placeholder={tf('fabricDetailsPlaceholder', 'e.g. Silk blend, provided by customer')} value={formData.fabric} onChange={(e) => setFormData({ ...formData, fabric: e.target.value })} />
 
                         <div className="flex flex-col gap-1.5">
                             <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('productionStatus', 'Production Status')}</label>
@@ -231,71 +231,21 @@ export const EditOrder = () => {
                           </button>
                         </div>
 
-                        {/* Aster details — shown when needsAster is ON */}
+                        {/* Lining charge — simplified to match stitchcraft_v2 lining_paise */}
                         {formData.needsAster && (
                           <div className="flex flex-col gap-3 bg-color-accent-purple/5 border border-color-accent-purple/20 rounded-xl p-4 md:col-span-2">
                             <p className="text-[10px] font-extrabold text-color-accent-purple uppercase tracking-wider">{tf('astarLiningDetails', 'Astar / Lining Details')}</p>
-
-                            <div className="flex flex-col gap-2">
-                              <label className="text-xs font-bold text-text-muted">{tf('inventoryItemLining', 'Inventory Item (Lining)')}</label>
-                              <select value={formData.asterInventoryItem} onChange={(e) => setFormData({ ...formData, asterInventoryItem: e.target.value })}
-                                className="w-full px-3 py-2.5 bg-bg-input border border-border-medium rounded-xl text-text-main outline-none focus:border-color-accent-purple transition-all text-sm font-semibold">
-                                <option value="">{tf('selectInventoryItem', '-- Select Inventory Item --')}</option>
-                                {inventoryItems.map(item => (
-                                  <option key={item._id} value={item._id}>
-                                    {item.itemName} ({item.quantity} {item.unit} available)
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
                             <InputField
-                              label={tf('astarQuantityNeeded', 'Astar Quantity Needed')}
+                              label={tf('liningSellingPriceLabel', 'Lining Charge (₹)')}
                               type="number"
-                              value={formData.asterQuantity}
-                              onChange={(e) => { setFormData({ ...formData, asterQuantity: e.target.value }); setFieldErrors(prev => ({ ...prev, asterQuantity: '' })); }}
-                              placeholder={`e.g. 2 ${inventoryItems.find(i => i._id === formData.asterInventoryItem)?.unit || 'meters'}`}
-                              error={fieldErrors.asterQuantity}
-                            />
-
-                            <InputField
-                              label={tf('liningSellingPriceLabel', `Lining Selling Price (per ${inventoryItems.find(i => i._id === formData.asterInventoryItem)?.unit || 'unit'})`)}
-                              type="number"
+                              min="0"
                               value={formData.asterSellingPrice}
                               onChange={(e) => { setFormData({ ...formData, asterSellingPrice: e.target.value }); setFieldErrors(prev => ({ ...prev, asterSellingPrice: '' })); }}
-                              placeholder={tf('liningSellingPricePlaceholder', 'e.g. 35')}
+                              placeholder={tf('liningSellingPricePlaceholder', 'e.g. 150')}
                               error={fieldErrors.asterSellingPrice}
                             />
-
-                            {formData.asterInventoryItem && formData.asterSellingPrice && (
-                              <p className="text-[10px] font-bold text-color-accent-emerald">
-                                {tf('marginPerUnit', 'Margin per unit')}: ₹{((parseFloat(formData.asterSellingPrice) || 0) - (inventoryItems.find(i => i._id === formData.asterInventoryItem)?.costPerUnit || 0)).toFixed(2)}
-                              </p>
-                            )}
-
-                            {formData.asterInventoryItem && formData.asterQuantity && (
-                              <div className="flex items-center gap-2 text-xs text-text-muted font-semibold bg-bg-secondary border border-border-subtle rounded-lg px-3 py-2">
-                                <MdContentCut className="w-3.5 h-3.5 text-color-accent-purple" />
-                                <span>{tf('stockReduceNoticePrefix', 'Stock will reduce by')} <strong className="text-text-main">{formData.asterQuantity} {inventoryItems.find(i => i._id === formData.asterInventoryItem)?.unit || 'units'}</strong> {tf('stockReduceNoticeSuffix', 'when order reaches Stitching stage')}</span>
-                              </div>
-                            )}
                           </div>
                         )}
-
-                        {/* Assign Karigar select */}
-                        <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('assignKarigar', 'Assign Karigar')}</label>
-                            <select
-                                value={formData.assignedKarigar}
-                                onChange={(e) => setFormData({ ...formData, assignedKarigar: e.target.value })}
-                                className="w-full px-4 py-3 bg-bg-input border border-border-medium rounded-xl text-text-main outline-none focus:border-color-accent-purple transition-all font-bold cursor-pointer text-sm"
-                            >
-                                <option value="">-- {tf('unassigned', 'Unassigned')} --</option>
-                                {karigars.filter(k => k.status === 'Active' || k._id === formData.assignedKarigar).map(k => (
-                                    <option key={k._id} value={k._id}>{k.name} ({k.specialization})</option>
-                                ))}
-                            </select>
-                        </div>
                     </div>
 
                     {error && <p className="text-xs text-color-accent-pink font-bold text-center animate-pulse">{error}</p>}

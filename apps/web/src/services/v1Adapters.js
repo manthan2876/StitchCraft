@@ -63,7 +63,7 @@ export const normalizePayment = (payment) => {
   };
 };
 
-export const normalizeOrder = (order, { garments = [], payments = [], customer = null, balancePaise = undefined } = {}) => {
+export const normalizeOrder = (order, { garments = [], payments = [], photos = [], customer = null, balancePaise = undefined } = {}) => {
   if (!order) return null;
   const id = order.id || order._id;
   const normalizedGarments = garments.map(normalizeGarment);
@@ -83,13 +83,27 @@ export const normalizeOrder = (order, { garments = [], payments = [], customer =
   const rawStatus = primaryGarment?.status || order.status || 'pending';
   const displayStatus = rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1);
 
+  const displayTag = primaryGarment?.tagNo ? `#${primaryGarment.tagNo}` : (id ? `ORD-${String(id).slice(0, 6).toUpperCase()}` : '');
+  const totalLiningPaise = normalizedGarments.reduce((sum, g) => sum + Number(g?.liningPaise || 0), 0);
+
+  const primaryPhoto = (photos || []).find((p) => p?.signedUrl || p?.storage_path) || null;
+  const hasMaap = Boolean(primaryGarment?.hasSample || primaryPhoto);
+
   return {
     ...order,
     id,
     _id: id,
-    orderId: order.orderId || (id ? `ORD-${String(id).slice(0, 6).toUpperCase()}` : ''),
+    tagNo: primaryGarment?.tagNo ?? null,
+    liningPaise: totalLiningPaise,
+    liningAmount: paiseToRupees(totalLiningPaise),
+    hasLining: totalLiningPaise > 0,
+    measurementType: hasMaap ? 'Maap' : 'Measurements',
+    maapImageUrl: primaryPhoto?.signedUrl || primaryPhoto?.storage_path || null,
+    photos: photos || [],
+    orderId: order.orderId || displayTag,
     customerId: order.customer_id || order.customerId,
     customerName: customer?.name || order.customerName || 'Customer',
+    customerPhone: customer?.phone || order.customerPhone || '',
     apparelType: primaryGarment?.garmentType || order.apparelType || 'Garment',
     date: order.ordered_on || order.created_at || order.date,
     deliveryDate: primaryGarment?.dueDate || order.deliveryDate || order.ordered_on,
@@ -110,7 +124,7 @@ export const normalizeOrder = (order, { garments = [], payments = [], customer =
           ? 'Partial'
           : 'Unpaid',
     },
-    notesList: order.notes ? [{ text: order.notes, createdAt: order.updated_at || order.created_at }] : [],
+    notesList: order.notes ? [{ text: order.notes, addedAt: order.updated_at || order.created_at, createdAt: order.updated_at || order.created_at }] : [],
   };
 };
 

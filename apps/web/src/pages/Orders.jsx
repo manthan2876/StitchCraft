@@ -27,15 +27,29 @@ export const Orders = () => {
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const [ordersRes, balancesRes] = await Promise.all([
+      const [ordersRes, balancesRes, customersRes, garmentsRes] = await Promise.all([
         api.get('/orders'),
         api.get('/balances').catch(() => ({ data: { balances: [] } })),
+        api.get('/customers').catch(() => ({ data: { customers: [] } })),
+        api.get('/garments?limit=500').catch(() => ({ data: { garments: [] } })),
       ]);
       const balanceByOrder = new Map(
         (unwrapData(balancesRes)?.balances || []).map((b) => [b.order_id, Number(b.balance_paise || 0)])
       );
+      const customersById = new Map(
+        (unwrapData(customersRes)?.customers || []).map((c) => [c.id, c])
+      );
+      const garmentsByOrder = new Map();
+      for (const g of unwrapData(garmentsRes)?.garments || []) {
+        if (!garmentsByOrder.has(g.order_id)) garmentsByOrder.set(g.order_id, []);
+        garmentsByOrder.get(g.order_id).push(g);
+      }
       const rows = (unwrapData(ordersRes)?.orders || []).map((o) =>
-        normalizeOrder(o, { balancePaise: balanceByOrder.get(o.id) })
+        normalizeOrder(o, {
+          customer: customersById.get(o.customer_id) || null,
+          garments: garmentsByOrder.get(o.id) || [],
+          balancePaise: balanceByOrder.get(o.id),
+        })
       );
       setOrders(rows);
     } catch (err) {
@@ -54,7 +68,17 @@ export const Orders = () => {
 
   const handleDeleteOrderSubmit = async () => {
     if (!deleteTargetOrder) return;
-    setDeleteError('Order deletion is not supported in v1. Mark garments as cancelled instead.');
+    setDeleteLoading(true);
+    setDeleteError('');
+    try {
+      await api.delete(`/orders/${deleteTargetOrder._id}`, { version: deleteTargetOrder.version });
+      setDeleteTargetOrder(null);
+      await fetchOrders();
+    } catch (err) {
+      setDeleteError(err.message || 'Failed to delete order.');
+    } finally {
+      setDeleteLoading(false);
+    }
   };
 
   const updateOrderStatus = async (orderId, newStatus) => {
@@ -74,7 +98,7 @@ export const Orders = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState(() => {
     const s = searchParams.get('status');
-    const valid = ['All', 'Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered', 'Cancelled'];
+    const valid = ['All', 'Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
     return valid.includes(s) ? s : 'All';
   });
 
@@ -82,7 +106,7 @@ export const Orders = () => {
 
   const getStatusBadgeClass = (status) => {
     switch (status) {
-      case 'Incoming': return 'bg-blue-500/10 text-blue-500 border-blue-500/20';
+      case 'Pending': return 'bg-amber-500/10 text-amber-500 border-amber-500/20';
       case 'Measuring': return 'bg-amber-500/10 text-amber-500 border-amber-500/20';
       case 'Cutting': return 'bg-cyan-500/10 text-cyan-500 border-cyan-500/20';
       case 'Stitching': return 'bg-purple-500/10 text-purple-500 border-purple-500/20';
@@ -162,7 +186,6 @@ export const Orders = () => {
                 <th className="px-6 py-4 text-xs font-bold text-text-muted uppercase tracking-wider">{tf('apparel', 'Apparel')}</th>
                 <th className="px-6 py-4 text-xs font-bold text-text-muted uppercase tracking-wider">{tf('maap', 'Maap/ Meas.')}</th>
                 <th className="px-6 py-4 text-xs font-bold text-text-muted uppercase tracking-wider">{tf('lining', 'Lining / Astar')}</th>
-                <th className="px-6 py-4 text-xs font-bold text-text-muted uppercase tracking-wider">{tf('karigar', 'Karigar')}</th>
                 <th className="px-6 py-4 text-xs font-bold text-text-muted uppercase tracking-wider">{tf('dateCreated', 'Date Created')}</th>
                 <th className="px-6 py-4 text-xs font-bold text-text-muted uppercase tracking-wider">{tf('deliveryDate', 'Delivery Date')}</th>
                 <th className="px-6 py-4 text-xs font-bold text-text-muted uppercase tracking-wider">{tf('amount', 'Amount')}</th>
@@ -173,13 +196,13 @@ export const Orders = () => {
             <tbody className="divide-y divide-border-subtle">
               {loading ? (
                 <tr>
-                  <td colSpan="11" className="px-6 py-12 text-center text-sm text-text-muted">
+                  <td colSpan="10" className="px-6 py-12 text-center text-sm text-text-muted">
                     {tf('syncing', 'Syncing...')}
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan="11" className="px-6 py-12 text-center text-sm text-text-muted">
+                  <td colSpan="10" className="px-6 py-12 text-center text-sm text-text-muted">
                     {tf('ordersEmpty', 'No orders recorded in this shop yet.')}
                   </td>
                 </tr>
@@ -207,30 +230,12 @@ export const Orders = () => {
                     </td>
                     {/* Astar/Lining column */}
                     <td className="px-6 py-4 text-xs font-bold">
-                      {order.needsAster ? (
-                        <div className="flex flex-col gap-1">
-                          <span style={{ whiteSpace: 'nowrap' }} className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-color-accent-pink/10 text-color-accent-pink border border-color-accent-pink/20 inline-flex items-center gap-1">
-                            {t('yesVal')}
-                            {order.asterQuantity > 0
-                              ? ` · ${order.asterQuantity} ${order.asterInventoryItem?.unit || ''}`
-                              : ''
-                            }
-                          </span>
-                          {order.asterDeducted && (
-                            <span style={{ whiteSpace: 'nowrap' }} className="text-[9px] text-color-accent-emerald font-extrabold flex items-center gap-0.5">✓ Stock deducted</span>
-                          )}
-                        </div>
+                      {order.hasLining ? (
+                        <span style={{ whiteSpace: 'nowrap' }} className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-color-accent-pink/10 text-color-accent-pink border border-color-accent-pink/20 inline-flex items-center gap-1">
+                          {formatCurrency(order.liningAmount)}
+                        </span>
                       ) : (
                         <span style={{ whiteSpace: 'nowrap' }} className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-bg-hover text-text-muted border border-border-subtle">{tf('noVal', 'No')}</span>
-                      )}
-                    </td>
-                    <td className="px-6 py-4 text-sm font-bold text-text-muted">
-                      {order.assignedKarigar ? (
-                        <Link to={`/karigars/${order.assignedKarigar._id || order.assignedKarigar}`} style={{ whiteSpace: 'nowrap' }} className="text-color-accent-purple hover:underline font-semibold">
-                          {order.assignedKarigar.name || order.assignedKarigar}
-                        </Link>
-                      ) : (
-                        <span style={{ whiteSpace: 'nowrap' }} className="opacity-40 font-medium italic">{tf('unassigned', 'Unassigned')}</span>
                       )}
                     </td>
                     <td className="px-6 py-4 text-xs font-bold text-text-muted">{formatDate(order.date)}</td>

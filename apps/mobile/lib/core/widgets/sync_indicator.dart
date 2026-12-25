@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 
-enum SyncIndicatorState { savedLocally, pendingSync, syncing, synced, failed }
+enum SyncIndicatorState {
+  savedLocally,
+  pendingSync,
+  syncing,
+  synced,
+  failed,
+  conflict,
+}
 
 class SyncIndicator extends StatelessWidget {
   final SyncIndicatorState state;
@@ -18,21 +25,27 @@ class SyncIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final doneColor = isDark ? AppColors.darkDone : AppColors.done;
+    final pendingColor = isDark ? AppColors.darkPending : AppColors.pending;
+    final lateColor = isDark ? AppColors.darkLate : AppColors.late;
+
     final (icon, markerColor) = switch (state) {
       SyncIndicatorState.savedLocally => (
         Icons.phone_android_outlined,
-        AppColors.pending,
+        pendingColor,
       ),
       SyncIndicatorState.pendingSync => (
         Icons.cloud_upload_outlined,
-        AppColors.pending,
+        pendingColor,
       ),
       SyncIndicatorState.syncing => (
         Icons.sync,
         theme.colorScheme.onSurfaceVariant,
       ),
-      SyncIndicatorState.synced => (Icons.cloud_done_outlined, AppColors.done),
-      SyncIndicatorState.failed => (Icons.cloud_off_outlined, AppColors.late),
+      SyncIndicatorState.synced => (Icons.cloud_done_outlined, doneColor),
+      SyncIndicatorState.failed => (Icons.cloud_off_outlined, lateColor),
+      SyncIndicatorState.conflict => (Icons.warning_amber_rounded, lateColor),
     };
     final semanticLabel = timestamp == null || timestamp!.isEmpty
         ? label

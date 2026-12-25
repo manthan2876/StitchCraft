@@ -53,18 +53,24 @@ export const Payments = () => {
   const fetchPayments = async () => {
     setLoading(true);
     try {
-      const [ordersRes, balancesRes, customersRes] = await Promise.all([
+      const [ordersRes, balancesRes, customersRes, garmentsRes] = await Promise.all([
         api.get('/orders'),
         api.get('/balances').catch(() => ({ data: { balances: [] } })),
         api.get('/customers').catch(() => ({ data: { customers: [] } })),
+        api.get('/garments?limit=500').catch(() => ({ data: { garments: [] } })),
       ]);
       const ordersById = new Map((unwrapData(ordersRes)?.orders || []).map((o) => [o.id, o]));
       const customersById = new Map((unwrapData(customersRes)?.customers || []).map((c) => [c.id, c]));
+      const tagByOrder = new Map();
+      for (const g of unwrapData(garmentsRes)?.garments || []) {
+        if (!tagByOrder.has(g.order_id) && g.tag_no) tagByOrder.set(g.order_id, g.tag_no);
+      }
       const needle = searchTerm.trim().toLowerCase();
       const rows = (unwrapData(balancesRes)?.balances || [])
         .map((b) => {
           const order = ordersById.get(b.order_id);
           const customer = order ? customersById.get(order.customer_id) : null;
+          const tagNo = tagByOrder.get(b.order_id);
           const total = paiseToRupees(b.total_paise);
           const paid = paiseToRupees(b.paid_paise);
           const balance = paiseToRupees(Math.max(0, Number(b.balance_paise || 0)));
@@ -72,11 +78,15 @@ export const Payments = () => {
           return {
             _id: b.order_id,
             orderObjId: b.order_id,
-            orderId: `ORD-${String(b.order_id).slice(0, 6).toUpperCase()}`,
+            orderId: tagNo ? `#${tagNo}` : `ORD-${String(b.order_id).slice(0, 6).toUpperCase()}`,
             customerName: customer?.name || 'Customer',
+            amount: total,
+            paid,
+            balance,
             totalAmount: total,
             paidAmount: paid,
-            balance,
+            paymentType: paid > 0 ? tf('recorded', 'Recorded') : '—',
+            status: paymentStatus,
             paymentStatus,
           };
         })

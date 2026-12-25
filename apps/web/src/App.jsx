@@ -7,6 +7,7 @@ import Login from './pages/Login';
 import Signup from './pages/Signup';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
+import Onboarding from './pages/Onboarding';
 import Dashboard from './pages/Dashboard';
 import Profile from './pages/Profile';
 import Customers from './pages/Customers';
@@ -16,6 +17,7 @@ import OrderDetails from './pages/OrderDetails';
 import NewOrder from './pages/NewOrder';
 import EditOrder from './pages/EditOrder';
 import Payments from './pages/Payments';
+import GarmentCatalog from './pages/GarmentCatalog';
 import PublicInvoice from './pages/PublicInvoice';
 import NotFound from './pages/NotFound';
 import { useAuth } from './hooks/useAuth';
@@ -60,6 +62,7 @@ export const App = () => {
               <Route path="/signup" element={<Signup />} />
               <Route path="/forgot-password" element={<ForgotPassword />} />
               <Route path="/reset-password" element={<ResetPassword />} />
+              <Route path="/onboarding" element={<Onboarding />} />
               
               {/* Customer Guest Invoice Route */}
               <Route path="/invoice/share/:id" element={<PublicInvoice />} />
@@ -75,6 +78,7 @@ export const App = () => {
                 <Route path="/new-order" element={<RoleGuard><NewOrder /></RoleGuard>} />
                 <Route path="/orders/:id/edit" element={<RoleGuard><EditOrder /></RoleGuard>} />
                 <Route path="/payments" element={<RoleGuard><Payments /></RoleGuard>} />
+                <Route path="/catalog" element={<RoleGuard><GarmentCatalog /></RoleGuard>} />
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
               </Route>
 

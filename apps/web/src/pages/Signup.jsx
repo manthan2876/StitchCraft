@@ -2,12 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
+import supabase from '../services/supabase';
 import { GiScissors, GiPadlock } from 'react-icons/gi';
-import { MdEmail, MdPerson, MdStore, MdPhone, MdLocationOn, MdVisibility, MdVisibilityOff } from 'react-icons/md';
+import { MdEmail, MdPerson, MdStore, MdPhone, MdLocationOn, MdVisibility, MdVisibilityOff, MdCheckCircleOutline } from 'react-icons/md';
 import { validateEmail, validatePhone, validateMinLength, validatePassword } from '../utils/formValidators';
 
 export const Signup = () => {
-  const { t } = useLanguage();
+  const { t, language, changeLanguage } = useLanguage();
+  const { themePreference, setTheme } = useTheme();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -17,19 +20,26 @@ export const Signup = () => {
   const [address, setAddress] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
-  const [shake, setShake] = useState(false);
+  const [awaitingVerification, setAwaitingVerification] = useState(false);
+  const [resendMsg, setResendMsg] = useState('');
+  const [resending, setResending] = useState(false);
   const { register, loading, user } = useAuth();
   const navigate = useNavigate();
 
+  const tf = (key, fallback) => {
+    const val = t(key);
+    return val === key ? fallback : val;
+  };
+
   useEffect(() => {
     if (user) {
-      navigate('/dashboard');
+      navigate(user.shopId ? '/dashboard' : '/onboarding', { replace: true });
     }
   }, [user, navigate]);
 
   const validateForm = () => {
     const errs = {};
-    const nameErr = validateMinLength(name, 2, 'Masterji name');
+    const nameErr = validateMinLength(name, 2, tf('masterjiName', 'Name'));
     if (nameErr) errs.name = nameErr;
 
     const emailErr = validateEmail(email, true);
@@ -38,7 +48,7 @@ export const Signup = () => {
     const passErr = validatePassword(password, 6);
     if (passErr) errs.password = passErr;
 
-    const shopErr = validateMinLength(shopName, 2, 'Shop name');
+    const shopErr = validateMinLength(shopName, 2, tf('shopNameRequired', 'Shop name'));
     if (shopErr) errs.shopName = shopErr;
 
     if (phone && phone.trim()) {
@@ -53,164 +63,233 @@ export const Signup = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validateForm()) {
-      setErrorMsg('Please fix the errors indicated below.');
-      setShake(true);
-      setTimeout(() => setShake(false), 500);
+      setErrorMsg(tf('fixFormErrors', 'Please fix the errors indicated below.'));
       return;
     }
 
     try {
       await register(name, email, password, shopName, phone, address);
-      navigate('/dashboard');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
+      if (String(err.message || '').toLowerCase().includes('verify')) {
+        setAwaitingVerification(true);
+        setErrorMsg('');
+        return;
+      }
       setErrorMsg(err.message);
-      setShake(true);
-      setTimeout(() => setShake(false), 500);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setResending(true);
+    setResendMsg('');
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: email.trim(),
+      });
+      if (error) throw error;
+      setResendMsg(tf('verificationResent', 'Verification email sent again.'));
+    } catch (err) {
+      setResendMsg(err.message || 'Failed to resend verification email.');
+    } finally {
+      setResending(false);
     }
   };
 
   return (
-    <div className="w-screen min-h-screen bg-bg-primary flex flex-col items-center justify-center p-6 select-none">
-      <div
-        className={`w-full max-w-[450px] bg-bg-secondary rounded-2xl border border-border-subtle p-8 shadow-theme-md transition-all duration-300 my-4
-          ${shake ? 'animate-bounce' : ''}`}
-      >
-        <form onSubmit={handleSubmit} className="w-full flex flex-col items-center">
-          <div className="flex flex-col items-center gap-2 mb-6">
-            <div className="w-12 h-12 rounded-xl bg-color-accent-purple flex items-center justify-center text-white shadow-sm">
-              <GiScissors className="w-6 h-6 transform -rotate-45" />
-            </div>
-            <h1 className="text-xl font-bold text-text-main mt-2 tracking-wide">StitchCraft ERP</h1>
-            <p className="text-[10px] text-text-muted font-bold tracking-wider uppercase">{t('masterjiShopPortal')}</p>
-          </div>
+    <div className="min-h-screen w-full bg-bg-primary flex flex-col items-center justify-center p-6 relative">
+      <div className="absolute top-4 right-4 flex items-center gap-2">
+        <select
+          aria-label="Language"
+          value={language}
+          onChange={(e) => changeLanguage(e.target.value)}
+          className="bg-bg-secondary border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-main outline-none"
+        >
+          <option value="gu">ગુજરાતી</option>
+          <option value="en">English</option>
+          <option value="hi">हिन्दी</option>
+        </select>
+        <select
+          aria-label="Theme"
+          value={themePreference}
+          onChange={(e) => setTheme(e.target.value)}
+          className="bg-bg-secondary border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-main outline-none"
+        >
+          <option value="system">{tf('systemTheme', 'System')}</option>
+          <option value="light">{tf('lightTheme', 'Light')}</option>
+          <option value="dark">{tf('darkTheme', 'Dark')}</option>
+        </select>
+      </div>
 
-          <div className="flex flex-col gap-3.5 w-full text-left">
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('masterjiName')} *</label>
+      <div className="w-full max-w-[460px] bg-bg-secondary rounded-xl border border-border-subtle p-8 my-8">
+        <div className="flex flex-col items-center gap-2 mb-6">
+          <div className="w-12 h-12 rounded-xl bg-color-accent-purple flex items-center justify-center text-white">
+            <GiScissors className="w-6 h-6 transform -rotate-45" />
+          </div>
+          <h1 className="text-xl font-bold text-text-main mt-1 tracking-wide">StitchCraft</h1>
+          <p className="text-xs text-text-muted font-medium">{tf('masterjiShopPortal', 'Tailor Studio')}</p>
+        </div>
+
+        {awaitingVerification ? (
+          <div className="flex flex-col items-center text-center py-4 gap-4">
+            <div className="w-14 h-14 rounded-full bg-color-accent-emerald/15 text-color-accent-emerald flex items-center justify-center">
+              <MdCheckCircleOutline className="w-8 h-8" />
+            </div>
+            <h2 className="text-lg font-bold text-text-main">{tf('checkYourEmail', 'Check your email')}</h2>
+            <p className="text-xs text-text-muted leading-relaxed">
+              {tf('verifyEmailSentDesc', 'We sent a verification link to your email. Please verify your email and then sign in.')}
+            </p>
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              disabled={resending}
+              className="w-full py-2.5 rounded-lg border border-border-medium bg-bg-primary text-text-main text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {resending ? tf('syncing', 'Sending...') : tf('resendVerification', 'Resend verification email')}
+            </button>
+            {resendMsg && <p className="text-xs text-color-accent-emerald font-medium">{resendMsg}</p>}
+            <Link
+              to="/login"
+              className="w-full py-3 bg-color-accent-purple text-text-inverse font-semibold rounded-lg text-sm text-center"
+            >
+              {tf('backToSignIn', 'Back to sign in')}
+            </Link>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="w-full flex flex-col gap-4 text-left">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="signup-name" className="text-xs font-semibold text-text-muted">{tf('masterjiName', 'Masterji name')} *</label>
               <div className="relative">
-                <MdPerson className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-4.5 h-4.5" />
+                <MdPerson className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted w-4.5 h-4.5 pointer-events-none" />
                 <input
+                  id="signup-name"
                   type="text"
                   value={name}
                   onChange={(e) => { setName(e.target.value); setErrorMsg(''); setFieldErrors(prev => ({ ...prev, name: '' })); }}
-                  placeholder="Ramesh Kumar"
-                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/40 outline-none text-sm transition-all
+                  placeholder={tf('fullName', 'Full name')}
+                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/60 outline-none text-sm
                     ${fieldErrors.name ? 'border-color-accent-pink' : 'border-border-subtle focus:border-color-accent-purple'}`}
                 />
               </div>
-              {fieldErrors.name && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.name}</span>}
+              {fieldErrors.name && <span className="text-xs text-color-accent-pink font-medium">{fieldErrors.name}</span>}
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('emailAddress')} *</label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="signup-email" className="text-xs font-semibold text-text-muted">{tf('emailAddress', 'Email address')} *</label>
               <div className="relative">
-                <MdEmail className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-4.5 h-4.5" />
+                <MdEmail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted w-4.5 h-4.5 pointer-events-none" />
                 <input
+                  id="signup-email"
                   type="email"
                   value={email}
                   onChange={(e) => { setEmail(e.target.value); setErrorMsg(''); setFieldErrors(prev => ({ ...prev, email: '' })); }}
-                  placeholder="ramesh@tailor.com"
-                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/40 outline-none text-sm transition-all
+                  placeholder="name@shop.com"
+                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/60 outline-none text-sm
                     ${fieldErrors.email ? 'border-color-accent-pink' : 'border-border-subtle focus:border-color-accent-purple'}`}
                 />
               </div>
-              {fieldErrors.email && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.email}</span>}
+              {fieldErrors.email && <span className="text-xs text-color-accent-pink font-medium">{fieldErrors.email}</span>}
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('password') || 'Password'} *</label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="signup-password" className="text-xs font-semibold text-text-muted">{tf('password', 'Password')} *</label>
               <div className="relative">
-                <GiPadlock className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-4.5 h-4.5" />
+                <GiPadlock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted w-4.5 h-4.5 pointer-events-none" />
                 <input
+                  id="signup-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setErrorMsg(''); setFieldErrors(prev => ({ ...prev, password: '' })); }}
-                  placeholder="Min 6 characters"
-                  className={`w-full pl-11 pr-11 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/40 outline-none text-sm transition-all
+                  placeholder={tf('minSixChars', 'Min 6 characters')}
+                  className={`w-full pl-12 pr-12 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/60 outline-none text-sm
                     ${fieldErrors.password ? 'border-color-accent-pink' : 'border-border-subtle focus:border-color-accent-purple'}`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(prev => !prev)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main transition-colors cursor-pointer"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main p-1 cursor-pointer"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <MdVisibilityOff className="w-4.5 h-4.5" /> : <MdVisibility className="w-4.5 h-4.5" />}
                 </button>
               </div>
-              {fieldErrors.password && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.password}</span>}
+              {fieldErrors.password && <span className="text-xs text-color-accent-pink font-medium">{fieldErrors.password}</span>}
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('shopNameRequired')}</label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="signup-shop" className="text-xs font-semibold text-text-muted">{tf('shopNameRequired', 'Shop name *')}</label>
               <div className="relative">
-                <MdStore className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-4.5 h-4.5" />
+                <MdStore className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted w-4.5 h-4.5 pointer-events-none" />
                 <input
+                  id="signup-shop"
                   type="text"
                   value={shopName}
                   onChange={(e) => { setShopName(e.target.value); setErrorMsg(''); setFieldErrors(prev => ({ ...prev, shopName: '' })); }}
-                  placeholder="Ramesh Tailors"
-                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/40 outline-none text-sm transition-all
+                  placeholder={tf('shopName', 'Shop name')}
+                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/60 outline-none text-sm
                     ${fieldErrors.shopName ? 'border-color-accent-pink' : 'border-border-subtle focus:border-color-accent-purple'}`}
                 />
               </div>
-              {fieldErrors.shopName && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.shopName}</span>}
+              {fieldErrors.shopName && <span className="text-xs text-color-accent-pink font-medium">{fieldErrors.shopName}</span>}
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('contactPhone')}</label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="signup-phone" className="text-xs font-semibold text-text-muted">{tf('contactPhone', 'Contact phone')}</label>
               <div className="relative">
-                <MdPhone className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-4.5 h-4.5" />
+                <MdPhone className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted w-4.5 h-4.5 pointer-events-none" />
                 <input
-                  type="text"
+                  id="signup-phone"
+                  type="tel"
                   value={phone}
                   onChange={(e) => { setPhone(e.target.value); setErrorMsg(''); setFieldErrors(prev => ({ ...prev, phone: '' })); }}
                   placeholder="9876543210"
-                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/40 outline-none text-sm transition-all
+                  className={`w-full pl-11 pr-4 py-2.5 bg-bg-input border rounded-lg text-text-main placeholder:text-text-muted/60 outline-none text-sm
                     ${fieldErrors.phone ? 'border-color-accent-pink' : 'border-border-subtle focus:border-color-accent-purple'}`}
                 />
               </div>
-              {fieldErrors.phone && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.phone}</span>}
+              {fieldErrors.phone && <span className="text-xs text-color-accent-pink font-medium">{fieldErrors.phone}</span>}
             </div>
 
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('shopAddress')}</label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="signup-address" className="text-xs font-semibold text-text-muted">{tf('shopAddress', 'Shop address (optional)')}</label>
               <div className="relative">
-                <MdLocationOn className="absolute left-4 top-1/2 transform -translate-y-1/2 text-text-muted w-4.5 h-4.5" />
+                <MdLocationOn className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted w-4.5 h-4.5 pointer-events-none" />
                 <input
+                  id="signup-address"
                   type="text"
                   value={address}
                   onChange={(e) => { setAddress(e.target.value); setErrorMsg(''); }}
-                  placeholder="12, Gandhi Road, Salem"
-                  className="w-full pl-11 pr-4 py-2.5 bg-bg-input border border-border-subtle rounded-lg text-text-main placeholder:text-text-muted/40 outline-none focus:border-color-accent-purple text-sm transition-all"
+                  placeholder={tf('address', 'Address')}
+                  className="w-full pl-11 pr-4 py-2.5 bg-bg-input border border-border-subtle rounded-lg text-text-main placeholder:text-text-muted/60 outline-none focus:border-color-accent-purple text-sm"
                 />
               </div>
             </div>
 
             {errorMsg && (
-              <span className="text-xs text-color-accent-pink font-bold text-center animate-pulse mt-1">
+              <p role="alert" className="text-xs text-color-accent-pink font-semibold text-center mt-1">
                 {errorMsg}
-              </span>
+              </p>
             )}
 
             <button
               type="submit"
               disabled={loading}
-              className="mt-3 w-full py-3 bg-color-accent-purple hover:bg-color-accent-purple-hover text-white font-medium rounded-lg active:scale-98 transition-all duration-200 cursor-pointer disabled:opacity-50 text-sm shadow-sm"
+              className="mt-2 w-full py-3 bg-color-accent-purple hover:bg-color-accent-purple-hover text-text-inverse font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 text-sm"
             >
-              {loading ? t('creatingAccount') : t('createAccount')}
+              {loading ? tf('creatingAccount', 'Creating account...') : tf('createAccount', 'Create account')}
             </button>
-          </div>
 
-          <div className="mt-6 text-center">
-            <span className="text-[11px] text-text-muted font-semibold tracking-wider">
-              {t('alreadyHaveAccount')}{' '}
-              <Link to="/login" className="text-color-accent-purple font-bold hover:underline">
-                {t('signIn')}
-              </Link>
-            </span>
-          </div>
-        </form>
+            <div className="mt-2 text-center">
+              <span className="text-xs text-text-muted font-medium">
+                {tf('alreadyHaveAccount', 'Already have an account?')}{' '}
+                <Link to="/login" className="text-color-accent-purple font-semibold hover:underline">
+                  {tf('signIn', 'Sign in')}
+                </Link>
+              </span>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

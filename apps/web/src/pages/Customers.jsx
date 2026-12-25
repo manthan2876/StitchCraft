@@ -36,9 +36,19 @@ export const Customers = () => {
     setLoading(true);
     try {
       const qs = search ? `?q=${encodeURIComponent(search)}` : '';
-      const res = await api.get(`/customers${qs}`);
-      const rows = unwrapData(res)?.customers || [];
-      setCustomers(rows.map(normalizeCustomer));
+      const [res, ordersRes] = await Promise.all([
+        api.get(`/customers${qs}`),
+        api.get('/orders?limit=500').catch(() => ({ data: { orders: [] } })),
+      ]);
+      const orderCounts = new Map();
+      for (const o of unwrapData(ordersRes)?.orders || []) {
+        orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) || 0) + 1);
+      }
+      const rows = (unwrapData(res)?.customers || []).map((c) => {
+        const normalized = normalizeCustomer(c);
+        return { ...normalized, ordersCount: orderCounts.get(normalized.id) || 0 };
+      });
+      setCustomers(rows);
     } catch (err) {
       console.error('Failed to fetch customers:', err);
     } finally {

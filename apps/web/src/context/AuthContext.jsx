@@ -4,7 +4,7 @@ import { assertApiUrl } from '../services/api';
 
 export const AuthContext = createContext();
 
-const normalizeMeResponse = (payload) => {
+const normalizeMeResponse = (payload, fallbackEmail = '') => {
   const data = payload?.data ?? payload;
   if (!data?.profile && !data?.shop) return data;
   const profile = data.profile ?? {};
@@ -13,6 +13,7 @@ const normalizeMeResponse = (payload) => {
     ...profile,
     _id: profile.id,
     id: profile.id,
+    email: profile.email || fallbackEmail || '',
     name: profile.display_name || shop.name || '',
     language: profile.language,
     role: 'owner',
@@ -23,7 +24,7 @@ const normalizeMeResponse = (payload) => {
   };
 };
 
-const fetchAppUser = async (token) => {
+const fetchAppUser = async (token, fallbackEmail = '') => {
   const API_URL = assertApiUrl();
   const res = await fetch(`${API_URL}/me`, {
     method: 'GET',
@@ -38,7 +39,7 @@ const fetchAppUser = async (token) => {
     error.status = res.status;
     throw error;
   }
-  return normalizeMeResponse(data);
+  return normalizeMeResponse(data, fallbackEmail);
 };
 
 export const AuthProvider = ({ children }) => {
@@ -48,9 +49,9 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     let active = true;
 
-    const sync = async (token) => {
+    const sync = async (token, fallbackEmail = '') => {
       try {
-        const profile = await fetchAppUser(token);
+        const profile = await fetchAppUser(token, fallbackEmail);
         if (active) setUser(profile);
       } catch (error) {
         if (active && error.status === 401) {
@@ -65,7 +66,7 @@ export const AuthProvider = ({ children }) => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!active) return;
       if (session?.access_token) {
-        sync(session.access_token).finally(() => {
+        sync(session.access_token, session.user?.email || '').finally(() => {
           if (active) setLoading(false);
         });
       } else {
@@ -81,7 +82,7 @@ export const AuthProvider = ({ children }) => {
           setLoading(false);
           return;
         }
-        sync(session.access_token).finally(() => {
+        sync(session.access_token, session.user?.email || '').finally(() => {
           if (active) setLoading(false);
         });
       },
@@ -100,7 +101,7 @@ export const AuthProvider = ({ children }) => {
     });
     if (error) throw new Error(error.message);
     if (!data.session) throw new Error('Sign-in failed');
-    const profile = await fetchAppUser(data.session.access_token);
+    const profile = await fetchAppUser(data.session.access_token, data.user?.email || email.trim());
     setUser(profile);
     localStorage.setItem('stitchcraft_user', JSON.stringify(profile));
     return profile;
@@ -138,7 +139,7 @@ export const AuthProvider = ({ children }) => {
     const registered = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(registered?.error?.message || registered?.message || 'Registration failed');
 
-    const normalized = normalizeMeResponse(registered);
+    const normalized = normalizeMeResponse(registered, data.user?.email || email.trim());
     setUser(normalized);
     localStorage.setItem('stitchcraft_user', JSON.stringify(normalized));
     return normalized;

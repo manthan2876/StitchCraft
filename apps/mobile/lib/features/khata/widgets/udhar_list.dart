@@ -295,7 +295,7 @@ class UdharList extends StatelessWidget {
                       IconButton(
                         tooltip: context.loc.send_whatsapp_reminder,
                         icon: const Icon(Icons.chat_bubble_outline, color: AppTheme.trustGreen, size: 22),
-                        onPressed: () {
+                        onPressed: () async {
                           if (phone.trim().isEmpty) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -305,12 +305,21 @@ class UdharList extends StatelessWidget {
                             );
                             return;
                           }
-                          WhatsAppService().sendPaymentReminder(
+                          final launched = await WhatsAppService().sendPaymentReminder(
                             phoneNumber: phone,
                             customerName: customerName,
                             orderId: orderId,
                             balanceAmount: balance,
+                            languageCode: Localizations.localeOf(context).languageCode,
                           );
+                          if (!launched && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Could not open WhatsApp. Please check the phone number and ensure WhatsApp is installed.'),
+                                backgroundColor: AppTheme.alertRed,
+                              ),
+                            );
+                          }
                         },
                       ),
                       // Primary: Record Payment

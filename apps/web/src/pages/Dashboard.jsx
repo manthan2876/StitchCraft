@@ -92,7 +92,7 @@ export const Dashboard = () => {
               <div className="w-16 h-16 rounded-2xl bg-bg-secondary border border-border-subtle flex items-center justify-center text-text-muted mb-4 shadow-inner">
                 <MdNotificationsActive className="w-8 h-8 text-color-accent-purple" />
               </div>
-              <h3 className="text-lg font-bold text-text-main">Dashboard is Empty</h3>
+              <h3 className="text-lg font-bold text-text-main">{tf('dashboardEmpty', 'Dashboard is Empty')}</h3>
               <p className="text-xs text-text-muted max-w-sm mt-1 mb-6 font-semibold">
                 All widgets are hidden. Go to Settings to select the graphs and data cards you want to see.
               </p>

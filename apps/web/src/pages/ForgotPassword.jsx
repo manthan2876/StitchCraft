@@ -49,7 +49,7 @@ export const ForgotPassword = () => {
           <div className="w-12 h-12 rounded-xl bg-color-accent-purple flex items-center justify-center text-white shadow-sm">
             <GiScissors className="w-6 h-6 transform -rotate-45" />
           </div>
-          <h1 className="text-xl font-bold text-text-main mt-2 tracking-wide">StitchCraft ERP</h1>
+          <h1 className="text-xl font-bold text-text-main mt-2 tracking-wide">StitchCraft</h1>
           <p className="text-[10px] text-text-muted font-bold tracking-wider uppercase">{t('forgotPasswordTitle')}</p>
         </div>
 

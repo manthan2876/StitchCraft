@@ -14,7 +14,7 @@ export const RecentOrders = ({ orders, onUpdateStatus, onEditOrder }) => {
     return val === key ? fallback : val;
   };
 
-  const statusList = ['Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered', 'Cancelled'];
+  const statusList = ['Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
 
   const filteredOrders = orders.filter(o => {
     const matchesSearch = o.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -26,7 +26,7 @@ export const RecentOrders = ({ orders, onUpdateStatus, onEditOrder }) => {
 
   const getStatusColor = (status) => {
     switch (status) {
-      case 'Incoming': return { text: '#3b82f6', bg: 'rgba(59,130,246,0.1)' };
+      case 'Pending': return { text: '#A8741A', bg: 'rgba(168,116,26,0.12)' };
       case 'Measuring': return { text: '#f59e0b', bg: 'rgba(245,158,11,0.1)' };
       case 'Cutting': return { text: '#06b6d4', bg: 'rgba(6,182,212,0.1)' };
       case 'Stitching': return { text: '#a855f7', bg: 'rgba(168,85,247,0.1)' };

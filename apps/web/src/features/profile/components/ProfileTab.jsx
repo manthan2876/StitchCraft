@@ -37,7 +37,7 @@ export const ProfileTab = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
         {[
           { label: t('fullName'), value: user?.name || 'Masterji Ramesh', icon: <MdPerson />, key: 'fullName' },
-          { label: t('emailAddress'), value: user?.email || 'ramesh@stitchcraft.com', icon: <MdEmail />, key: 'email' },
+          { label: t('emailAddress'), value: user?.email || '—', icon: <MdEmail />, key: 'email' },
           { label: t('role'), value: user?.role?.toLowerCase() === 'owner' ? t('roleOwner') : (user?.role || t('roleOwner')), icon: <MdSecurity />, key: 'role' },
           { label: t('shopName'), value: user?.shopName || 'Ramesh Tailors', icon: <MdBusiness />, key: 'shopName' },
         ].map(field => (

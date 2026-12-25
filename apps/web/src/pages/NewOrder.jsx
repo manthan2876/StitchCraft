@@ -26,7 +26,7 @@ export const NewOrder = () => {
 
   const {
     rawCustomers,
-    karigars,
+    catalogItems,
     inventoryItems,
     needsAster,
     setNeedsAster,
@@ -36,8 +36,6 @@ export const NewOrder = () => {
     setAsterInventoryItem,
     asterSellingPrice,
     setAsterSellingPrice,
-    assignedKarigar,
-    setAssignedKarigar,
     measurementType,
     setMeasurementType,
     maapPhoto,
@@ -155,7 +153,7 @@ export const NewOrder = () => {
                   {items.map((item, index) => (
                     <div key={item.id} className="p-3 bg-bg-secondary border border-border-subtle rounded-xl flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-text-muted">Item #{index + 1}</span>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-text-muted">{tf('itemLabel', 'Item')} #{index + 1}</span>
                         {items.length > 1 && (
                           <button
                             type="button"
@@ -166,46 +164,46 @@ export const NewOrder = () => {
                           </button>
                         )}
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <select
                           value={item.apparelType}
                           onChange={(e) => {
                             updateItem(item.id, 'apparelType', e.target.value);
                             if (index === 0) handleApparelTypeChange(e);
                           }}
-                          className="w-full px-2.5 py-2 bg-bg-input border border-border-medium rounded-lg text-text-main text-xs font-semibold outline-none focus:border-color-accent-purple"
+                          className="w-full min-w-0 px-2.5 py-2 bg-bg-input border border-border-medium rounded-lg text-text-main text-xs font-semibold outline-none focus:border-color-accent-purple"
                         >
-                          <option value="Suit">{tf('suit', 'Suit')}</option>
-                          <option value="Shirt">{tf('shirt', 'Shirt')}</option>
-                          <option value="Kurta">{tf('kurta', 'Kurta')}</option>
-                          <option value="Blouse">{tf('blouse', 'Blouse')}</option>
-                          <option value="Lehenga">{tf('lehenga', 'Lehenga')}</option>
-                          <option value="Pants">{tf('pants', 'Pants')}</option>
-                          <option value="Sherwani">{tf('sherwani', 'Sherwani')}</option>
-                          <option value="Custom">{tf('custom', 'Custom')}</option>
+                          {(catalogItems || []).map((c) => (
+                            <option key={c.id} value={c.name}>{c.name}</option>
+                          ))}
+                          {['Suit', 'Shirt', 'Kurta', 'Blouse', 'Lehenga', 'Pants', 'Sherwani', 'Custom']
+                            .filter((def) => !(catalogItems || []).some((c) => c.name.toLowerCase() === def.toLowerCase()))
+                            .map((def) => (
+                              <option key={def} value={def}>{tf(def.toLowerCase(), def)}</option>
+                            ))}
                         </select>
-                        <div className="flex gap-1.5">
+                        <div className="flex gap-1.5 min-w-0">
                           <input
                             type="number"
                             min="1"
-                            placeholder="Qty"
+                            placeholder={tf('qty', 'Qty')}
                             value={item.quantity}
                             onChange={(e) => updateItem(item.id, 'quantity', e.target.value)}
-                            className="w-16 px-2 py-2 bg-bg-input border border-border-medium rounded-lg text-text-main text-xs font-semibold text-center outline-none focus:border-color-accent-purple"
+                            className="w-16 shrink-0 px-2 py-2 bg-bg-input border border-border-medium rounded-lg text-text-main text-xs font-semibold text-center outline-none focus:border-color-accent-purple"
                           />
                           <input
                             type="number"
                             min="0"
-                            placeholder="₹ Price"
+                            placeholder={tf('price', '₹ Price')}
                             value={item.price}
                             onChange={(e) => updateItem(item.id, 'price', e.target.value)}
-                            className="flex-1 px-2.5 py-2 bg-bg-input border border-border-medium rounded-lg text-text-main text-xs font-semibold outline-none focus:border-color-accent-purple"
+                            className="flex-1 min-w-0 w-full px-2.5 py-2 bg-bg-input border border-border-medium rounded-lg text-text-main text-xs font-semibold outline-none focus:border-color-accent-purple"
                           />
                         </div>
                       </div>
                       <input
                         type="text"
-                        placeholder="Fabric details (optional)"
+                        placeholder={tf('fabricDetailsOptional', 'Fabric details (optional)')}
                         value={item.fabric || ''}
                         onChange={(e) => updateItem(item.id, 'fabric', e.target.value)}
                         className="w-full px-2.5 py-1.5 bg-bg-input border border-border-subtle rounded-lg text-text-main text-[11px] outline-none focus:border-color-accent-purple"
@@ -236,68 +234,21 @@ export const NewOrder = () => {
                 </button>
               </div>
 
-              {/* Aster details — shown when needsAster is ON */}
+              {/* Lining charge — simplified to match stitchcraft_v2 lining_paise */}
               {needsAster && (
                 <div className="flex flex-col gap-3 bg-color-accent-purple/5 border border-color-accent-purple/20 rounded-xl p-4">
                   <p className="text-[10px] font-extrabold text-color-accent-purple uppercase tracking-wider">{tf('astarLiningDetails', 'Astar / Lining Details')}</p>
-
-                  <div className="flex flex-col gap-2">
-                    <label className="text-xs font-bold text-text-muted">{tf('inventoryItemLining', 'Inventory Item (Lining)')}</label>
-                    <select value={asterInventoryItem} onChange={(e) => setAsterInventoryItem(e.target.value)}
-                      className="w-full px-3 py-2.5 bg-bg-input border border-border-medium rounded-xl text-text-main outline-none focus:border-color-accent-purple transition-all text-sm font-semibold">
-                      <option value="">{tf('selectInventoryItem', '-- Select Inventory Item --')}</option>
-                      {inventoryItems.map(item => (
-                        <option key={item._id} value={item._id}>
-                          {item.itemName} ({item.quantity} {item.unit} available)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
                   <InputField
-                    label={tf('astarQuantityNeeded', 'Astar Quantity Needed')}
+                    label={tf('liningSellingPriceLabel', 'Lining Charge (₹)')}
                     type="number"
-                    value={asterQuantity}
-                    onChange={(e) => setAsterQuantity(e.target.value)}
-                    placeholder={`e.g. 2 ${inventoryItems.find(i => i._id === asterInventoryItem)?.unit || 'meters'}`}
-                    error={fieldErrors?.asterQuantity}
-                  />
-
-                  <InputField
-                    label={tf('liningSellingPriceLabel', `Lining Selling Price (per ${inventoryItems.find(i => i._id === asterInventoryItem)?.unit || 'unit'})`)}
-                    type="number"
+                    min="0"
                     value={asterSellingPrice}
                     onChange={(e) => setAsterSellingPrice(e.target.value)}
-                    placeholder={tf('liningSellingPricePlaceholder', 'e.g. 35')}
+                    placeholder={tf('liningSellingPricePlaceholder', 'e.g. 150')}
                     error={fieldErrors?.asterSellingPrice}
                   />
-
-                  {asterInventoryItem && asterSellingPrice && (
-                    <p className="text-[10px] font-bold text-color-accent-emerald">
-                      {tf('marginPerUnit', 'Margin per unit')}: ₹{((parseFloat(asterSellingPrice) || 0) - (inventoryItems.find(i => i._id === asterInventoryItem)?.costPerUnit || 0)).toFixed(2)}
-                    </p>
-                  )}
-
-                  {asterInventoryItem && asterQuantity && (
-                    <div className="flex items-center gap-2 text-xs text-text-muted font-semibold bg-bg-secondary border border-border-subtle rounded-lg px-3 py-2">
-                      <MdContentCut className="w-3.5 h-3.5 text-color-accent-purple" />
-                      <span>{tf('stockReduceNoticePrefix', 'Stock will reduce by')} <strong className="text-text-main">{asterQuantity} {inventoryItems.find(i => i._id === asterInventoryItem)?.unit || 'units'}</strong> {tf('stockReduceNoticeSuffix', 'when order reaches Stitching stage')}</span>
-                    </div>
-                  )}
                 </div>
               )}
-
-              {/* Assign Karigar */}
-              <div className="flex flex-col gap-2">
-                <label className="text-sm font-medium text-text-muted">{tf('assignKarigar', 'Assign Karigar')}</label>
-                <select value={assignedKarigar} onChange={(e) => setAssignedKarigar(e.target.value)}
-                  className="w-full px-4 py-3 bg-bg-input border border-border-medium rounded-xl text-text-main outline-none focus:border-color-accent-purple transition-all text-sm font-semibold">
-                  <option value="">-- {tf('unassigned', 'Unassigned')} --</option>
-                  {karigars.filter(k => k.status === 'Active').map(k => (
-                    <option key={k._id} value={k._id}>{k.name} ({k.specialization})</option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <div className="h-[1px] bg-border-subtle" />
@@ -335,8 +286,8 @@ export const NewOrder = () => {
         <div className="lg:col-span-2 flex flex-col gap-6">
           <Card className="flex flex-col gap-6">
             <div>
-              <h3 className="text-lg font-bold text-text-main tracking-wide">Measurement / Maap</h3>
-              <p className="text-xs text-text-muted mt-0.5">Choose how measurements are handled for this order</p>
+              <h3 className="text-lg font-bold text-text-main tracking-wide">{tf('measurementOrMaapTitle', 'Measurement / Maap')}</h3>
+              <p className="text-xs text-text-muted mt-0.5">{tf('chooseMeasurementMode', 'Choose how measurements are handled for this order')}</p>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -385,7 +336,7 @@ export const NewOrder = () => {
                 <div className="flex items-center gap-2">
                   <MdCamera className="w-4 h-4 text-color-accent-purple" />
                   <p className="text-sm font-bold text-text-main">Maap Photo <span className="text-color-accent-pink">*</span></p>
-                  <span className="text-[10px] text-text-muted font-semibold">Required — take photo of the cloth given by customer</span>
+                  <span className="text-[10px] text-text-muted font-semibold">{tf('maapPhotoRequired', 'Required — take photo of the cloth given by customer')}</span>
                 </div>
 
                 {maapPhoto ? (
@@ -410,8 +361,8 @@ export const NewOrder = () => {
                       <MdCamera className="w-8 h-8 text-text-muted" />
                     </div>
                     <div className="text-center">
-                      <p className="text-sm font-bold text-text-main">No photo yet</p>
-                      <p className="text-[11px] text-text-muted mt-0.5">Take a photo with your camera or upload from gallery</p>
+                      <p className="text-sm font-bold text-text-main">{tf('noPhotoYet', 'No photo yet')}</p>
+                      <p className="text-[11px] text-text-muted mt-0.5">{tf('takePhotoOrUpload', 'Take a photo with your camera or upload from gallery')}</p>
                     </div>
                     <div className="flex gap-3">
                       {/* Camera capture (mobile) */}
@@ -419,14 +370,14 @@ export const NewOrder = () => {
                       <button type="button" onClick={() => cameraInputRef.current?.click()}
                         className="flex items-center gap-2 px-4 py-2.5 bg-color-accent-purple text-white-forced rounded-xl text-xs font-bold shadow-lg shadow-color-accent-purple/20 hover:bg-color-accent-purple/90 transition-all cursor-pointer">
                         <MdCamera className="w-4 h-4 text-white-forced" />
-                        Take Photo
+                        {tf('takePhoto', 'Take Photo')}
                       </button>
                       {/* Gallery upload */}
                       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handlePhotoCapture} />
                       <button type="button" onClick={() => fileInputRef.current?.click()}
                         className="flex items-center gap-2 px-4 py-2.5 bg-bg-hover border border-border-medium text-text-main rounded-xl text-xs font-bold hover:bg-bg-card-hover transition-all cursor-pointer">
                         <MdPhotoLibrary className="w-4 h-4" />
-                        Upload
+                        {tf('upload', 'Upload')}
                       </button>
                     </div>
                   </div>

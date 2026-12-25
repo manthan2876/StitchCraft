@@ -27,22 +27,15 @@ export const AppLayout = () => {
   const getPageTitle = () => {
     if (location.pathname === '/dashboard') return t('dashboard');
     if (location.pathname === '/profile') return t('profile');
-    if (location.pathname === '/customers') return t('customerRegistry') !== 'customerRegistry' ? t('customerRegistry') : 'Customer Registry';
-    if (location.pathname.startsWith('/customers/')) return 'Customer Details';
-    if (location.pathname === '/orders') return t('ordersRegistry') !== 'ordersRegistry' ? t('ordersRegistry') : 'Orders Registry';
-    if (location.pathname === '/new-order') return t('newOrder') !== 'newOrder' ? t('newOrder') : 'New Order';
-    if (location.pathname.includes('/edit') && location.pathname.includes('/orders/')) return t('editOrder') !== 'editOrder' ? t('editOrder') : 'Edit Order';
-    if (location.pathname.startsWith('/orders/')) return 'Order Details';
-    if (location.pathname === '/invoices') return 'Invoice Registry';
-    if (location.pathname.startsWith('/invoices/')) return 'Invoice Details';
-    if (location.pathname === '/payments') return t('paymentsLedger') !== 'paymentsLedger' ? t('paymentsLedger') : 'Payments Ledger';
-    if (location.pathname === '/ledger') return t('paymentsLedger') !== 'paymentsLedger' ? t('paymentsLedger') : 'Payments Ledger';
-    if (location.pathname === '/deliveries') return t('deliveriesDispatch') !== 'deliveriesDispatch' ? t('deliveriesDispatch') : 'Deliveries Dispatch';
-    if (location.pathname === '/notifications') return t('notificationsFeed') !== 'notificationsFeed' ? t('notificationsFeed') : 'Notifications Feed';
-    if (location.pathname === '/karigars') return t('karigarRegistry') !== 'karigarRegistry' ? t('karigarRegistry') : 'Karigar Registry';
-    if (location.pathname === '/machines') return t('machinesRegistry') !== 'machinesRegistry' ? t('machinesRegistry') : 'Machines Registry';
-    if (location.pathname === '/inventory') return t('inventoryManager') !== 'inventoryManager' ? t('inventoryManager') : 'Inventory Manager';
-    return "Tailor's App ERP";
+    if (location.pathname === '/customers') return t('customerRegistry');
+    if (location.pathname.startsWith('/customers/')) return t('customerDetails');
+    if (location.pathname === '/orders') return t('ordersRegistry');
+    if (location.pathname === '/new-order') return t('newOrder');
+    if (location.pathname.includes('/edit') && location.pathname.includes('/orders/')) return t('editOrder');
+    if (location.pathname.startsWith('/orders/')) return t('orderDetails');
+    if (location.pathname === '/payments') return t('paymentsLedger');
+    if (location.pathname === '/catalog') return t('garmentCatalog');
+    return 'StitchCraft';
   };
 
   return (

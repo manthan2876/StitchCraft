@@ -255,6 +255,46 @@ void main() {
   });
 
   group('WhatsAppService Message Formatting Tests', () {
+    test('Normalizes valid Indian and international phone numbers', () {
+      expect(WhatsAppService.formatPhoneNumber('9876543210'), '919876543210');
+      expect(
+        WhatsAppService.formatPhoneNumber('+91 98765-43210'),
+        '919876543210',
+      );
+      expect(WhatsAppService.formatPhoneNumber('09876543210'), '919876543210');
+      expect(
+        WhatsAppService.formatPhoneNumber('+44 7911 123456'),
+        '447911123456',
+      );
+    });
+
+    test('Rejects empty, short, or all-zero phone numbers', () {
+      expect(WhatsAppService.formatPhoneNumber(''), isNull);
+      expect(WhatsAppService.formatPhoneNumber('12345'), isNull);
+      expect(WhatsAppService.formatPhoneNumber('0000000000'), isNull);
+    });
+
+    test('Builds clean wa.me URIs with and without message', () {
+      final noMsg = WhatsAppService.buildWhatsAppUri(
+        phoneNumber: '9876543210',
+      );
+      expect(noMsg.toString(), 'https://wa.me/919876543210');
+
+      final withMsg = WhatsAppService.buildWhatsAppUri(
+        phoneNumber: '+91 98765 43210',
+        message: 'Hello world!',
+      );
+      expect(
+        withMsg.toString(),
+        'https://wa.me/919876543210?text=Hello%20world!',
+      );
+
+      expect(
+        WhatsAppService.buildWhatsAppUri(phoneNumber: '0000000000'),
+        isNull,
+      );
+    });
+
     test('Generates canonical stage notifications for workshop lifecycle', () {
       final incoming = WhatsAppService.buildOrderUpdateMessage(
         'ORD-101',
@@ -270,6 +310,14 @@ void main() {
       expect(stitching.contains('#ORD-101'), true);
       expect(stitching.contains('handcrafted in our workshop'), true);
 
+      final trialReady = WhatsAppService.buildOrderUpdateMessage(
+        'ORD-101',
+        'trial ready',
+        customerName: 'Asha',
+      );
+      expect(trialReady.contains('Asha'), true);
+      expect(trialReady.contains('ready for trial'), true);
+
       final ready = WhatsAppService.buildOrderUpdateMessage('ORD-101', 'Ready');
       expect(ready.contains('#ORD-101'), true);
       expect(ready.contains('ready for trial / pickup'), true);
@@ -280,6 +328,20 @@ void main() {
       );
       expect(delivered.contains('#ORD-101'), true);
       expect(delivered.contains('delivered'), true);
+
+      final cancelled = WhatsAppService.buildOrderUpdateMessage(
+        'ORD-101',
+        'Cancelled',
+      );
+      expect(cancelled.contains('cancelled'), true);
+    });
+
+    test('Shortens UUID order references for readable messages', () {
+      expect(
+        WhatsAppService.formatOrderRef('a1b2c3d4-e5f6-7890-1234-567890abcdef'),
+        'A1B2C3D4',
+      );
+      expect(WhatsAppService.formatOrderRef('ORD-101'), 'ORD-101');
     });
 
     test(
@@ -293,8 +355,114 @@ void main() {
         expect(reminder.contains('Anil Kumar'), true);
         expect(reminder.contains('Order #ORD-202'), true);
         expect(reminder.contains('₹1,500.00'), true);
+        expect(reminder.contains('View bill:'), false);
       },
     );
+
+    test('Omits empty optional fields in invoice messages', () {
+      final msg = WhatsAppService.buildInvoiceMessage(
+        customerName: 'Meera',
+        invoiceNumber: 'INV-12345',
+        shopName: 'Royal Tailors',
+        stitchingPrice: 800,
+        totalAmount: 800,
+        paidAmount: 300,
+        balanceAmount: 500,
+        invoiceUrl: '',
+        gstin: '   ',
+        upiId: '',
+      );
+      expect(msg.contains('INV-12345'), true);
+      expect(msg.contains('Royal Tailors'), true);
+      expect(msg.contains('₹500.00'), true);
+      expect(msg.contains('GSTIN:'), false);
+      expect(msg.contains('UPI ID:'), false);
+      expect(msg.contains('View bill online:'), false);
+    });
+
+    test('Generates localized Hindi and Gujarati WhatsApp messages', () {
+      expect(
+        WhatsAppService.buildGreetingMessage(
+          customerName: 'Ravi',
+          languageCode: 'hi',
+        ),
+        contains('नमस्ते Ravi'),
+      );
+      expect(
+        WhatsAppService.buildGreetingMessage(
+          customerName: 'Ravi',
+          languageCode: 'gu',
+        ),
+        contains('નમસ્તે Ravi'),
+      );
+
+      final hiUpdate = WhatsAppService.buildOrderUpdateMessage(
+        'ORD-301',
+        'Ready',
+        languageCode: 'hi',
+      );
+      expect(hiUpdate, contains('#ORD-301'));
+      expect(hiUpdate, contains('तैयार'));
+
+      final guUpdate = WhatsAppService.buildOrderUpdateMessage(
+        'ORD-301',
+        'Ready',
+        languageCode: 'gu',
+      );
+      expect(guUpdate, contains('#ORD-301'));
+      expect(guUpdate, contains('તૈયાર'));
+
+      final hiReminder = WhatsAppService.buildPaymentReminderMessage(
+        customerName: 'Ravi',
+        orderId: 'ORD-301',
+        balanceAmount: 450,
+        languageCode: 'hi',
+      );
+      expect(hiReminder, contains('बकाया राशि'));
+      expect(hiReminder, contains('₹450.00'));
+
+      final guInvoice = WhatsAppService.buildInvoiceMessage(
+        customerName: 'Ravi',
+        invoiceNumber: 'INV-999',
+        shopName: 'StitchCraft',
+        stitchingPrice: 600,
+        totalAmount: 600,
+        paidAmount: 200,
+        balanceAmount: 400,
+        languageCode: 'gu',
+      );
+      expect(guInvoice, contains('સિલાઈ ચાર્જ'));
+      expect(guInvoice, contains('બાકી રકમ'));
+
+      const sampleUrl = 'https://stitchcraft.example/invoice/share/tok123';
+      expect(
+        WhatsAppService.buildOrderUpdateMessage(
+          'ORD-301',
+          'Ready',
+          invoiceUrl: sampleUrl,
+          languageCode: 'en',
+        ),
+        contains('View bill online: $sampleUrl'),
+      );
+      expect(
+        WhatsAppService.buildOrderUpdateMessage(
+          'ORD-301',
+          'Ready',
+          invoiceUrl: sampleUrl,
+          languageCode: 'hi',
+        ),
+        contains('बिल ऑनलाइन देखें: $sampleUrl'),
+      );
+      expect(
+        WhatsAppService.buildOrderUpdateMessage(
+          'ORD-301',
+          'Ready',
+          invoiceUrl: sampleUrl,
+          languageCode: 'gu',
+        ),
+        contains('બિલ ઓનલાઈન જુઓ: $sampleUrl'),
+      );
+    });
   });
 
   group('UX & Design System Tokens (DS-01 & DS-02)', () {

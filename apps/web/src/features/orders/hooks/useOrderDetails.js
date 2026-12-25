@@ -35,9 +35,20 @@ export const useOrderDetails = () => {
     try {
       const res = await api.get(`/orders/${id}`);
       const data = unwrapData(res);
+      let customer = null;
+      if (data?.order?.customer_id) {
+        try {
+          const custRes = await api.get(`/customers/${data.order.customer_id}`);
+          customer = unwrapData(custRes)?.customer || null;
+        } catch {
+          customer = null;
+        }
+      }
       setOrder(normalizeOrder(data?.order, {
+        customer,
         garments: data?.garments || [],
         payments: data?.payments || [],
+        photos: data?.photos || [],
         balancePaise: data?.balancePaise,
       }));
     } catch (err) {
@@ -107,12 +118,112 @@ export const useOrderDetails = () => {
     setDeleteLoading(true);
     setDeleteError('');
     try {
-      await api.delete(`/orders/${id}`);
+      await api.delete(`/orders/${id}`, { version: order?.version });
       navigate('/orders');
     } catch (err) {
       setDeleteError(err.message || 'Failed to delete order.');
     } finally {
       setDeleteLoading(false);
+    }
+  };
+
+  const handleCancelOrder = async () => {
+    if (!order) return;
+    try {
+      await api.post(`/orders/${id}/cancel`, { version: order.version });
+      await fetchOrderDetails();
+    } catch (err) {
+      console.error('Failed to cancel order:', err);
+      alert(err.message || 'Failed to cancel order.');
+    }
+  };
+
+  const getShareLinkCacheKey = (orderId) => `stitchcraft_share_link_${orderId}`;
+
+  const readCachedShareLink = (orderId) => {
+    try {
+      const raw = localStorage.getItem(getShareLinkCacheKey(orderId));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed?.url) return null;
+      if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() <= Date.now()) {
+        localStorage.removeItem(getShareLinkCacheKey(orderId));
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const handleCreateShareLink = async ({ silent = false, copy = true, forceNew = false } = {}) => {
+    try {
+      if (!forceNew) {
+        const cached = readCachedShareLink(id);
+        if (cached?.url) {
+          if (copy && navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(cached.url).catch(() => {});
+          }
+          return cached.url;
+        }
+      }
+
+      const res = await api.post(`/orders/${id}/share-link`, {});
+      const data = unwrapData(res);
+      const token = data?.token;
+      const shareUrl = token ? `${window.location.origin}/invoice/share/${token}` : data?.url;
+      if (shareUrl) {
+        try {
+          localStorage.setItem(
+            getShareLinkCacheKey(id),
+            JSON.stringify({
+              url: shareUrl,
+              token: token || null,
+              expiresAt: data?.shareLink?.expires_at || null,
+            }),
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      if (copy && shareUrl && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl).catch(() => {});
+      }
+      return shareUrl;
+    } catch (err) {
+      console.error('Failed to create share link:', err);
+      if (!silent) {
+        alert(err.message || 'Failed to create share link.');
+      }
+      return null;
+    }
+  };
+
+  const handleRevokeShareLink = async () => {
+    try {
+      await api.delete(`/orders/${id}/share-link`);
+      try {
+        localStorage.removeItem(getShareLinkCacheKey(id));
+      } catch {
+        // Ignore storage errors
+      }
+      alert('Invoice share link revoked.');
+    } catch (err) {
+      console.error('Failed to revoke share link:', err);
+      alert(err.message || 'No active share link to revoke.');
+    }
+  };
+
+  const handleAlterGarment = async (dueDate) => {
+    const garment = order?.garments?.[0];
+    if (!garment) return;
+    try {
+      await api.post(`/garments/${garment.id}/alteration`, { dueDate });
+      await fetchOrderDetails();
+    } catch (err) {
+      console.error('Failed to send garment for alteration:', err);
+      alert(err.message || 'Failed to schedule alteration.');
+      throw err;
     }
   };
 
@@ -171,6 +282,10 @@ export const useOrderDetails = () => {
     deleteError,
     handleRecordPayment,
     handleDeleteOrder,
+    handleCancelOrder,
+    handleCreateShareLink,
+    handleRevokeShareLink,
+    handleAlterGarment,
     handleStatusChange,
     noteText,
     setNoteText,

@@ -6,8 +6,7 @@
     "description": "Garment-first API for a solo household tailor. All business data flows through Express; Supabase is used only for auth and signed storage URLs."
   },
   "servers": [
-    { "url": "/v1", "description": "Versioned API" },
-    { "url": "/api", "description": "Legacy API (kept during cutover)" }
+    { "url": "/v1", "description": "Versioned API" }
   ],
   "security": [{ "bearerAuth": [] }],
   "tags": [
@@ -15,6 +14,7 @@
     { "name": "garments" },
     { "name": "orders" },
     { "name": "customers" },
+    { "name": "measurements" },
     { "name": "calendar" },
     { "name": "payments" },
     { "name": "account" },
@@ -232,6 +232,36 @@
           }
         },
         "responses": { "200": { "description": "Updated order" }, "409": { "description": "Version conflict" } }
+      },
+      "delete": {
+        "tags": ["orders"],
+        "summary": "Soft delete an order and its garments",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Order soft deleted" }, "404": { "description": "Order not found or version mismatch" } }
+      }
+    },
+    "/orders/{id}/cancel": {
+      "post": {
+        "tags": ["orders"],
+        "summary": "Soft cancel an order and cancel open garments",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Order cancelled" }, "404": { "description": "Order not found or version mismatch" } }
       }
     },
     "/orders/{id}/payments": {
@@ -267,8 +297,37 @@
     "/balances": {
       "get": {
         "tags": ["orders"],
-        "summary": "Who owes what",
-        "responses": { "200": { "description": "Balances" } }
+        "summary": "Paginated order balances (who owes what)",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } },
+          { "name": "onlyPending", "in": "query", "schema": { "type": "boolean", "default": false } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated balances",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "balances": { "type": "array", "items": { "type": "object" } },
+                        "total": { "type": "integer" },
+                        "limit": { "type": "integer" },
+                        "offset": { "type": "integer" },
+                        "hasMore": { "type": "boolean" }
+                      }
+                    },
+                    "requestId": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/uploads": {
@@ -408,6 +467,78 @@
         "responses": { "200": { "description": "Customer soft deleted" } }
       }
     },
+    "/customers/{id}/measurements": {
+      "get": {
+        "tags": ["measurements"],
+        "summary": "List written measurements for a customer",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "garmentType", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Measurements list" } }
+      },
+      "post": {
+        "tags": ["measurements"],
+        "summary": "Create a written measurement record for a customer",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["garmentType", "values"],
+                "properties": {
+                  "garmentType": { "type": "string" },
+                  "values": { "type": "object" },
+                  "takenOn": { "type": "string", "format": "date" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Measurement created" }, "404": { "description": "Customer not found" } }
+      }
+    },
+    "/measurements/{id}": {
+      "patch": {
+        "tags": ["measurements"],
+        "summary": "Update a written measurement (optimistic concurrency)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["version"],
+                "properties": {
+                  "version": { "type": "integer" },
+                  "garmentType": { "type": "string" },
+                  "values": { "type": "object" },
+                  "takenOn": { "type": "string", "format": "date" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Updated measurement" }, "409": { "description": "Version conflict" } }
+      },
+      "delete": {
+        "tags": ["measurements"],
+        "summary": "Soft delete a written measurement",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
+            }
+          }
+        },
+        "responses": { "200": { "description": "Measurement soft deleted" }, "404": { "description": "Measurement not found" } }
+      }
+    },
     "/garments/{id}/alteration": {
       "post": {
         "tags": ["garments"],
@@ -468,9 +599,22 @@
     "/public/invoices/{token}": {
       "get": {
         "tags": ["orders"],
-        "summary": "Read-only public invoice",
-        "parameters": [{ "name": "token", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Invoice" }, "410": { "description": "Expired or revoked" } }
+        "security": [],
+        "summary": "Read-only public invoice (rate-limited, no-store, no-referrer, noindex)",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 24, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]{24,128}$" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Invoice" },
+          "400": { "description": "Invalid token format" },
+          "410": { "description": "Expired or revoked" },
+          "429": { "description": "Rate limited" }
+        }
       }
     },
     "/account/export": {
@@ -514,7 +658,7 @@
                       "type": "object",
                       "properties": {
                         "mutationId": { "type": "string" },
-                        "entity": { "type": "string" },
+                        "entity": { "type": "string", "enum": ["garments", "orders", "customers", "measurements", "payments"] },
                         "entityId": { "type": "string" },
                         "op": { "type": "string" },
                         "baseVersion": { "type": "integer" },

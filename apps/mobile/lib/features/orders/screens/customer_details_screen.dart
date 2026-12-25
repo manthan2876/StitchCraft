@@ -5,6 +5,7 @@ import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
+import 'package:stitchcraft/core/services/whatsapp_service.dart';
 import 'package:stitchcraft/core/utils/phone_utils.dart';
 import 'package:stitchcraft/core/widgets/state_views.dart';
 import 'package:stitchcraft/features/orders/widgets/add_measurements_bottom_sheet.dart';
@@ -403,16 +404,20 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
                                       foregroundColor: Colors.white,
                                       iconColor: Colors.white,
                                       onTap: () async {
-                                        final clean = _customerData!['phone']
-                                            .toString()
-                                            .replaceAll(RegExp(r'\D'), '');
-                                        final target = clean.startsWith('91') || clean.length != 10
-                                            ? clean
-                                            : '91$clean';
-                                        final uri = Uri.parse('https://wa.me/$target');
-                                        if (await canLaunchUrl(uri)) {
-                                          await launchUrl(uri,
-                                              mode: LaunchMode.externalApplication);
+                                        final launched = await WhatsAppService().openWhatsApp(
+                                          phoneNumber: _customerData!['phone'].toString(),
+                                          message: WhatsAppService.buildGreetingMessage(
+                                            customerName: _customerData!['name']?.toString(),
+                                            languageCode: Localizations.localeOf(context).languageCode,
+                                          ),
+                                        );
+                                        if (!launched && context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(
+                                              content: Text('Could not open WhatsApp. Please check the phone number and ensure WhatsApp is installed.'),
+                                              backgroundColor: AppTheme.alertRed,
+                                            ),
+                                          );
                                         }
                                       },
                                     ),

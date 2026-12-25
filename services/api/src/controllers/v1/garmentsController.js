@@ -53,7 +53,7 @@ export const listGarments = async (req, res) => {
   const { status, tag, q, cursor, limit = 50 } = req.query;
   const pageSize = Math.min(Math.max(Number(limit) || 50, 1), 500);
 
-  let query = client.from('garments').select('*').order('seq', { ascending: false }).limit(pageSize);
+  let query = client.from('garments').select('*').is('deleted_at', null).order('seq', { ascending: false }).limit(pageSize);
   if (status) {
     if (!isValidStatus(status)) {
       return sendJsonError(res, 400, 'INVALID_STATUS', `status must be one of ${STATUS_VALUES.join(', ')}`, { requestId: req.requestId });
@@ -134,7 +134,7 @@ export const patchGarment = async (req, res) => {
   }
 
   const shop = await getShop(client);
-  const existing = await client.from('garments').select('id,seq,status,due_date,urgent').eq('id', id).eq('shop_id', shop.id).maybeSingle();
+  const existing = await client.from('garments').select('id,seq,status,due_date,urgent').eq('id', id).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
   if (existing.error) throw existing.error;
   if (!existing.data) {
     return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found or belongs to another shop', { requestId: req.requestId });
@@ -146,6 +146,7 @@ export const patchGarment = async (req, res) => {
     .eq('id', id)
     .eq('shop_id', shop.id)
     .eq('version', body.version)
+    .is('deleted_at', null)
     .select()
     .single();
   if (updated.error) {
@@ -166,7 +167,7 @@ export const getGarmentConflict = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
   const { id } = req.params;
   const shop = await getShop(client);
-  const current = await client.from('garments').select('*').eq('id', id).eq('shop_id', shop.id).maybeSingle();
+  const current = await client.from('garments').select('*').eq('id', id).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
   if (current.error) throw current.error;
   if (!current.data) {
     return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found', { requestId: req.requestId });
@@ -187,6 +188,7 @@ export const alterGarment = async (req, res) => {
     .select('*')
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (garmentError) throw apiError('GARMENT_LOOKUP_FAILED', garmentError.message, 500);
   if (!garment) return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found', { requestId: req.requestId });

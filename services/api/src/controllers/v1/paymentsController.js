@@ -29,50 +29,38 @@ export const recordPayment = async (req, res) => {
   }
 
   const shop = await getShop(client);
-  const order = await client.from('orders').select('id,total_paise').eq('id', orderId).eq('shop_id', shop.id).maybeSingle();
-  if (order.error) throw order.error;
-  if (!order.data) {
-    return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or belongs to another shop', { requestId: req.requestId });
-  }
-
-  const paidResult = await client.from('payments').select('amount_paise,kind').eq('order_id', orderId).eq('shop_id', shop.id);
-  if (paidResult.error) throw paidResult.error;
-  const paid = (paidResult.data || []).reduce(
-    (sum, p) => sum + (p.kind === 'refund' ? -Number(p.amount_paise || 0) : Number(p.amount_paise || 0)),
-    0,
-  );
-  const total = Number(order.data.total_paise);
-  const newPaid = paid + Number(body.amountPaise);
-  if (body.kind === 'refund') {
-    if (Number(body.amountPaise) > paid) {
+  const { data, error } = await client.rpc('record_payment_atomic', {
+    p_shop_id: shop.id,
+    p_order_id: orderId,
+    p_kind: body.kind,
+    p_amount_paise: Number(body.amountPaise),
+    p_method: body.method || null,
+  });
+  if (error) {
+    const msg = error.message || 'Payment failed';
+    if (msg.includes('ORDER_NOT_FOUND')) {
+      return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or belongs to another shop', { requestId: req.requestId });
+    }
+    if (msg.includes('REFUND_EXCEEDS_PAID')) {
       return sendJsonError(res, 409, 'REFUND_EXCEEDS_PAID', 'Refund exceeds the amount already paid', { requestId: req.requestId });
     }
-  } else if (newPaid > total) {
-    return sendJsonError(res, 409, 'OVERPAYMENT', 'Payment exceeds the order balance', { requestId: req.requestId });
+    if (msg.includes('OVERPAYMENT')) {
+      return sendJsonError(res, 409, 'OVERPAYMENT', 'Payment exceeds the order balance', { requestId: req.requestId });
+    }
+    throw apiError('PAYMENT_CREATE_FAILED', msg, 400);
   }
 
-  const created = await client
-    .from('payments')
-    .insert({
-      shop_id: shop.id,
-      order_id: orderId,
-      kind: body.kind,
-      amount_paise: Number(body.amountPaise),
-      method: body.method || null,
-      paid_at: new Date().toISOString(),
-    })
-    .select()
-    .single();
-  if (created.error) throw apiError('PAYMENT_CREATE_FAILED', created.error.message, 400);
-
-  return res.status(201).json({ data: { payment: created.data, balancePaise: Math.max(0, total - newPaid) }, requestId: req.requestId });
+  return res.status(201).json({
+    data: { payment: data?.payment, balancePaise: Number(data?.balancePaise ?? 0) },
+    requestId: req.requestId,
+  });
 };
 
 export const listPayments = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
   const { id: orderId } = req.params;
   const shop = await getShop(client);
-  const order = await client.from('orders').select('id').eq('id', orderId).eq('shop_id', shop.id).maybeSingle();
+  const order = await client.from('orders').select('id').eq('id', orderId).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
   if (order.error) throw order.error;
   if (!order.data) {
     return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or belongs to another shop', { requestId: req.requestId });

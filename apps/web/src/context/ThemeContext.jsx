@@ -2,12 +2,34 @@ import React, { createContext, useState, useEffect, useContext } from 'react';
 
 const ThemeContext = createContext();
 
+const getSystemTheme = () => {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'light';
+};
+
 export const ThemeProvider = ({ children }) => {
-  const [theme, setTheme] = useState(() => {
+  const [themePreference, setThemePreference] = useState(() => {
     const saved = localStorage.getItem('stitchcraft_theme');
-    // Default to dark mode to keep the original wow-factor aesthetics as default
-    return saved === 'light' ? 'light' : 'dark';
+    return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
   });
+
+  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleChange = (event) => setSystemTheme(event.matches ? 'dark' : 'light');
+    if (mq.addEventListener) {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, []);
+
+  const theme = themePreference === 'system' ? systemTheme : themePreference;
 
   useEffect(() => {
     const root = window.document.documentElement;
@@ -20,15 +42,21 @@ export const ThemeProvider = ({ children }) => {
       root.classList.add('dark');
       root.setAttribute('data-theme', 'dark');
     }
-    localStorage.setItem('stitchcraft_theme', theme);
-  }, [theme]);
+    localStorage.setItem('stitchcraft_theme', themePreference);
+  }, [theme, themePreference]);
+
+  const setTheme = (next) => {
+    if (next === 'light' || next === 'dark' || next === 'system') {
+      setThemePreference(next);
+    }
+  };
 
   const toggleTheme = () => {
-    setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
+    setThemePreference(theme === 'light' ? 'dark' : 'light');
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, themePreference, setTheme, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

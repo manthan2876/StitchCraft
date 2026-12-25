@@ -10,11 +10,12 @@ import {
 import { FaWhatsapp } from 'react-icons/fa';
 import { useLanguage } from '../context/LanguageContext';
 import { validateMinLength, validatePhone, validateEmail } from '../utils/formValidators';
+import { buildGreetingMessage, formatWhatsAppPhone, openWhatsApp } from '../utils/whatsapp';
 
 export const CustomerDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [customer, setCustomer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('Overview'); // 'Overview', 'Measurements'
@@ -48,17 +49,29 @@ export const CustomerDetails = () => {
     return val === key ? fallback : val;
   };
 
+  const [shirtRecord, setShirtRecord] = useState(null);
+  const [pantRecord, setPantRecord] = useState(null);
+
   const fetchCustomerDetails = async () => {
     setLoading(true);
     try {
-      const res = await api.get(`/customers/${id}`);
-      const data = unwrapData(res);
+      const [custRes, measRes] = await Promise.all([
+        api.get(`/customers/${id}`),
+        api.get(`/customers/${id}/measurements`).catch(() => ({ data: { measurements: [] } })),
+      ]);
+      const data = unwrapData(custRes);
       const cust = normalizeCustomer(data?.customer);
       const orders = (data?.orders || []).map((o) => normalizeOrder(o, { customer: cust }));
-      setCustomer({ ...cust, orders });
-      setShirtMeasures({});
-      setPantMeasures({});
+      const measurements = unwrapData(measRes)?.measurements || [];
+      const shirtRow = measurements.find((m) => String(m.garment_type).toLowerCase() === 'shirt') || null;
+      const pantRow = measurements.find((m) => String(m.garment_type).toLowerCase() === 'pant') || null;
+
+      setShirtRecord(shirtRow);
+      setPantRecord(pantRow);
+      setShirtMeasures(shirtRow?.values || {});
+      setPantMeasures(pantRow?.values || {});
       setOtherNotes(cust?.notes || '');
+      setCustomer({ ...cust, orders, ordersCount: orders.length });
     } catch (err) {
       console.error('Failed to fetch customer details:', err);
     } finally {
@@ -70,18 +83,41 @@ export const CustomerDetails = () => {
     fetchCustomerDetails();
   }, [id]);
 
+  const upsertMeasurementSet = async (garmentType, values, existing) => {
+    const hasValues = Object.values(values || {}).some((v) => String(v ?? '').trim() !== '');
+    if (!hasValues && !existing) return null;
+    if (existing) {
+      const res = await api.patch(`/measurements/${existing.id}`, {
+        values,
+        version: existing.version,
+      });
+      return unwrapData(res)?.measurement || existing;
+    }
+    const res = await api.post(`/customers/${id}/measurements`, {
+      garmentType,
+      values,
+    });
+    return unwrapData(res)?.measurement || null;
+  };
+
   const handleSaveMeasurements = async () => {
     try {
-      const res = await api.patch(`/customers/${id}`, {
-        notes: otherNotes || null,
-        version: customer?.version,
-      });
-      const updated = normalizeCustomer(unwrapData(res)?.customer);
-      setCustomer(prev => ({ ...prev, ...updated }));
+      const [savedShirt, savedPant, custRes] = await Promise.all([
+        upsertMeasurementSet('shirt', shirtMeasures, shirtRecord),
+        upsertMeasurementSet('pant', pantMeasures, pantRecord),
+        api.patch(`/customers/${id}`, {
+          notes: otherNotes || null,
+          version: customer?.version,
+        }),
+      ]);
+      if (savedShirt) setShirtRecord(savedShirt);
+      if (savedPant) setPantRecord(savedPant);
+      const updated = normalizeCustomer(unwrapData(custRes)?.customer);
+      setCustomer((prev) => ({ ...prev, ...updated }));
       setIsEditingMeasures(false);
     } catch (err) {
-      console.error('Failed to update customer notes:', err);
-      alert('Error updating customer notes.');
+      console.error('Failed to save measurements:', err);
+      alert(err.message || 'Error saving measurements.');
     }
   };
 
@@ -204,19 +240,21 @@ export const CustomerDetails = () => {
             <h3 className="text-xl font-bold text-text-main tracking-wide">{customer.name}</h3>
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 mt-1.5 text-xs text-text-muted">
               <span className="flex items-center gap-1">
-                <MdPhone className="w-4 h-4 text-color-accent-purple" /> {customer.phone}
-                <button
-                  onClick={() => {
-                    const cleanPhone = customer.phone.replace(/\D/g, '');
-                    const formattedPhone = cleanPhone.length === 10 ? '91' + cleanPhone : cleanPhone;
-                    const message = `Hello ${customer.name}, hope you are doing well!`;
-                    window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(message)}`, '_blank');
-                  }}
-                  className="ml-1.5 p-1 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-500 rounded-lg transition-all cursor-pointer flex items-center justify-center"
-                  title="WhatsApp"
-                >
-                  <FaWhatsapp className="w-3.5 h-3.5" />
-                </button>
+                <MdPhone className="w-4 h-4 text-color-accent-purple" /> {customer.phone || 'N/A'}
+                {formatWhatsAppPhone(customer.phone) && (
+                  <button
+                    type="button"
+                    onClick={() => openWhatsApp(
+                      customer.phone,
+                      buildGreetingMessage({ customerName: customer.name, language }),
+                    )}
+                    className="ml-1.5 p-1 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-500 rounded-lg transition-all cursor-pointer flex items-center justify-center"
+                    title="WhatsApp"
+                    aria-label="WhatsApp"
+                  >
+                    <FaWhatsapp className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </span>
               {customer.email && (<span className="flex items-center gap-1"><MdMail className="w-4 h-4 text-color-accent-purple" /> {customer.email}</span>)}
               {customer.address && (<span className="flex items-center gap-1"><MdLocationOn className="w-4 h-4 text-color-accent-purple" /> {customer.address}</span>)}
@@ -258,7 +296,7 @@ export const CustomerDetails = () => {
           <Card className="md:col-span-3 flex flex-col gap-4">
             <h3 className="text-base font-bold text-text-main tracking-wide">{tf('clientSummary', 'Client Summary')}</h3>
             <p className="text-sm text-text-muted leading-relaxed">
-              Customer profile record for {customer.name}.
+              {tf('customerProfileRecord', 'Customer profile record for {name}.').replace('{name}', customer.name)}
             </p>
             <div className="bg-bg-secondary p-4 rounded-xl border border-border-subtle mt-2 flex flex-col gap-2">
               <span className="text-xs font-bold text-text-main uppercase tracking-wider">{tf('clientProfileContacts', 'Client Contacts')}</span>

@@ -32,19 +32,19 @@ export const PerformanceTracker = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle font-semibold">
-            {!stats.karigarPerformance || stats.karigarPerformance.length === 0 ? (
+            {!stats.machinePerformance || stats.machinePerformance.length === 0 ? (
               <tr>
                 <td colSpan="4" className="py-6 text-center text-xs text-text-muted font-bold">
                   {tf('noArtisans', 'No artisan performance metrics found.')}
                 </td>
               </tr>
             ) : (
-              stats.karigarPerformance.map((k) => (
+              stats.machinePerformance.map((k) => (
                 <tr key={k._id} className="hover:bg-bg-hover/30 transition-colors">
                   <td className="py-3 text-sm font-semibold text-text-main">
-                    <Link to={`/karigars/${k._id}`} className="text-color-accent-purple hover:underline font-bold">
+                    <span className="text-text-main font-bold">
                       {k.name}
-                    </Link>
+                    </span>
                     <span className="text-[9px] text-text-muted block font-extrabold mt-0.5 uppercase tracking-wide">
                       {tf(k.specialization.toLowerCase(), k.specialization)}
                     </span>

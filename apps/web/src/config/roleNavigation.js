@@ -2,7 +2,6 @@ export const ROLE = {
   OWNER: 'owner',
   MANAGER: 'manager',
   STAFF: 'staff',
-  KARIGAR: 'karigar',
   TAILOR: 'tailor',
 };
 
@@ -19,7 +18,7 @@ export const canAccessPath = (role, pathname) => {
       !pathname.startsWith('/account');
   }
 
-  if (normalized === ROLE.KARIGAR || normalized === ROLE.TAILOR) {
+  if (normalized === ROLE.TAILOR) {
     return pathname === '/dashboard' ||
       pathname === '/profile' ||
       pathname === '/orders' ||

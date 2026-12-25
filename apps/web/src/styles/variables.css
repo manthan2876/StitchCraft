@@ -1,96 +1,109 @@
 /* src/styles/variables.css */
+/* Unified Tailor Atelier tokens matching apps/mobile/lib/core/theme/design_tokens.dart */
 :root {
-  /* Color Palette (Deep dark theme matching TailAdmin colors) */
-  --color-bg-primary: #101828;      /* Page body bg (Dark) */
-  --color-bg-secondary: #1a2231;    /* Header/Card bg (Dark) */
-  --color-secondary: #1a2231;
-  --color-bg-sidebar: #101828;      /* Sidebar bg (Dark) */
-  --color-bg-card: #1a2231;
-  --color-bg-card-hover: #1e293b;
-  --color-bg-input: #1a2231;
-  --color-bg-modal: #1a2231;
-  --color-bg-hover: rgba(255, 255, 255, 0.05);
+  /* Dark (Charcoal) */
+  --color-bg-primary: #1C1A17;
+  --color-bg-secondary: #27241F;
+  --color-secondary: #27241F;
+  --color-bg-sidebar: #1C1A17;
+  --color-bg-card: #27241F;
+  --color-bg-card-hover: #302C26;
+  --color-bg-input: #27241F;
+  --color-bg-modal: #27241F;
+  --color-bg-hover: rgba(246, 242, 234, 0.06);
 
   /* Text Colors */
-  --color-text-main: #ffffff;
-  --color-text-muted: #98a2b3;      /* Muted text (Dark) */
-  --color-text-inverse: #101828;
+  --color-text-main: #F6F2EA;
+  --color-text-muted: #C2B9A8;
+  --color-text-inverse: #1C1A17;
+  --color-text-dark: #1F1B16;
 
-  /* Accent Colors */
-  --color-accent-purple: #465fff;    /* brand-500 */
-  --color-accent-purple-hover: #3641f5; /* brand-600 */
-  --color-accent-pink: #f43f5e;     /* rose-500 */
-  --color-accent-blue: #3b82f6;     /* blue-500 */
-  --color-accent-cyan: #06b6d4;     /* cyan-500 */
-  --color-accent-emerald: #10b981;  /* emerald-500 */
-  --color-accent-amber: #f59e0b;    /* amber-500 */
+  /* Accent Colors (high-contrast on dark) */
+  --color-accent-purple: #A9B6DD;
+  --color-accent-purple-hover: #BDC8E8;
+  --color-accent-pink: #F28B82;
+  --color-accent-blue: #A9B6DD;
+  --color-accent-cyan: #7FD1A8;
+  --color-accent-emerald: #7FD1A8;
+  --color-accent-amber: #E8B85C;
 
-  /* Tailwind CSS v4 color mappings for double-prefix accent classes */
-  --color-color-accent-purple: #465fff;
-  --color-color-accent-pink: #f43f5e;
-  --color-color-accent-blue: #3b82f6;
-  --color-color-accent-cyan: #06b6d4;
-  --color-color-accent-emerald: #10b981;
-  --color-color-accent-amber: #f59e0b;
+  /* Double-prefix compatibility tokens */
+  --color-color-accent-purple: #A9B6DD;
+  --color-color-accent-pink: #F28B82;
+  --color-color-accent-blue: #A9B6DD;
+  --color-color-accent-cyan: #7FD1A8;
+  --color-color-accent-emerald: #7FD1A8;
+  --color-color-accent-amber: #E8B85C;
 
-  /* Skeuomorphic Color Mappings */
-  --color-leather-brown: #334155;    /* Outer shadow color */
-  --color-leather-dark: #1e293b;
-  --color-gold: #3b82f6;
+  /* Legacy surface mappings (flat, no heavy glow) */
+  --color-leather-brown: #4A443A;
+  --color-leather-dark: #27241F;
+  --color-gold: #A9B6DD;
 
-  /* Gradients (Flat or subtle gradients matching TailAdmin) */
-  --grad-purple: linear-gradient(135deg, #465fff, #3641f5);
-  --grad-pink: linear-gradient(135deg, #f43f5e, #e11d48);
-  --grad-card-blue: linear-gradient(135deg, #3b82f6, #2563eb);
-  --grad-dark-leather: linear-gradient(180deg, #1e293b, #0f172a);
-  --grad-metallic: linear-gradient(135deg, #f3f4f6, #e5e7eb, #f3f4f6);
+  --grad-purple: linear-gradient(135deg, #2B3A67, #3A4D85);
+  --grad-pink: linear-gradient(135deg, #B3372B, #C9493D);
+  --grad-card-blue: linear-gradient(135deg, #2B3A67, #3A4D85);
+  --grad-dark-leather: linear-gradient(180deg, #27241F, #1C1A17);
+  --grad-metallic: linear-gradient(135deg, #F6F2EA, #E2DBCD, #F6F2EA);
 
-  /* Shadows (Subtle theme-xs matching TailAdmin) */
-  --shadow-skeuo-button: 0px 1px 2px 0px rgba(16, 24, 40, 0.05);
-  --shadow-skeuo-button-pressed: inset 0px 1px 2px 0px rgba(16, 24, 40, 0.1);
-  --shadow-neon-purple: 0 0 10px rgba(70, 95, 255, 0.15);
-  --shadow-card: 0px 1px 3px 0px rgba(16, 24, 40, 0.1), 0px 1px 2px 0px rgba(16, 24, 40, 0.06);
+  --shadow-skeuo-button: none;
+  --shadow-skeuo-button-pressed: none;
+  --shadow-neon-purple: none;
+  --shadow-card: none;
 
   /* Borders */
-  --border-neon: 1px solid #1d2939;
-  --border-radius-card: 16px;       /* rounded-2xl */
-  --border-radius-pill: 9999px;     /* rounded-full */
-  --color-border-subtle: #1d2939;   /* gray-800 */
-  --color-border-medium: #344054;   /* gray-700 */
-  --color-border-strong: #475467;   /* gray-600 */
+  --border-neon: 1px solid #4A443A;
+  --border-radius-card: 12px;
+  --border-radius-pill: 9999px;
+  --color-border-subtle: #4A443A;
+  --color-border-medium: #5A5347;
+  --color-border-strong: #6E6658;
 
-  /* Theme-specific Range and Card variables */
-  --calendar-range-bg: rgba(70, 95, 255, 0.12);
-  --calendar-range-color: rgba(70, 95, 255, 0.12);
-  --shop-active-grad: linear-gradient(135deg, #1e293b, #101828);
+  --calendar-range-bg: rgba(169, 182, 221, 0.16);
+  --calendar-range-color: rgba(169, 182, 221, 0.16);
+  --shop-active-grad: linear-gradient(135deg, #27241F, #1C1A17);
 }
 
-/* Premium Light Theme Variables Overrides */
+/* Light (Paper & Indigo) */
 .light-theme {
-  --color-bg-primary: #f9fafb;      /* Page body bg (Light) */
-  --color-bg-secondary: #ffffff;    /* Header/Card bg (Light) */
-  --color-secondary: #ffffff;
-  --color-bg-sidebar: #ffffff;      /* Sidebar bg (Light) */
-  --color-bg-card: #ffffff;
-  --color-bg-card-hover: #f2f4f7;   /* gray-100 */
-  --color-bg-input: #ffffff;
-  --color-bg-modal: #ffffff;
-  --color-bg-hover: rgba(70, 95, 255, 0.05);
+  --color-bg-primary: #F6F2EA;
+  --color-bg-secondary: #FFFFFF;
+  --color-secondary: #FFFFFF;
+  --color-bg-sidebar: #FFFFFF;
+  --color-bg-card: #FFFFFF;
+  --color-bg-card-hover: #EFEAE0;
+  --color-bg-input: #FFFFFF;
+  --color-bg-modal: #FFFFFF;
+  --color-bg-hover: rgba(43, 58, 103, 0.05);
 
-  --color-text-main: #344054;       /* Main text (Light) */
-  --color-text-muted: #667085;      /* Muted text (Light) */
-  --color-text-inverse: #ffffff;
-  --color-text-dark: #101828;
+  --color-text-main: #1F1B16;
+  --color-text-muted: #5C625F;
+  --color-text-inverse: #FFFFFF;
+  --color-text-dark: #1F1B16;
 
-  --color-border-subtle: #e4e7ec;   /* gray-200 */
-  --color-border-medium: #d0d5dd;   /* gray-300 */
-  --color-border-strong: #98a2b3;   /* gray-400 */
+  --color-accent-purple: #2B3A67;
+  --color-accent-purple-hover: #212E52;
+  --color-accent-pink: #B3372B;
+  --color-accent-blue: #2B3A67;
+  --color-accent-cyan: #2F6B4F;
+  --color-accent-emerald: #2F6B4F;
+  --color-accent-amber: #A8741A;
 
-  --border-neon: 1px solid #e4e7ec;
-  --shadow-card: 0px 1px 3px 0px rgba(16, 24, 40, 0.1), 0px 1px 2px 0px rgba(16, 24, 40, 0.06);
+  --color-color-accent-purple: #2B3A67;
+  --color-color-accent-pink: #B3372B;
+  --color-color-accent-blue: #2B3A67;
+  --color-color-accent-cyan: #2F6B4F;
+  --color-color-accent-emerald: #2F6B4F;
+  --color-color-accent-amber: #A8741A;
 
-  /* Light Theme overrides for range and active shop cards */
-  --calendar-range-bg: #ecf3ff;     /* brand-50 */
-  --calendar-range-color: #ecf3ff;
-  --shop-active-grad: linear-gradient(135deg, #f9fafb, #ffffff);
+  --color-border-subtle: #E2DBCD;
+  --color-border-medium: #CFC6B4;
+  --color-border-strong: #B5AA96;
+
+  --border-neon: 1px solid #E2DBCD;
+  --shadow-card: none;
+
+  --calendar-range-bg: rgba(43, 58, 103, 0.10);
+  --calendar-range-color: rgba(43, 58, 103, 0.10);
+  --shop-active-grad: linear-gradient(135deg, #FFFFFF, #F6F2EA);
 }

@@ -14,6 +14,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/services/pdf_service.dart';
+import 'package:stitchcraft/core/services/whatsapp_service.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 
 class _InventoryChargeItem {
@@ -240,42 +241,35 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
     }
 
     final String materialBreakdown = inventoryCharges.isNotEmpty
-        ? "• Inventory Material Added: ${inventoryCharges.map((c) => "${c.itemName} (+₹${c.totalCharge.toStringAsFixed(0)})").join(', ')}\n"
+        ? "• Inventory Material Added: ${inventoryCharges.map((c) => "${c.itemName} (+${CurrencyUtils.formatINR(c.totalCharge, showDecimals: false)})").join(', ')}"
         : "";
 
     final String effectiveGstin = (_order!['shop']?['gstin'] ?? _shopGstin).toString().trim();
     final String effectiveUpi = (_order!['shop']?['upiId'] ?? _shopUpi).toString().trim();
-    final String gstinLine = effectiveGstin.isNotEmpty ? "GSTIN: $effectiveGstin\n" : "";
-    final String upiLine = effectiveUpi.isNotEmpty ? "UPI ID: $effectiveUpi\n" : "";
 
-    final String message = "Hello $customerName, here is the invoice $invoiceNumber for your tailoring order at $_shopName.\n"
-        "$gstinLine"
-        "$upiLine\n"
-        "• Stitching Service: ₹${stitchingPrice.toStringAsFixed(2)}\n"
-        "$materialBreakdown"
-        "Total Bill Amount: ₹${billTotal.toStringAsFixed(2)}\n"
-        "Paid: ₹${paid.toStringAsFixed(2)}\n"
-        "Balance Due: ₹${balance.toStringAsFixed(2)}\n\n"
-        "View bill online: $guestUrl\n\n"
-        "Thank you for choosing $_shopName!";
+    final launched = await WhatsAppService().sendInvoice(
+      phoneNumber: customerPhone,
+      customerName: customerName,
+      invoiceNumber: invoiceNumber,
+      shopName: _shopName,
+      stitchingPrice: stitchingPrice,
+      totalAmount: billTotal,
+      paidAmount: paid,
+      balanceAmount: balance,
+      materialBreakdown: materialBreakdown,
+      gstin: effectiveGstin,
+      upiId: effectiveUpi,
+      invoiceUrl: guestUrl,
+      languageCode: Localizations.localeOf(context).languageCode,
+    );
 
-    final cleanPhone = customerPhone.replaceAll(RegExp(r'\D'), '');
-    final targetPhone = cleanPhone.startsWith('91') || cleanPhone.length != 10 ? cleanPhone : '91$cleanPhone';
-    final String url = "https://wa.me/$targetPhone?text=${Uri.encodeComponent(message)}";
-
-    try {
-      final uri = Uri.parse(url);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        throw Exception('Could not launch WhatsApp');
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error launching WhatsApp: $e'), backgroundColor: AppTheme.alertRed),
-        );
-      }
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open WhatsApp. Please check the phone number and ensure WhatsApp is installed.'),
+          backgroundColor: AppTheme.alertRed,
+        ),
+      );
     }
   }
 
@@ -316,27 +310,24 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
       return;
     }
 
-    final String message = "Dear $customerName, friendly reminder regarding outstanding balance of ₹${balance.toStringAsFixed(2)} for invoice $invoiceNumber at $_shopName.\n\n"
-        "View bill: $guestUrl\n\n"
-        "Thank you, $_shopName.";
+    final launched = await WhatsAppService().sendPaymentReminder(
+      phoneNumber: customerPhone,
+      customerName: customerName,
+      orderId: orderId,
+      invoiceNumber: invoiceNumber,
+      balanceAmount: balance,
+      shopName: _shopName,
+      invoiceUrl: guestUrl,
+      languageCode: Localizations.localeOf(context).languageCode,
+    );
 
-    final cleanPhone = customerPhone.replaceAll(RegExp(r'\D'), '');
-    final targetPhone = cleanPhone.startsWith('91') || cleanPhone.length != 10 ? cleanPhone : '91$cleanPhone';
-    final String url = "https://wa.me/$targetPhone?text=${Uri.encodeComponent(message)}";
-
-    try {
-      final uri = Uri.parse(url);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        throw Exception('Could not launch WhatsApp');
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error launching WhatsApp: $e'), backgroundColor: AppTheme.alertRed),
-        );
-      }
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not open WhatsApp. Please check the phone number and ensure WhatsApp is installed.'),
+          backgroundColor: AppTheme.alertRed,
+        ),
+      );
     }
   }
 

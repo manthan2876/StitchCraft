@@ -16,7 +16,7 @@ export const useNewOrder = (_tf) => {
   const queryCustomerId = searchParams.get('customerId');
 
   const [rawCustomers, setRawCustomers] = useState([]);
-  const [karigars, setKarigars] = useState([]);
+  const [catalogItems, setCatalogItems] = useState([]);
   const [inventoryItems, setInventoryItems] = useState([]);
 
   // Aster state
@@ -24,9 +24,6 @@ export const useNewOrder = (_tf) => {
   const [asterQuantity, setAsterQuantity] = useState('');
   const [asterInventoryItem, setAsterInventoryItem] = useState('');
   const [asterSellingPrice, setAsterSellingPrice] = useState('');
-
-  // Karigar
-  const [assignedKarigar, setAssignedKarigar] = useState('');
 
   // Measurement type — default Maap
   const [measurementType, setMeasurementType] = useState('Maap');
@@ -57,7 +54,9 @@ export const useNewOrder = (_tf) => {
     api.get('/customers')
       .then((res) => setRawCustomers((unwrapData(res)?.customers || []).map(normalizeCustomer)))
       .catch(console.error);
-    setKarigars([]);
+    api.get('/garment-catalog')
+      .then((res) => setCatalogItems(unwrapData(res)?.items || []))
+      .catch(() => setCatalogItems([]));
     setInventoryItems([]);
   }, []);
 
@@ -123,11 +122,21 @@ export const useNewOrder = (_tf) => {
   const updateItem = (id, field, value) => {
     const nextItems = items.map((it) => {
       if (it.id !== id) return it;
+      if (field === 'apparelType') {
+        const match = catalogItems.find((c) => c.name.toLowerCase() === String(value).toLowerCase());
+        if (match) {
+          return {
+            ...it,
+            apparelType: value,
+            price: String((Number(match.default_price_paise || 0)) / 100),
+          };
+        }
+      }
       return { ...it, [field]: value };
     });
     setItems(nextItems);
 
-    if (field === 'price' || field === 'quantity') {
+    if (field === 'price' || field === 'quantity' || field === 'apparelType') {
       const sum = nextItems.reduce((acc, it) => acc + (parseFloat(it.price) || 0) * (parseInt(it.quantity) || 1), 0);
       if (sum > 0) setTotalAmount(String(sum));
     }
@@ -161,8 +170,10 @@ export const useNewOrder = (_tf) => {
     if (custMode === 'new') {
       const nameErr = validateMinLength(newCustName, 2, 'Customer name');
       if (nameErr) errs.newCustName = nameErr;
-      const phoneErr = validatePhone(newCustPhone, true);
-      if (phoneErr) errs.newCustPhone = phoneErr;
+      if (newCustPhone && newCustPhone.trim()) {
+        const phoneErr = validatePhone(newCustPhone, false);
+        if (phoneErr) errs.newCustPhone = phoneErr;
+      }
     } else {
       if (!selectedCustomerId) {
         errs.selectedCustomerId = 'Please select a customer';
@@ -184,9 +195,7 @@ export const useNewOrder = (_tf) => {
     }
 
     if (needsAster) {
-      const qtyErr = validateNumber(asterQuantity, 'Lining quantity', { allowZero: false });
-      if (qtyErr) errs.asterQuantity = qtyErr;
-      const spErr = validateNumber(asterSellingPrice, 'Lining price', { allowZero: false });
+      const spErr = validateNumber(asterSellingPrice, 'Lining charge', { allowZero: true });
       if (spErr) errs.asterSellingPrice = spErr;
     }
 
@@ -244,27 +253,42 @@ export const useNewOrder = (_tf) => {
       }
 
       const defaultDueDate = deliveryDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-      const baseTag = Math.floor(Date.now() / 1000) % 90000 + 1000;
+      const liningRupees = needsAster ? (parseFloat(asterSellingPrice) || 0) : 0;
       const orderData = {
-        customerId: resolvedCustomerId,
-        totalPaise: rupeesToPaise(parseFloat(totalAmount) || 0),
+        idempotencyKey: crypto.randomUUID(),
+        customerId: custMode === 'select' ? customerId : undefined,
+        newCustomer: custMode === 'new' ? { name: customerName, phone: newCustPhone || null } : undefined,
         advancePaise: rupeesToPaise(parseFloat(advancePaid) || 0),
         method: 'cash',
         notes: measurements.notes || null,
         garments: items.map((it, idx) => ({
-          tagNo: baseTag + idx,
           type: String(it.apparelType || apparelType || 'blouse').toLowerCase(),
           dueDate: defaultDueDate,
           status: 'pending',
           urgent: false,
           pricePaise: rupeesToPaise(parseFloat(it.price) || (items.length === 1 ? parseFloat(totalAmount) || 0 : 0)),
-          liningPaise: needsAster && idx === 0 ? rupeesToPaise((parseFloat(asterQuantity) || 0) * (parseFloat(asterSellingPrice) || 0)) : 0,
+          liningPaise: idx === 0 ? rupeesToPaise(liningRupees) : 0,
           hasSample: measurementType === 'Maap',
         })),
       };
 
       const createdRes = await api.post('/orders', orderData);
-      const createdOrder = unwrapData(createdRes)?.order;
+      const createdPayload = unwrapData(createdRes);
+      const createdOrder = createdPayload?.order;
+      const primaryGarmentId = createdPayload?.garments?.[0]?.id;
+
+      // Attach uploaded maap photo to the first garment; keep the order even if attach fails
+      if (storagePath && primaryGarmentId) {
+        try {
+          await api.post(`/garments/${primaryGarmentId}/photos`, {
+            path: storagePath,
+            kind: 'sample',
+          });
+        } catch (photoErr) {
+          console.warn('Order created, but attaching sample photo failed:', photoErr);
+        }
+      }
+
       navigate(createdOrder?.id ? `/orders/${createdOrder.id}` : '/orders');
     } catch (err) {
       setSubmitError(err.message || 'Failed to create order.');
@@ -277,7 +301,7 @@ export const useNewOrder = (_tf) => {
 
   return {
     rawCustomers,
-    karigars,
+    catalogItems,
     inventoryItems,
     needsAster,
     setNeedsAster,
@@ -287,8 +311,6 @@ export const useNewOrder = (_tf) => {
     setAsterInventoryItem,
     asterSellingPrice,
     setAsterSellingPrice,
-    assignedKarigar,
-    setAssignedKarigar,
     measurementType,
     setMeasurementType,
     maapPhoto,

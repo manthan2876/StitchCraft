@@ -8,7 +8,7 @@ export const listCustomers = async (req, res) => {
   const pageSize = Math.min(Math.max(Number(limit) || 50, 1), 500);
   const shop = await getShop(client);
 
-  let query = client.from('customers').select('*').eq('shop_id', shop.id).order('seq', { ascending: false }).limit(pageSize);
+  let query = client.from('customers').select('*').eq('shop_id', shop.id).is('deleted_at', null).order('seq', { ascending: false }).limit(pageSize);
   if (cursor) query = query.lte('seq', Number(cursor));
 
   const { data, error } = await query;
@@ -35,19 +35,16 @@ export const createCustomer = async (req, res) => {
   const client = getClient(req);
   const body = req.body || {};
   const name = normalizeName(body.name);
-  const phone = String(body.phone ?? '').trim();
+  const phone = body.phone !== undefined && body.phone !== null ? String(body.phone).trim() : '';
   if (!name || name.length < 2) {
     return res.status(400).json({ error: { code: 'INVALID_NAME', message: 'Name must be at least 2 characters', details: [], requestId: req.requestId } });
-  }
-  if (!phone) {
-    return res.status(400).json({ error: { code: 'INVALID_PHONE', message: 'Phone is required', details: [], requestId: req.requestId } });
   }
 
   const shop = await getShop(client);
   const { data, error } = await client.from('customers').insert({
     shop_id: shop.id,
     name,
-    phone,
+    phone: phone || null,
     email: body.email || null,
     notes: body.notes || null,
   }).select().single();
@@ -64,6 +61,7 @@ export const getCustomer = async (req, res) => {
     .select('*')
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (error) throw error;
   if (!customer) {
@@ -75,6 +73,7 @@ export const getCustomer = async (req, res) => {
     .select('*')
     .eq('customer_id', customer.id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .order('seq', { ascending: false })
     .limit(50);
   if (ordersError) throw ordersError;
@@ -111,6 +110,7 @@ export const patchCustomer = async (req, res) => {
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
     .eq('version', body.version)
+    .is('deleted_at', null)
     .select()
     .single();
   if (error || !data) {
@@ -128,10 +128,10 @@ export const deleteCustomer = async (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_VERSION', message: 'version must be an integer', details: [], requestId: req.requestId } });
   }
 
-  let query = client.from('customers').update({ deleted_at: new Date().toISOString() }).eq('id', req.params.id).eq('shop_id', shop.id).select().single();
+  let query = client.from('customers').update({ deleted_at: new Date().toISOString() }).eq('id', req.params.id).eq('shop_id', shop.id).is('deleted_at', null);
   if (Number.isInteger(body.version)) query = query.eq('version', body.version);
 
-  const { data, error } = await query;
+  const { data, error } = await query.select().single();
   if (error || !data) {
     return res.status(404).json({ error: { code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found or belongs to another shop', details: [], requestId: req.requestId } });
   }

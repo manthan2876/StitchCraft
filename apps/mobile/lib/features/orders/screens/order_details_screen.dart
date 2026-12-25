@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:stitchcraft/core/config/app_env.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
@@ -10,6 +11,7 @@ import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/widgets/state_views.dart';
 import 'package:stitchcraft/core/widgets/record_payment_sheet.dart';
 import 'package:stitchcraft/core/services/notification_service.dart';
+import 'package:stitchcraft/core/services/whatsapp_service.dart';
 import 'package:stitchcraft/features/orders/widgets/outsource_order_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'dart:developer' as developer;
@@ -609,15 +611,109 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
+  Future<String> _resolvePublicInvoiceUrl(String orderId) async {
+    final existingToken = (_order?['shareToken'] ?? _order?['share_token'] ?? '')
+        .toString()
+        .trim();
+    if (existingToken.isNotEmpty) {
+      return '${AppEnv.webInvoiceUrl}/invoice/share/$existingToken';
+    }
+
+    if (orderId.trim().isEmpty) return '';
+
+    final cacheKey = 'share_link_$orderId';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cachedRaw = prefs.getString(cacheKey);
+      if (cachedRaw != null && cachedRaw.isNotEmpty) {
+        final cached = json.decode(cachedRaw);
+        if (cached is Map) {
+          final cachedUrl = (cached['url'] ?? '').toString().trim();
+          final cachedToken = (cached['token'] ?? '').toString().trim();
+          final expiresAtRaw = (cached['expiresAt'] ?? '').toString().trim();
+          final expiresAt = expiresAtRaw.isNotEmpty
+              ? DateTime.tryParse(expiresAtRaw)
+              : null;
+          final isExpired =
+              expiresAt != null && expiresAt.isBefore(DateTime.now());
+          if (!isExpired && cachedUrl.isNotEmpty) {
+            if (_order != null && cachedToken.isNotEmpty) {
+              _order!['shareToken'] = cachedToken;
+            }
+            return cachedUrl;
+          }
+          if (isExpired) {
+            await prefs.remove(cacheKey);
+          }
+        }
+      }
+    } catch (e) {
+      developer.log('Could not read cached share link: $e');
+    }
+
+    try {
+      final token = await _authService.getToken();
+      if (token == null || token.isEmpty) return '';
+
+      final response = await http
+          .post(
+            Uri.parse('${AuthService.baseUrl}/orders/$orderId/share-link'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: '{}',
+          )
+          .timeout(const Duration(seconds: 5));
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final decoded = json.decode(response.body);
+        final data = decoded is Map ? (decoded['data'] ?? decoded) : null;
+        if (data is Map) {
+          final shareToken = (data['token'] ?? '').toString().trim();
+          final shareLinkObj = data['shareLink'];
+          final expiresAt = shareLinkObj is Map
+              ? (shareLinkObj['expires_at'] ?? '').toString().trim()
+              : '';
+          final resolvedUrl = shareToken.isNotEmpty
+              ? '${AppEnv.webInvoiceUrl}/invoice/share/$shareToken'
+              : (data['url'] ?? '').toString().trim();
+
+          if (resolvedUrl.isNotEmpty) {
+            if (_order != null && shareToken.isNotEmpty) {
+              _order!['shareToken'] = shareToken;
+            }
+            try {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString(
+                cacheKey,
+                json.encode({
+                  'url': resolvedUrl,
+                  'token': shareToken,
+                  'expiresAt': expiresAt,
+                }),
+              );
+            } catch (_) {}
+            return resolvedUrl;
+          }
+        }
+      }
+    } catch (e) {
+      developer.log('Could not generate public invoice share link: $e');
+    }
+    return '';
+  }
+
   Future<void> _sendWhatsAppStatusUpdate() async {
     if (_order == null) return;
     final String customerName = _order!['customerName'] ?? 'Customer';
     final String customerPhone =
         _order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '';
-    final String orderId = _order!['_id'] ?? _order!['id'] ?? '';
-    final String status = _order!['status'] ?? 'pending';
+    final String orderId = (_order!['_id'] ?? _order!['id'] ?? '').toString();
+    final String status = (_order!['status'] ?? 'Incoming').toString();
+    final String languageCode = Localizations.localeOf(context).languageCode;
 
-    if (customerPhone.isEmpty) {
+    if (customerPhone.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('No phone number linked to this customer'),
@@ -627,46 +723,27 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       return;
     }
 
-    String message =
-        "Hello $customerName, here is an update on your tailoring order #$orderId:\n\n"
-        "Status: *${status.toUpperCase()}*\n\n"
-        "We will notify you of further progress. Thank you!";
+    final String invoiceUrl = await _resolvePublicInvoiceUrl(orderId);
+    if (!mounted) return;
 
-    if (status.toLowerCase() == 'trial ready') {
-      message =
-          "Hello $customerName, friendly update: your tailoring order #$orderId is *READY FOR TRIAL*. Please drop by when convenient!\n\n"
-          "Thank you!";
-    } else if (status.toLowerCase() == 'ready' ||
-        status.toLowerCase() == 'ready to deliver') {
-      message =
-          "Hello $customerName, great news! Your tailoring order #$orderId is *READY FOR PICKUP*.\n\n"
-          "Thank you!";
-    }
+    final launched = await WhatsAppService().sendOrderUpdate(
+      customerPhone,
+      orderId,
+      status,
+      customerName: customerName,
+      invoiceUrl: invoiceUrl,
+      languageCode: languageCode,
+    );
 
-    final String cleanPhone = customerPhone.replaceAll(RegExp(r'\D'), '');
-    final String targetPhone =
-        cleanPhone.startsWith('91') || cleanPhone.length != 10
-        ? cleanPhone
-        : '91$cleanPhone';
-
-    final String url =
-        "https://wa.me/$targetPhone?text=${Uri.encodeComponent(message)}";
-    try {
-      final uri = Uri.parse(url);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        throw Exception('Could not launch WhatsApp');
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error launching WhatsApp: $e'),
-            backgroundColor: AppTheme.alertRed,
+    if (!launched && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not open WhatsApp. Please check the phone number and ensure WhatsApp is installed.',
           ),
-        );
-      }
+          backgroundColor: AppTheme.alertRed,
+        ),
+      );
     }
   }
 

@@ -9,13 +9,14 @@ import {
 import { FaWhatsapp } from 'react-icons/fa';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
+import { buildOrderUpdateMessage, formatWhatsAppPhone, openWhatsApp } from '../utils/whatsapp';
 import { useOrderDetails } from '../features/orders/hooks/useOrderDetails';
 import { PaymentModal } from '../features/orders/components/PaymentModal';
 import { DeleteOrderModal } from '../features/orders/components/DeleteOrderModal';
 
 export const OrderDetails = () => {
   const navigate = useNavigate();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const {
     order,
@@ -36,6 +37,10 @@ export const OrderDetails = () => {
     deleteError,
     handleRecordPayment,
     handleDeleteOrder,
+    handleCancelOrder,
+    handleCreateShareLink,
+    handleRevokeShareLink,
+    handleAlterGarment,
     handleStatusChange,
     noteText,
     setNoteText,
@@ -57,7 +62,7 @@ export const OrderDetails = () => {
   }
 
   if (!order) {
-    const isForbidden = fetchError?.toLowerCase().includes('forbidden') || fetchError?.toLowerCase().includes('karigar');
+    const isForbidden = fetchError?.toLowerCase().includes('forbidden');
     return (
       <Card className="flex flex-col items-center justify-center py-12 text-center gap-4">
         <h4 className="text-sm font-bold text-text-main">
@@ -80,22 +85,18 @@ export const OrderDetails = () => {
     );
   }
 
-  const asterPrice = order.needsAster ? ((order.asterSellingPrice || 0) * (order.asterQuantity || 0)) : 0;
-  const totalValue = order.price + asterPrice;
+  const totalValue = order.price;
   const balanceAmount = order.payment
     ? Math.max(0, order.payment.totalAmount - order.payment.paidAmount)
     : totalValue;
 
   const isFullyPaid = balanceAmount === 0;
-  const statusList = ['Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered', 'Cancelled'];
+  const statusList = ['Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
 
   const getStatusBadgeClass = (status) => {
     switch (status) {
-      case 'Incoming': return 'bg-blue-500/10 text-blue-500 border border-blue-500/20';
-      case 'Measuring': return 'bg-amber-500/10 text-amber-500 border border-amber-500/20';
-      case 'Cutting': return 'bg-cyan-500/10 text-cyan-500 border border-cyan-500/20';
+      case 'Pending': return 'bg-amber-500/10 text-amber-500 border border-amber-500/20';
       case 'Stitching': return 'bg-purple-500/10 text-purple-500 border border-purple-500/20';
-      case 'Checking': return 'bg-pink-500/10 text-pink-500 border border-pink-500/20';
       case 'Ready': return 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20';
       case 'Delivered': return 'bg-gray-500/10 text-gray-500 border border-gray-500/20';
       case 'Cancelled': return 'bg-rose-500/10 text-rose-500 border border-rose-500/20';
@@ -111,10 +112,50 @@ export const OrderDetails = () => {
           <MdArrowBack className="w-4 h-4" />
           <span>{tf('backToOrders', 'Back to Orders')}</span>
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const url = await handleCreateShareLink();
+              if (url) alert(`${tf('shareLinkCopied', 'Invoice link copied:')}\n${url}`);
+            }}
+            className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-text-main border border-border-medium font-semibold rounded-lg text-xs cursor-pointer flex items-center gap-1.5"
+          >
+            <FaWhatsapp className="w-3.5 h-3.5 text-color-accent-emerald" />
+            <span>{tf('shareInvoice', 'Share link')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              const suggested = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+              const dueDate = window.prompt(tf('newDueDatePrompt', 'Enter new alteration due date (YYYY-MM-DD):'), suggested);
+              if (dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate.trim())) {
+                await handleAlterGarment(dueDate.trim());
+              } else if (dueDate !== null) {
+                alert(tf('invalidDateFormat', 'Please enter a valid date in YYYY-MM-DD format.'));
+              }
+            }}
+            className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-color-accent-purple border border-border-medium font-semibold rounded-lg text-xs cursor-pointer"
+          >
+            {tf('alteration', 'Alteration')}
+          </button>
+          <button
+            type="button"
+            onClick={handleCancelOrder}
+            className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-color-accent-amber border border-border-medium font-semibold rounded-lg text-xs cursor-pointer"
+          >
+            {tf('cancelOrder', 'Cancel order')}
+          </button>
+          <button
+            type="button"
+            onClick={handleRevokeShareLink}
+            className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-text-muted border border-border-subtle font-semibold rounded-lg text-xs cursor-pointer"
+          >
+            {tf('revokeLink', 'Revoke link')}
+          </button>
           <Link
             to={`/orders/${order._id}/edit`}
-            className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-text-main border border-border-medium hover:border-color-accent-purple/50 font-bold rounded-xl shadow-lg text-xs cursor-pointer flex items-center gap-1 transition-all"
+            className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-text-main border border-border-medium hover:border-color-accent-purple/50 font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 transition-all"
           >
             <MdEdit className="w-3.5 h-3.5 text-color-accent-purple" />
             <span>{tf('editOrder', 'Edit Order')}</span>
@@ -145,7 +186,7 @@ export const OrderDetails = () => {
               </span>
             </div>
             <p className="text-xs text-text-muted mt-1.5 font-semibold">
-              {tf('customer', 'Customer')}: <Link to={`/customers/${order.customer?._id || order.customer}`} className="text-color-accent-purple hover:underline font-extrabold">{order.customerName}</Link>
+              {tf('customer', 'Customer')}: <Link to={`/customers/${order.customerId || order.customer?._id || order.customer}`} className="text-color-accent-purple hover:underline font-extrabold">{order.customerName}</Link>
             </p>
           </div>
         </div>
@@ -199,10 +240,10 @@ export const OrderDetails = () => {
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-border-subtle text-[10px] text-text-muted font-bold uppercase">
-                        <th className="pb-2">Garment</th>
-                        <th className="pb-2 text-center">Qty</th>
-                        <th className="pb-2 text-right">Unit Price</th>
-                        <th className="pb-2 text-right">Total</th>
+                        <th className="pb-2">{tf('garment', 'Garment')}</th>
+                        <th className="pb-2 text-center">{tf('qty', 'Qty')}</th>
+                        <th className="pb-2 text-right">{tf('unitPrice', 'Unit Price')}</th>
+                        <th className="pb-2 text-right">{tf('total', 'Total')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-subtle/50">
@@ -223,88 +264,29 @@ export const OrderDetails = () => {
               </div>
             )}
 
-            {/* Lining / Astar Details */}
-            <div className="flex flex-col gap-3 p-4 bg-bg-secondary border border-border-subtle rounded-2xl">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-color-accent-pink/10 flex items-center justify-center text-color-accent-pink">
-                    <MdOutlineInventory className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-text-main">{tf('astarLining', 'Lining / Astar Material')}</h4>
-                    <p className="text-[10px] text-text-muted font-medium mt-0.5">
-                      {order.needsAster
-                        ? `${tf('required', 'Required')}: ${order.asterQuantity} ${order.asterInventoryItem?.unit || 'meters'}`
-                        : tf('notRequired', 'No lining needed')}
-                    </p>
-                  </div>
-                </div>
-                <div className="self-start sm:self-auto">
-                  {order.needsAster ? (
-                    order.asterDeducted ? (
-                      <span style={{ whiteSpace: 'nowrap' }} className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 rounded-md">
-                        ✓ {tf('stockDeducted', 'Stock Deducted')}
-                      </span>
-                    ) : (
-                      <span style={{ whiteSpace: 'nowrap' }} className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider bg-amber-500/10 text-amber-500 border border-amber-500/20 rounded-md">
-                        ⚠ {tf('pendingDeduction', 'Pending Stitching')}
-                      </span>
-                    )
-                  ) : (
-                    <span style={{ whiteSpace: 'nowrap' }} className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider bg-bg-hover text-text-muted border border-border-subtle rounded-md">
-                      {tf('noVal', 'None')}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {order.needsAster && (
-                <div className="mt-2 pt-3 border-t border-border-subtle/50 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="flex flex-col">
-                    <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf('liningMaterial', 'Material')}</span>
-                    <span className="text-xs font-semibold text-text-main mt-0.5 truncate">{order.asterInventoryItem?.itemName || tf('unknown', 'Unknown')}</span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf('liningCostPrice', 'Cost/Unit')}</span>
-                    <span className="text-xs font-semibold text-text-main mt-0.5">₹{(order.asterCostPrice || 0).toFixed(2)}</span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf('liningSellingPrice', 'Selling/Unit')}</span>
-                    <span className="text-xs font-semibold text-text-main mt-0.5">₹{(order.asterSellingPrice || 0).toFixed(2)}</span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="text-[9px] font-bold text-color-accent-emerald uppercase tracking-wider">{tf('liningProfit', 'Total Profit')}</span>
-                    <span className="text-xs font-bold text-color-accent-emerald mt-0.5">₹{(order.asterProfit || 0).toFixed(2)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Assigned Karigar */}
-            <div className="p-4 bg-bg-secondary border border-border-subtle rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* Lining / Astar Charge (stitchcraft_v2 lining_paise) */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-bg-secondary border border-border-subtle rounded-2xl">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-color-accent-purple/10 flex items-center justify-center text-color-accent-purple">
-                  <MdAssignmentInd className="w-5 h-5" />
+                <div className="w-10 h-10 rounded-xl bg-color-accent-pink/10 flex items-center justify-center text-color-accent-pink">
+                  <MdOutlineInventory className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-text-main">{tf('assignedKarigar', 'Assigned Karigar')}</h4>
+                  <h4 className="text-xs font-bold text-text-main">{tf('astarLining', 'Lining / Astar')}</h4>
                   <p className="text-[10px] text-text-muted font-medium mt-0.5">
-                    {order.assignedKarigar ? order.assignedKarigar.specialization : tf('productionStaff', 'Tailoring Artisan')}
+                    {order.hasLining
+                      ? formatCurrency(order.liningAmount)
+                      : tf('notRequired', 'No lining needed')}
                   </p>
                 </div>
               </div>
               <div className="self-start sm:self-auto">
-                {order.assignedKarigar ? (
-                  <Link
-                    to={`/karigars/${order.assignedKarigar._id || order.assignedKarigar}`}
-                    style={{ whiteSpace: 'nowrap' }}
-                    className="px-3 py-1 bg-color-accent-purple/10 text-color-accent-purple border border-color-accent-purple/20 text-xs font-bold rounded-xl hover:bg-color-accent-purple/20 transition-all"
-                  >
-                    {order.assignedKarigar.name || order.assignedKarigar} →
-                  </Link>
+                {order.hasLining ? (
+                  <span style={{ whiteSpace: 'nowrap' }} className="px-2.5 py-1 text-xs font-bold bg-color-accent-pink/10 text-color-accent-pink border border-color-accent-pink/20 rounded-md">
+                    {formatCurrency(order.liningAmount)}
+                  </span>
                 ) : (
-                  <span style={{ whiteSpace: 'nowrap' }} className="px-2.5 py-1 text-[9px] font-black uppercase tracking-wider bg-rose-500/10 text-rose-500 border border-rose-500/20 rounded-md">
-                    {tf('unassigned', 'Unassigned')}
+                  <span style={{ whiteSpace: 'nowrap' }} className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider bg-bg-hover text-text-muted border border-border-subtle rounded-md">
+                    {tf('noVal', 'No')}
                   </span>
                 )}
               </div>
@@ -318,7 +300,7 @@ export const OrderDetails = () => {
                 📏 {tf('measurementsOrMaap', 'Measurements / Sizing')}
               </h3>
               <span className="self-start sm:self-auto text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded bg-bg-secondary border border-border-subtle text-text-muted whitespace-nowrap">
-                {order.measurementType === 'Maap' ? '🧵 Custom Maap' : '📐 Dimensions'}
+                {order.measurementType === 'Maap' ? `🧵 ${tf('customMaap', 'Custom Maap')}` : `📐 ${tf('dimensions', 'Dimensions')}`}
               </span>
             </div>
 
@@ -516,19 +498,33 @@ export const OrderDetails = () => {
 
               <div className="flex flex-col gap-2.5 text-xs text-text-muted font-semibold">
                 <span className="flex items-center gap-2">
-                  <MdPhone className="w-4 h-4 text-color-accent-purple" /> {order.customer?.phone || 'No phone recorded'}
-                  <button
-                    onClick={() => {
-                      const cleanPhone = (order.customer?.phone || '0000000000').replace(/\D/g, '');
-                      const formattedPhone = cleanPhone.length === 10 ? '91' + cleanPhone : cleanPhone;
-                      const message = `Hello ${order.customerName}, payment or details updates regarding your garment ${order.orderId} are available.`;
-                      window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(message)}`, '_blank');
-                    }}
-                    className="ml-1.5 p-1 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-500 rounded-lg transition-all cursor-pointer flex items-center justify-center"
-                    title="WhatsApp"
-                  >
-                    <FaWhatsapp className="w-3.5 h-3.5" />
-                  </button>
+                  <MdPhone className="w-4 h-4 text-color-accent-purple" /> {order.customerPhone || order.customer?.phone || 'No phone recorded'}
+                  {formatWhatsAppPhone(order.customerPhone || order.customer?.phone) && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const phone = order.customerPhone || order.customer?.phone;
+                        const existingToken = order.shareToken || order.share_token;
+                        const invoiceUrl = existingToken
+                          ? `${window.location.origin}/invoice/share/${existingToken}`
+                          : await handleCreateShareLink({ silent: true, copy: false });
+                        const message = buildOrderUpdateMessage({
+                          customerName: order.customerName,
+                          orderId: order.orderId,
+                          status: order.status,
+                          balanceAmount,
+                          invoiceUrl,
+                          language,
+                        });
+                        openWhatsApp(phone, message);
+                      }}
+                      className="ml-1.5 p-1 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-500 rounded-lg transition-all cursor-pointer flex items-center justify-center"
+                      title="WhatsApp"
+                      aria-label="WhatsApp"
+                    >
+                      <FaWhatsapp className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </span>
 
                 {order.customer?.address && (
@@ -547,7 +543,7 @@ export const OrderDetails = () => {
       <div className="bg-bg-card border border-border-subtle rounded-2xl p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-bold text-text-main">🗒️ Internal Notes</h3>
+            <h3 className="text-sm font-bold text-text-main">🗒️ {tf('internalNotes', 'Internal Notes')}</h3>
             <p className="text-[10px] text-text-muted mt-0.5 font-semibold">Private notes only visible to you</p>
           </div>
           <span className="text-[10px] font-bold text-text-muted bg-bg-secondary border border-border-subtle rounded-full px-2.5 py-1">
@@ -578,20 +574,29 @@ export const OrderDetails = () => {
         {/* Notes Timeline */}
         {(order.notes || []).length > 0 ? (
           <div className="flex flex-col gap-2.5">
-            {[...(order.notes || [])].reverse().map((note, idx) => (
-              <div key={idx} className="flex gap-3 bg-bg-secondary border border-border-subtle rounded-xl p-3">
-                <div className="w-1.5 h-1.5 rounded-full bg-color-accent-purple mt-1.5 shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs text-text-main leading-relaxed">{note.text}</p>
-                  <p className="text-[10px] text-text-muted mt-1 font-semibold">
-                    {new Date(note.addedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                  </p>
+            {[...(Array.isArray(order.notesList) ? order.notesList : (Array.isArray(order.notes) ? order.notes : []))].reverse().map((note, idx) => {
+              const rawDate = note?.addedAt || note?.createdAt;
+              const dt = rawDate ? new Date(rawDate) : null;
+              const formattedDate = dt && !Number.isNaN(dt.getTime())
+                ? dt.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                : '';
+              return (
+                <div key={idx} className="flex gap-3 bg-bg-secondary border border-border-subtle rounded-xl p-3">
+                  <div className="w-1.5 h-1.5 rounded-full bg-color-accent-purple mt-1.5 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs text-text-main leading-relaxed whitespace-pre-wrap">{typeof note === 'string' ? note : note.text}</p>
+                    {formattedDate && (
+                      <p className="text-[10px] text-text-muted mt-1 font-semibold">
+                        {formattedDate}
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
-          <p className="text-xs text-text-muted text-center py-4 font-semibold">No notes yet. Add the first one above.</p>
+          <p className="text-xs text-text-muted text-center py-4 font-semibold">{tf('noNotesYet', 'No notes yet. Add the first one above.')}</p>
         )}
       </div>
 

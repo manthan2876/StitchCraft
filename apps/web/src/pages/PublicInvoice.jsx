@@ -59,6 +59,21 @@ export const PublicInvoice = () => {
   };
 
   useEffect(() => {
+    const referrerMeta = document.createElement('meta');
+    referrerMeta.name = 'referrer';
+    referrerMeta.content = 'no-referrer';
+    const robotsMeta = document.createElement('meta');
+    robotsMeta.name = 'robots';
+    robotsMeta.content = 'noindex, nofollow';
+    document.head.appendChild(referrerMeta);
+    document.head.appendChild(robotsMeta);
+    return () => {
+      document.head.removeChild(referrerMeta);
+      document.head.removeChild(robotsMeta);
+    };
+  }, []);
+
+  useEffect(() => {
     fetchPublicInvoice();
   }, [id]);
 

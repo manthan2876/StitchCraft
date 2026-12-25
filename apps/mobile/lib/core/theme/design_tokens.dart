@@ -16,6 +16,9 @@ abstract final class AppColors {
   static const darkHairline = Color(0xFF4A443A);
   static const darkText = Color(0xFFF6F2EA);
   static const darkMutedText = Color(0xFFC2B9A8);
+  static const darkDone = Color(0xFF7FD1A8);
+  static const darkPending = Color(0xFFE8B85C);
+  static const darkLate = Color(0xFFF28B82);
   static const mutedText = Color(0xFF5C625F);
 }
 

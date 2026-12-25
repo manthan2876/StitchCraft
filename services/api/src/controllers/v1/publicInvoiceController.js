@@ -4,9 +4,13 @@ import { supabase as supabaseAdmin } from '../../config/supabase.js';
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
 
 export const getPublicInvoice = async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+
   const token = String(req.params.token || '');
-  if (!token) {
-    return res.status(400).json({ error: { code: 'INVALID_TOKEN', message: 'Token is required', details: [], requestId: req.requestId } });
+  if (!/^[A-Za-z0-9_-]{24,128}$/.test(token)) {
+    return res.status(400).json({ error: { code: 'INVALID_TOKEN', message: 'Invalid invoice token', details: [], requestId: req.requestId } });
   }
 
   const { data: link, error: linkError } = await supabaseAdmin
@@ -24,18 +28,26 @@ export const getPublicInvoice = async (req, res) => {
     .select('id,shop_id,customer_id,ordered_on,total_paise,notes,cancelled_at')
     .eq('id', link.order_id)
     .eq('shop_id', link.shop_id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (orderError) throw orderError;
   if (!order) {
     return res.status(404).json({ error: { code: 'INVOICE_NOT_FOUND', message: 'Invoice not found', details: [], requestId: req.requestId } });
   }
 
-  const [{ data: customer, error: customerError }, { data: garments, error: garmentsError }, { data: payments, error: paymentsError }] = await Promise.all([
-    supabaseAdmin.from('customers').select('id,name,phone,email').eq('id', order.customer_id).eq('shop_id', order.shop_id).maybeSingle(),
-    supabaseAdmin.from('garments').select('id,tag_no,garment_type,due_date,status,urgent,price_paise,lining_paise,alteration_count,sample_returned_at,delivered_at').eq('shop_id', order.shop_id).eq('order_id', order.id).order('seq', { ascending: true }),
+  const [
+    { data: shop, error: shopError },
+    { data: customer, error: customerError },
+    { data: garments, error: garmentsError },
+    { data: payments, error: paymentsError },
+  ] = await Promise.all([
+    supabaseAdmin.from('shops').select('id,name,phone,address,upi_id').eq('id', order.shop_id).maybeSingle(),
+    supabaseAdmin.from('customers').select('name').eq('id', order.customer_id).eq('shop_id', order.shop_id).maybeSingle(),
+    supabaseAdmin.from('garments').select('id,tag_no,garment_type,due_date,status,urgent,price_paise,lining_paise,alteration_count,sample_returned_at,delivered_at').eq('shop_id', order.shop_id).eq('order_id', order.id).is('deleted_at', null).order('seq', { ascending: true }),
     supabaseAdmin.from('payments').select('id,kind,amount_paise,method,paid_at').eq('shop_id', order.shop_id).eq('order_id', order.id).order('seq', { ascending: true }),
   ]);
 
+  if (shopError) throw shopError;
   if (customerError) throw customerError;
   if (garmentsError) throw garmentsError;
   if (paymentsError) throw paymentsError;
@@ -50,7 +62,13 @@ export const getPublicInvoice = async (req, res) => {
       issuedOn: order.ordered_on,
       currency: 'INR',
       customer: { name: customer?.name || 'Customer' },
-      shop: { id: order.shop_id },
+      shop: {
+        id: order.shop_id,
+        shopName: shop?.name || null,
+        phone: shop?.phone || null,
+        address: shop?.address || null,
+        upiId: shop?.upi_id || null,
+      },
       items: (garments || []).map((g) => ({
         id: g.id,
         tagNo: g.tag_no,

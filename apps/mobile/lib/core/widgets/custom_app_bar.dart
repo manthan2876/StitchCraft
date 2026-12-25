@@ -128,6 +128,8 @@ class _CustomAppBarState extends State<CustomAppBar> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     return AppBar(
       toolbarHeight: widget.toolbarHeight,
       title: Text(
@@ -137,7 +139,11 @@ class _CustomAppBarState extends State<CustomAppBar> {
         overflow: widget.maxTitleLines > 1
             ? TextOverflow.visible
             : TextOverflow.ellipsis,
+        style: theme.textTheme.titleLarge?.copyWith(
+          color: colorScheme.onSurface,
+        ),
       ),
+      shape: Border(bottom: BorderSide(color: colorScheme.outline, width: 1)),
       bottom: widget.bottom,
       automaticallyImplyLeading: widget.automaticallyImplyLeading,
       leading:
@@ -145,6 +151,7 @@ class _CustomAppBarState extends State<CustomAppBar> {
           (widget.showDrawerButton
               ? IconButton(
                   icon: const Icon(Icons.menu),
+                  tooltip: 'Open menu',
                   onPressed: () => Scaffold.of(context).openDrawer(),
                 )
               : null),
@@ -163,11 +170,11 @@ class _CustomAppBarState extends State<CustomAppBar> {
           ),
         IconButton(
           icon: _isSyncing
-              ? const SizedBox(
+              ? SizedBox(
                   width: 20,
                   height: 20,
                   child: CircularProgressIndicator(
-                    color: Colors.white,
+                    color: colorScheme.primary,
                     strokeWidth: 2,
                   ),
                 )
@@ -181,22 +188,26 @@ class _CustomAppBarState extends State<CustomAppBar> {
               : 'Sync data',
           onPressed: _isSyncing ? null : _triggerSync,
         ),
-        GestureDetector(
-          onTap: () async {
-            final currentRoute = ModalRoute.of(context)?.settings.name;
-            if (currentRoute == '/profile') return;
-            await Navigator.pushNamed(context, '/profile');
-            _loadAppBarData();
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12.0),
-            child: Center(
-              child: Semantics(
-                label: 'Open profile',
-                button: true,
+        Semantics(
+          label: 'Open profile',
+          button: true,
+          child: InkWell(
+            onTap: () async {
+              final currentRoute = ModalRoute.of(context)?.settings.name;
+              if (currentRoute == '/profile') return;
+              await Navigator.pushNamed(context, '/profile');
+              _loadAppBarData();
+            },
+            borderRadius: BorderRadius.circular(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: AppTheme.minTouchTarget,
+                minHeight: AppTheme.minTouchTarget,
+              ),
+              child: Center(
                 child: CircleAvatar(
                   radius: 16,
-                  backgroundColor: AppTheme.brandPurple,
+                  backgroundColor: colorScheme.primary,
                   backgroundImage: _avatarUrl != null && _avatarUrl!.isNotEmpty
                       ? NetworkImage(_avatarUrl!)
                       : null,
@@ -206,9 +217,9 @@ class _CustomAppBarState extends State<CustomAppBar> {
                             0,
                             _initials.length > 2 ? 2 : _initials.length,
                           ),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: Colors.white,
+                            color: colorScheme.onPrimary,
                             fontWeight: FontWeight.bold,
                           ),
                         )
