@@ -18,7 +18,7 @@ class CustomerRepository {
       if (token != null) {
         final uri = Uri.parse('${AuthService.baseUrl}/customers').replace(
           queryParameters: {
-            if (search != null && search.isNotEmpty) 'search': search,
+            if (search != null && search.isNotEmpty) 'q': search,
           },
         );
         final response = await http.get(
@@ -30,9 +30,13 @@ class CustomerRepository {
         ).timeout(const Duration(seconds: 10));
 
         if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          if (data is List) {
-            return data.cast<Map<String, dynamic>>();
+          final decoded = json.decode(response.body);
+          final dataMap = decoded is Map<String, dynamic>
+              ? decoded['data'] as Map<String, dynamic>?
+              : null;
+          final list = dataMap != null ? dataMap['customers'] : decoded;
+          if (list is List) {
+            return list.cast<Map<String, dynamic>>();
           }
         }
       }
@@ -60,7 +64,7 @@ class CustomerRepository {
       final token = await _authService.getToken();
       if (token != null) {
         final response = await http.get(
-          Uri.parse('${AuthService.baseUrl}/customers/$customerId/profile'),
+          Uri.parse('${AuthService.baseUrl}/customers/$customerId'),
           headers: {
             'Content-Type': 'application/json',
             'Authorization': 'Bearer $token',
@@ -68,7 +72,12 @@ class CustomerRepository {
         ).timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200) {
-          return json.decode(response.body) as Map<String, dynamic>;
+          final decoded = json.decode(response.body) as Map<String, dynamic>;
+          final dataMap = decoded['data'] as Map<String, dynamic>?;
+          return ((dataMap != null ? dataMap['customer'] : null) ??
+                  decoded['data'] ??
+                  decoded)
+              as Map<String, dynamic>;
         }
       }
     } catch (e) {
@@ -147,7 +156,12 @@ class CustomerRepository {
         ).timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200 || response.statusCode == 201) {
-          final serverData = json.decode(response.body) as Map<String, dynamic>;
+          final decoded = json.decode(response.body) as Map<String, dynamic>;
+          final dataMap = decoded['data'] as Map<String, dynamic>?;
+          final serverData = ((dataMap != null ? dataMap['customer'] : null) ??
+                  decoded['data'] ??
+                  decoded)
+              as Map<String, dynamic>;
           await _localDb.markMutationSuccess(mutationId);
           await _localDb.updateSyncStatus('customers', id, 0);
           return serverData;
@@ -199,14 +213,21 @@ class CustomerRepository {
     final token = await _authService.getToken();
     if (token != null && token.isNotEmpty) {
       try {
-        final response = await http.put(
+        final patchBody = <String, dynamic>{
+          'version': currentVersion,
+          if (updates['name'] != null) 'name': updates['name'],
+          if (updates['phone'] != null) 'phone': updates['phone'],
+          if (updates.containsKey('email')) 'email': updates['email'],
+          if (updates.containsKey('notes')) 'notes': updates['notes'],
+        };
+        final response = await http.patch(
           Uri.parse('${AuthService.baseUrl}/customers/$id'),
           headers: {
             'Content-Type': 'application/json',
             'Authorization': 'Bearer $token',
             'Idempotency-Key': payload['clientMutationId'].toString(),
           },
-          body: json.encode(payload),
+          body: json.encode(patchBody),
         ).timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200) {

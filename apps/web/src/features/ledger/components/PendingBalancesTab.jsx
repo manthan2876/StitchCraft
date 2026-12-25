@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import Card from '../../../components/common/Card';
 import { api } from '../../../services/api';
+import { paiseToRupees, unwrapData } from '../../../services/v1Adapters';
 import { formatCurrency, formatDate } from '../../../utils/formatters';
 import { useLanguage } from '../../../context/LanguageContext';
 import {
@@ -27,8 +28,50 @@ export const PendingBalancesTab = () => {
   const fetchPendingBalances = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/customers/pending-balances');
-      setData(res || { totalOutstanding: 0, customerCount: 0, customers: [] });
+      const [balancesRes, ordersRes, customersRes] = await Promise.all([
+        api.get('/balances'),
+        api.get('/orders'),
+        api.get('/customers'),
+      ]);
+      const balances = unwrapData(balancesRes)?.balances || [];
+      const ordersById = new Map((unwrapData(ordersRes)?.orders || []).map((o) => [o.id, o]));
+      const customersById = new Map((unwrapData(customersRes)?.customers || []).map((c) => [c.id, c]));
+      const grouped = new Map();
+      let totalOutstandingPaise = 0;
+
+      for (const b of balances) {
+        const duePaise = Number(b.balance_paise || 0);
+        if (duePaise <= 0) continue;
+        totalOutstandingPaise += duePaise;
+        const order = ordersById.get(b.order_id);
+        const customer = order ? customersById.get(order.customer_id) : null;
+        const key = customer?.id || order?.customer_id || b.order_id;
+        if (!grouped.has(key)) {
+          grouped.set(key, {
+            _id: key,
+            name: customer?.name || 'Customer',
+            phone: customer?.phone || '',
+            totalPending: 0,
+            orders: [],
+          });
+        }
+        const entry = grouped.get(key);
+        entry.totalPending += paiseToRupees(duePaise);
+        entry.orders.push({
+          _id: b.order_id,
+          orderId: `ORD-${String(b.order_id).slice(0, 6).toUpperCase()}`,
+          balance: paiseToRupees(duePaise),
+          total: paiseToRupees(b.total_paise),
+          paid: paiseToRupees(b.paid_paise),
+        });
+      }
+
+      const customers = Array.from(grouped.values()).sort((a, b) => b.totalPending - a.totalPending);
+      setData({
+        totalOutstanding: paiseToRupees(totalOutstandingPaise),
+        customerCount: customers.length,
+        customers,
+      });
     } catch (err) {
       console.error('Failed to load pending balances:', err);
     } finally {

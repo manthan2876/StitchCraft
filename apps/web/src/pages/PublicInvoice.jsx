@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../services/api';
+import { normalizePublicInvoice } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -33,8 +34,8 @@ export const PublicInvoice = () => {
     setIsExpired(false);
     try {
       // Fetch from unauthenticated public guest endpoint
-      const data = await api.getPublic(`/orders/public/${id}`);
-      setOrder(data);
+      const data = await api.getPublic(`/public/invoices/${id}`);
+      setOrder(normalizePublicInvoice(data));
     } catch (err) {
         console.error('Failed to load guest invoice details:', err);
         const msg = err.response?.data?.message || err.message || '';

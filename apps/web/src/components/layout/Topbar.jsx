@@ -10,6 +10,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useState, useEffect } from 'react';
 import { getSignedUrl } from '../../services/storage';
 import { api } from '../../services/api';
+import { normalizeCustomer, normalizeOrder, unwrapData } from '../../services/v1Adapters';
 import { formatDate } from '../../utils/formatters';
 
 export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
@@ -58,32 +59,15 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
   const [loadingNotifications, setLoadingNotifications] = useState(false);
   const [notificationError, setNotificationError] = useState('');
 
-  const fetchNotifications = async (isRetry = false) => {
-    setLoadingNotifications(true);
+  const fetchNotifications = async () => {
+    setLoadingNotifications(false);
     setNotificationError('');
-    try {
-      const data = await api.get('/notifications');
-      setNotifications(data || []);
-      setUnreadCount((data || []).filter(n => !n.read).length);
-    } catch (err) {
-      if (!isRetry && (err?.name === 'TypeError' || err?.message?.includes('NetworkError') || err?.message?.includes('Failed to fetch'))) {
-        console.warn('Backend service cold-starting, retrying notifications in 3s...');
-        setTimeout(() => fetchNotifications(true), 3000);
-      } else {
-        console.warn('Could not fetch notifications in topbar:', err?.message || err);
-        setNotificationError(!navigator.onLine
-          ? 'Offline - reconnect to refresh notifications.'
-          : 'Notifications could not be loaded.');
-      }
-    } finally {
-      setLoadingNotifications(false);
-    }
+    setNotifications([]);
+    setUnreadCount(0);
   };
 
   useEffect(() => {
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30000);
-    return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
@@ -100,25 +84,16 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
 
   const handleMarkAllRead = async (e) => {
     e.stopPropagation();
-    try {
-      await api.put('/notifications/mark-read');
-      fetchNotifications();
-    } catch (err) {
-      console.error('Failed to mark all read in topbar:', err);
-    }
+    setNotifications([]);
+    setUnreadCount(0);
   };
 
   const handleMarkSingleRead = async (id, e) => {
     e.stopPropagation();
-    try {
-      await api.put(`/notifications/${id}/read`);
-      setNotifications(prev =>
-        prev.map(n => n._id === id ? { ...n, read: true } : n)
-      );
-      setUnreadCount(prev => Math.max(0, prev - 1));
-    } catch (err) {
-      console.error('Failed to mark read in topbar:', err);
-    }
+    setNotifications(prev =>
+      prev.map(n => n._id === id ? { ...n, read: true } : n)
+    );
+    setUnreadCount(prev => Math.max(0, prev - 1));
   };
 
   const getNotificationIcon = (message) => {
@@ -171,10 +146,12 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
     setSearchError('');
     setSearchSubmitted(true);
     try {
-      const [customers, orders] = await Promise.all([
-        api.get(`/customers?search=${encodeURIComponent(query)}`),
+      const [customersRes, ordersRes] = await Promise.all([
+        api.get(`/customers?q=${encodeURIComponent(query)}`),
         api.get('/orders'),
       ]);
+      const customers = (unwrapData(customersRes)?.customers || []).map(normalizeCustomer);
+      const orders = (unwrapData(ordersRes)?.orders || []).map((o) => normalizeOrder(o));
       const orderMatches = (Array.isArray(orders) ? orders : []).filter(order => {
         const haystack = [order.orderId, order.customerName, order.apparelType]
           .filter(Boolean)

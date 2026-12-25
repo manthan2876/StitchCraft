@@ -12,12 +12,13 @@ export const uploadToPrivateBucket = async (bucket, file) => {
 
   const fileName = `${crypto.randomUUID()}-${file.name}`;
 
-  const { signedUrl, path } = await api.post('/upload/get-upload-url', {
+  const uploadPayload = await api.post('/uploads', {
     bucketName: bucket,
     fileName,
     mimeType: file.type,
     fileSize: file.size,
   });
+  const { signedUrl, path } = uploadPayload?.data ?? uploadPayload;
 
   const response = await fetch(signedUrl, {
     method: 'PUT',

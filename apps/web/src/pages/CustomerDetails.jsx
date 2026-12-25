@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { normalizeCustomer, normalizeOrder, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import {
   MdArrowBack, MdPhone, MdMail, MdLocationOn, MdEdit, MdSave,
@@ -50,11 +51,14 @@ export const CustomerDetails = () => {
   const fetchCustomerDetails = async () => {
     setLoading(true);
     try {
-      const data = await api.get(`/customers/${id}`);
-      setCustomer(data);
-      setShirtMeasures(data.measurements?.shirt || {});
-      setPantMeasures(data.measurements?.pant || {});
-      setOtherNotes(data.measurements?.others || '');
+      const res = await api.get(`/customers/${id}`);
+      const data = unwrapData(res);
+      const cust = normalizeCustomer(data?.customer);
+      const orders = (data?.orders || []).map((o) => normalizeOrder(o, { customer: cust }));
+      setCustomer({ ...cust, orders });
+      setShirtMeasures({});
+      setPantMeasures({});
+      setOtherNotes(cust?.notes || '');
     } catch (err) {
       console.error('Failed to fetch customer details:', err);
     } finally {
@@ -68,19 +72,16 @@ export const CustomerDetails = () => {
 
   const handleSaveMeasurements = async () => {
     try {
-      const payload = {
-        measurements: {
-          shirt: shirtMeasures,
-          pant: pantMeasures,
-          others: otherNotes
-        }
-      };
-      const data = await api.put(`/customers/${id}`, payload);
-      setCustomer(prev => ({ ...prev, measurements: data.measurements }));
+      const res = await api.patch(`/customers/${id}`, {
+        notes: otherNotes || null,
+        version: customer?.version,
+      });
+      const updated = normalizeCustomer(unwrapData(res)?.customer);
+      setCustomer(prev => ({ ...prev, ...updated }));
       setIsEditingMeasures(false);
     } catch (err) {
-      console.error('Failed to update measurements:', err);
-      alert('Error updating measurements.');
+      console.error('Failed to update customer notes:', err);
+      alert('Error updating customer notes.');
     }
   };
 
@@ -116,19 +117,15 @@ export const CustomerDetails = () => {
     setEditError('');
     setFieldErrors({});
     try {
-      const data = await api.put(`/customers/${id}`, {
+      const res = await api.patch(`/customers/${id}`, {
         name: editName,
         phone: editPhone,
-        email: editEmail,
-        address: editAddress,
+        email: editEmail || null,
+        notes: editAddress || null,
+        version: customer?.version,
       });
-      setCustomer(prev => ({
-        ...prev,
-        name: data.name,
-        phone: data.phone,
-        email: data.email,
-        address: data.address
-      }));
+      const updated = normalizeCustomer(unwrapData(res)?.customer);
+      setCustomer(prev => ({ ...prev, ...updated }));
       setIsEditProfileModalOpen(false);
     } catch (err) {
       setEditError(err.message || 'Failed to update profile.');

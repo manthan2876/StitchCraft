@@ -1,6 +1,7 @@
 /* src/pages/Ledger.jsx */
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { paiseToRupees, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { useLanguage } from '../context/LanguageContext';
@@ -43,8 +44,19 @@ export const Ledger = () => {
 
   const fetchSummary = async () => {
     try {
-      const data = await api.get('/ledger/summary');
-      setSummary(data);
+      const res = await api.get('/balances');
+      const balances = unwrapData(res)?.balances || [];
+      const totalSales = paiseToRupees(balances.reduce((s, b) => s + Number(b.total_paise || 0), 0));
+      const totalReceived = paiseToRupees(balances.reduce((s, b) => s + Number(b.paid_paise || 0), 0));
+      const totalOutstanding = paiseToRupees(balances.reduce((s, b) => s + Math.max(0, Number(b.balance_paise || 0)), 0));
+      setSummary({
+        totalSales,
+        totalReceived,
+        totalOutstanding,
+        totalExpenses: 0,
+        totalFabricProfit: 0,
+        totalFabricCost: 0,
+      });
     } catch (err) {
       console.error('Failed to fetch summary:', err);
     }
@@ -53,10 +65,35 @@ export const Ledger = () => {
   const fetchJournal = async () => {
     setLoading(true);
     try {
-      const data = await api.get(
-        `/ledger/journal?category=${filterCategory}&search=${encodeURIComponent(searchTerm)}`
+      const [ordersRes, balancesRes] = await Promise.all([
+        api.get('/orders'),
+        api.get('/balances').catch(() => ({ data: { balances: [] } })),
+      ]);
+      const balanceByOrder = new Map(
+        (unwrapData(balancesRes)?.balances || []).map((b) => [b.order_id, b])
       );
-      setJournal(data);
+      const needle = searchTerm.trim().toLowerCase();
+      const rows = (unwrapData(ordersRes)?.orders || [])
+        .map((o) => {
+          const b = balanceByOrder.get(o.id);
+          const total = paiseToRupees(b?.total_paise ?? o.total_paise);
+          const paid = paiseToRupees(b?.paid_paise ?? 0);
+          const orderCode = `ORD-${String(o.id).slice(0, 6).toUpperCase()}`;
+          return {
+            _id: o.id,
+            date: o.ordered_on || o.created_at,
+            type: 'Sale',
+            category: 'Sales',
+            description: `Order ${orderCode}`,
+            amount: total,
+            flow: 'In',
+            paymentMethod: paid > 0 ? 'Recorded' : 'Pending',
+            runningBalance: Math.max(0, total - paid),
+          };
+        })
+        .filter((e) => !needle || e.description.toLowerCase().includes(needle))
+        .filter((e) => filterCategory === 'All' || e.category === filterCategory);
+      setJournal(rows);
     } catch (err) {
       console.error('Failed to fetch journal entries:', err);
     } finally {

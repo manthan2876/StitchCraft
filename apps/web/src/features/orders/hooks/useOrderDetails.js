@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../../services/api';
 import { getSignedUrl } from '../../../services/storage';
+import { normalizeOrder, rupeesToPaise, unwrapData } from '../../../services/v1Adapters';
 
 export const useOrderDetails = () => {
   const { id } = useParams();
@@ -32,8 +33,13 @@ export const useOrderDetails = () => {
     setLoading(true);
     setFetchError('');
     try {
-      const data = await api.get(`/orders/${id}`);
-      setOrder(data);
+      const res = await api.get(`/orders/${id}`);
+      const data = unwrapData(res);
+      setOrder(normalizeOrder(data?.order, {
+        garments: data?.garments || [],
+        payments: data?.payments || [],
+        balancePaise: data?.balancePaise,
+      }));
     } catch (err) {
       console.error('Failed to fetch order details:', err);
       setFetchError(err.message || 'Failed to fetch order details');
@@ -82,11 +88,12 @@ export const useOrderDetails = () => {
     setPaymentLoading(true);
     setPaymentError('');
     try {
-      const updatedOrder = await api.post(`/orders/${id}/payments`, {
-        amount: parsedAmount,
-        paymentType: payType
+      await api.post(`/orders/${id}/payments`, {
+        kind: 'payment',
+        amountPaise: rupeesToPaise(parsedAmount),
+        method: String(payType || 'cash').toLowerCase(),
       });
-      setOrder(updatedOrder);
+      await fetchOrderDetails();
       setIsPaymentModalOpen(false);
       setPayAmount('');
     } catch (err) {
@@ -109,34 +116,16 @@ export const useOrderDetails = () => {
     }
   };
 
-  const handleStatusChange = async (newStatus, allowCredit = false, creditReason = '') => {
+  const handleStatusChange = async (newStatus) => {
     try {
-      const payload = { status: newStatus };
-      if (allowCredit) {
-        payload.allowCredit = true;
-        payload.creditReason = creditReason;
-      }
-      const updatedOrder = await api.put(`/orders/${id}`, payload);
-      setOrder(updatedOrder);
+      const garment = order?.garments?.[0];
+      if (!garment) return;
+      await api.patch(`/garments/${garment.id}`, {
+        status: String(newStatus).toLowerCase(),
+        version: garment.version,
+      });
+      await fetchOrderDetails();
     } catch (err) {
-      if (newStatus === 'Delivered' && (err.requiresCreditApproval || err.message?.includes('outstanding balance'))) {
-        const confirmCredit = window.confirm(
-          `${err.message}\n\nDo you want to confirm delivery on credit (Udhar)?`
-        );
-        if (confirmCredit) {
-          const reason = window.prompt(
-            'Enter reason for credit delivery (required for Udhar audit):',
-            'Customer promised to settle by next visit'
-          );
-          if (reason && reason.trim()) {
-            handleStatusChange(newStatus, true, reason.trim());
-            return;
-          } else {
-            alert('A reason is required to approve delivery on credit.');
-            return;
-          }
-        }
-      }
       console.error('Failed to update status:', err);
       alert(err.message || 'Failed to update status.');
     }
@@ -144,12 +133,16 @@ export const useOrderDetails = () => {
 
   const handleAddNote = async (e) => {
     e.preventDefault();
-    if (!noteText.trim()) return;
+    if (!noteText.trim() || !order) return;
     setNoteLoading(true);
     setNoteError('');
     try {
-      const result = await api.post(`/orders/${id}/notes`, { text: noteText.trim() });
-      setOrder(prev => ({ ...prev, notes: result.notes }));
+      const combinedNotes = order.notes ? `${order.notes}\n${noteText.trim()}` : noteText.trim();
+      await api.patch(`/orders/${id}`, {
+        notes: combinedNotes,
+        version: order.version,
+      });
+      await fetchOrderDetails();
       setNoteText('');
     } catch (err) {
       setNoteError(err.message || 'Failed to add note.');

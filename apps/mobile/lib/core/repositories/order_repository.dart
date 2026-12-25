@@ -29,9 +29,13 @@ class OrderRepository {
         ).timeout(const Duration(seconds: 10));
 
         if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          if (data is List) {
-            return data.cast<Map<String, dynamic>>();
+          final decoded = json.decode(response.body);
+          final dataMap = decoded is Map<String, dynamic>
+              ? decoded['data'] as Map<String, dynamic>?
+              : null;
+          final list = dataMap != null ? dataMap['orders'] : decoded;
+          if (list is List) {
+            return list.cast<Map<String, dynamic>>();
           }
         }
       }
@@ -60,7 +64,8 @@ class OrderRepository {
         ).timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200) {
-          return json.decode(response.body) as Map<String, dynamic>;
+          final decoded = json.decode(response.body) as Map<String, dynamic>;
+          return (decoded['data'] ?? decoded) as Map<String, dynamic>;
         }
       }
     } catch (e) {
@@ -168,14 +173,20 @@ class OrderRepository {
     final token = await _authService.getToken();
     if (token != null && token.isNotEmpty) {
       try {
-        final response = await http.put(
+        final patchBody = <String, dynamic>{
+          'version': currentVersion,
+          if (updates['customerId'] != null) 'customerId': updates['customerId'],
+          if (updates['totalPaise'] != null) 'totalPaise': updates['totalPaise'],
+          if (updates.containsKey('notes')) 'notes': updates['notes'],
+        };
+        final response = await http.patch(
           Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
           headers: {
             'Content-Type': 'application/json',
             'Authorization': 'Bearer $token',
             'Idempotency-Key': idemKey,
           },
-          body: json.encode(payload),
+          body: json.encode(patchBody),
         ).timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200) {
@@ -272,6 +283,11 @@ class OrderRepository {
     final token = await _authService.getToken();
     if (token != null && token.isNotEmpty) {
       try {
+        final v1PaymentBody = {
+          'kind': 'payment',
+          'amountPaise': (amount * 100).round(),
+          'method': normalizedMethod.toLowerCase(),
+        };
         final response = await http.post(
           Uri.parse('${AuthService.baseUrl}/orders/$orderId/payments'),
           headers: {
@@ -279,7 +295,7 @@ class OrderRepository {
             'Authorization': 'Bearer $token',
             'Idempotency-Key': idemKey,
           },
-          body: json.encode(paymentPayload),
+          body: json.encode(v1PaymentBody),
         ).timeout(const Duration(seconds: 8));
 
         if (response.statusCode == 200 || response.statusCode == 201) {
@@ -298,17 +314,26 @@ class OrderRepository {
     final token = await _authService.getToken();
     if (token == null || token.isEmpty) return;
 
-    final response = await http.post(
-      Uri.parse('${AuthService.baseUrl}/orders/$orderId/notes'),
+    final current = await getOrderById(orderId);
+    final order = current?['order'] is Map<String, dynamic>
+        ? current!['order'] as Map<String, dynamic>
+        : current;
+    final version = (order?['version'] as int?) ?? 1;
+    final existingNotes = order?['notes']?.toString() ?? '';
+    final combinedNotes = existingNotes.isEmpty ? noteText : '$existingNotes\n$noteText';
+
+    final response = await http.patch(
+      Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
       },
-      body: json.encode({'text': noteText}),
+      body: json.encode({'notes': combinedNotes, 'version': version}),
     ).timeout(const Duration(seconds: 10));
 
     if (response.statusCode != 200 && response.statusCode != 201) {
-      throw Exception(json.decode(response.body)['message'] ?? 'Failed to add note');
+      final err = json.decode(response.body);
+      throw Exception(err['error']?['message'] ?? err['message'] ?? 'Failed to add note');
     }
   }
 }

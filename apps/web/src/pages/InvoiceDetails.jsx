@@ -2,6 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { normalizeOrder, unwrapData } from '../services/v1Adapters';
+import { useAuth } from '../hooks/useAuth';
 import Card from '../components/common/Card';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -18,6 +20,7 @@ export const InvoiceDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { t } = useLanguage();
+  const { user } = useAuth();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [shop, setShop] = useState(null);
@@ -30,12 +33,19 @@ export const InvoiceDetails = () => {
   useEffect(() => {
     const fetchAllData = async () => {
       try {
-        const data = await api.get(`/orders/${id}`);
-        setOrder(data);
-
-        if (data && data.shopId) {
-          const shopData = await api.get(`/shops/${data.shopId}`);
-          setShop(shopData);
+        const res = await api.get(`/orders/${id}`);
+        const data = unwrapData(res);
+        setOrder(normalizeOrder(data?.order, {
+          garments: data?.garments || [],
+          payments: data?.payments || [],
+          balancePaise: data?.balancePaise,
+        }));
+        if (user?.shop) {
+          setShop({
+            ...user.shop,
+            shopName: user.shop.name,
+            upiId: user.shop.upi_id,
+          });
         }
       } catch (err) {
         console.error('Failed to load invoice details:', err);
@@ -44,7 +54,7 @@ export const InvoiceDetails = () => {
       }
     };
     fetchAllData();
-  }, [id]);
+  }, [id, user?.shop]);
 
   if (loading) {
     return <div className="w-full py-12 text-center text-sm text-text-muted">{t('syncing')}</div>;

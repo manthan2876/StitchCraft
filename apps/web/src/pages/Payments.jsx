@@ -1,6 +1,7 @@
 /* src/pages/Payments.jsx */
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { paiseToRupees, rupeesToPaise, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency } from '../utils/formatters';
@@ -37,8 +38,13 @@ export const Payments = () => {
 
   const fetchSummary = async () => {
     try {
-      const data = await api.get('/ledger/summary');
-      setSummary(data);
+      const res = await api.get('/balances');
+      const balances = unwrapData(res)?.balances || [];
+      setSummary({
+        totalSales: paiseToRupees(balances.reduce((s, b) => s + Number(b.total_paise || 0), 0)),
+        totalReceived: paiseToRupees(balances.reduce((s, b) => s + Number(b.paid_paise || 0), 0)),
+        totalOutstanding: paiseToRupees(balances.reduce((s, b) => s + Math.max(0, Number(b.balance_paise || 0)), 0)),
+      });
     } catch (err) {
       console.error('Failed to fetch summary:', err);
     }
@@ -47,8 +53,36 @@ export const Payments = () => {
   const fetchPayments = async () => {
     setLoading(true);
     try {
-      const data = await api.get(`/ledger/transactions?type=${activeTab}&search=${encodeURIComponent(searchTerm)}`);
-      setPayments(data);
+      const [ordersRes, balancesRes, customersRes] = await Promise.all([
+        api.get('/orders'),
+        api.get('/balances').catch(() => ({ data: { balances: [] } })),
+        api.get('/customers').catch(() => ({ data: { customers: [] } })),
+      ]);
+      const ordersById = new Map((unwrapData(ordersRes)?.orders || []).map((o) => [o.id, o]));
+      const customersById = new Map((unwrapData(customersRes)?.customers || []).map((c) => [c.id, c]));
+      const needle = searchTerm.trim().toLowerCase();
+      const rows = (unwrapData(balancesRes)?.balances || [])
+        .map((b) => {
+          const order = ordersById.get(b.order_id);
+          const customer = order ? customersById.get(order.customer_id) : null;
+          const total = paiseToRupees(b.total_paise);
+          const paid = paiseToRupees(b.paid_paise);
+          const balance = paiseToRupees(Math.max(0, Number(b.balance_paise || 0)));
+          const paymentStatus = balance === 0 && total > 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Pending';
+          return {
+            _id: b.order_id,
+            orderObjId: b.order_id,
+            orderId: `ORD-${String(b.order_id).slice(0, 6).toUpperCase()}`,
+            customerName: customer?.name || 'Customer',
+            totalAmount: total,
+            paidAmount: paid,
+            balance,
+            paymentStatus,
+          };
+        })
+        .filter((p) => activeTab === 'All' || p.paymentStatus === activeTab)
+        .filter((p) => !needle || p.orderId.toLowerCase().includes(needle) || p.customerName.toLowerCase().includes(needle));
+      setPayments(rows);
     } catch (err) {
       console.error('Failed to fetch payments:', err);
     } finally {
@@ -94,8 +128,9 @@ export const Payments = () => {
     try {
       const targetOrderId = selectedPayment.orderObjId || selectedPayment.orderId;
       await api.post(`/orders/${targetOrderId}/payments`, {
-        amount: Number(collectAmount),
-        paymentType: collectMethod
+        kind: 'payment',
+        amountPaise: rupeesToPaise(Number(collectAmount)),
+        method: String(collectMethod || 'cash').toLowerCase(),
       });
 
       handleCloseCollectModal();

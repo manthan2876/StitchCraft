@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../../services/api';
 import { uploadToPrivateBucket } from '../../../services/storage';
+import { normalizeCustomer, rupeesToPaise, unwrapData } from '../../../services/v1Adapters';
 import {
   validateMinLength,
   validatePhone,
@@ -53,15 +54,11 @@ export const useNewOrder = (_tf) => {
   const [fieldErrors, setFieldErrors] = useState({});
 
   useEffect(() => {
-    api.get('/customers').then(setRawCustomers).catch(console.error);
-    api.get('/karigars').then(setKarigars).catch(err => {
-      console.warn('Karigars not available:', err.message);
-      setKarigars([]);
-    });
-    api.get('/inventory').then(setInventoryItems).catch(err => {
-      console.warn('Inventory not available:', err.message);
-      setInventoryItems([]);
-    });
+    api.get('/customers')
+      .then((res) => setRawCustomers((unwrapData(res)?.customers || []).map(normalizeCustomer)))
+      .catch(console.error);
+    setKarigars([]);
+    setInventoryItems([]);
   }, []);
 
   useEffect(() => {
@@ -80,25 +77,19 @@ export const useNewOrder = (_tf) => {
     }
   }, [queryCustomerId, rawCustomers, selectedCustomerId]);
 
-  // Preload customer's last valid measurements for one-tap repeat orders (P1-03)
   useEffect(() => {
     if (selectedCustomerId && custMode === 'select') {
       api.get(`/customers/${selectedCustomerId}`)
-        .then(cust => {
-          if (cust && cust.measurements) {
-            const m = cust.measurements;
-            const shirt = m.shirt || {};
-            const pant = m.pant || {};
+        .then(res => {
+          const cust = unwrapData(res)?.customer;
+          if (cust?.notes) {
             setMeasurements(prev => ({
               ...prev,
-              ...shirt,
-              ...pant,
-              notes: m.others || prev.notes || '',
+              notes: cust.notes || prev.notes || '',
             }));
-            setMeasurementType('Measurements');
           }
         })
-        .catch(err => console.warn('Could not preload customer measurements:', err));
+        .catch(err => console.warn('Could not preload customer:', err));
     }
   }, [selectedCustomerId, custMode]);
 
@@ -243,34 +234,38 @@ export const useNewOrder = (_tf) => {
         ? items.map(it => `${it.apparelType}${it.quantity > 1 ? ` x${it.quantity}` : ''}`).join(', ')
         : (items[0]?.apparelType || apparelType);
 
+      let resolvedCustomerId = customerId;
+      if (custMode === 'new' && !resolvedCustomerId) {
+        const custRes = await api.post('/customers', {
+          name: customerName,
+          phone: newCustPhone,
+        });
+        resolvedCustomerId = unwrapData(custRes)?.customer?.id;
+      }
+
+      const defaultDueDate = deliveryDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+      const baseTag = Math.floor(Date.now() / 1000) % 90000 + 1000;
       const orderData = {
-        customerName,
-        customer: customerId,
-        customerPhone: custMode === 'new' ? newCustPhone : undefined,
-        apparelType: effectiveApparelType,
-        items: items.map(it => ({
-          id: it.id,
-          name: it.apparelType,
-          apparelType: it.apparelType,
-          quantity: parseInt(it.quantity) || 1,
-          price: parseFloat(it.price) || 0,
-          fabric: it.fabric || '',
+        customerId: resolvedCustomerId,
+        totalPaise: rupeesToPaise(parseFloat(totalAmount) || 0),
+        advancePaise: rupeesToPaise(parseFloat(advancePaid) || 0),
+        method: 'cash',
+        notes: measurements.notes || null,
+        garments: items.map((it, idx) => ({
+          tagNo: baseTag + idx,
+          type: String(it.apparelType || apparelType || 'blouse').toLowerCase(),
+          dueDate: defaultDueDate,
+          status: 'pending',
+          urgent: false,
+          pricePaise: rupeesToPaise(parseFloat(it.price) || (items.length === 1 ? parseFloat(totalAmount) || 0 : 0)),
+          liningPaise: needsAster && idx === 0 ? rupeesToPaise((parseFloat(asterQuantity) || 0) * (parseFloat(asterSellingPrice) || 0)) : 0,
+          hasSample: measurementType === 'Maap',
         })),
-        deliveryDate: deliveryDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        price: parseFloat(totalAmount) || 0,
-        advancePaid: parseFloat(advancePaid) || 0,
-        measurementType,
-        maapImageUrl: storagePath,
-        measurements: measurementType === 'Measurements' ? { shirt, pant, others: measurements.notes || '' } : undefined,
-        needsAster,
-        asterQuantity: needsAster ? (parseFloat(asterQuantity) || 0) : 0,
-        asterInventoryItem: needsAster ? (asterInventoryItem || undefined) : undefined,
-        asterSellingPrice: needsAster ? (parseFloat(asterSellingPrice) || 0) : 0,
-        assignedKarigar: assignedKarigar || undefined,
       };
 
-      await api.post('/orders', orderData);
-      navigate('/orders');
+      const createdRes = await api.post('/orders', orderData);
+      const createdOrder = unwrapData(createdRes)?.order;
+      navigate(createdOrder?.id ? `/orders/${createdOrder.id}` : '/orders');
     } catch (err) {
       setSubmitError(err.message || 'Failed to create order.');
     } finally {

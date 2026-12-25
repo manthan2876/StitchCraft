@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
+import { normalizeOrder, rupeesToPaise, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import Button from '../components/common/Button';
 import InputField from '../components/common/InputField';
@@ -38,36 +39,42 @@ export const EditOrder = () => {
         return val === key ? fallback : val;
     };
 
+    const [orderVersion, setOrderVersion] = useState(null);
+    const [primaryGarment, setPrimaryGarment] = useState(null);
+
     useEffect(() => {
-        api.get('/karigars').then(setKarigars).catch(err => {
-            console.warn('Karigars not available yet:', err.message);
-            setKarigars([]);
-        });
-        api.get('/inventory').then(setInventoryItems).catch(err => {
-            console.warn('Inventory not available yet:', err.message);
-            setInventoryItems([]);
-        });
+        setKarigars([]);
+        setInventoryItems([]);
     }, []);
 
-    const statusList = ['Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered', 'Cancelled'];
+    const statusList = ['Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
 
     useEffect(() => {
         const fetchOrder = async () => {
             try {
-                const data = await api.get(`/orders/${id}`);
+                const res = await api.get(`/orders/${id}`);
+                const data = unwrapData(res);
+                const normalized = normalizeOrder(data?.order, {
+                    garments: data?.garments || [],
+                    payments: data?.payments || [],
+                    balancePaise: data?.balancePaise,
+                });
+                const g = normalized?.garments?.[0] || null;
+                setOrderVersion(normalized?.version ?? null);
+                setPrimaryGarment(g);
                 setFormData({
-                    orderId: data.orderId,
-                    customerName: data.customerName,
-                    apparelType: data.apparelType,
-                    status: data.status,
-                    deliveryDate: new Date(data.deliveryDate).toISOString().split('T')[0],
-                    price: data.price,
-                    fabric: data.fabric || '',
-                    needsAster: data.needsAster || false,
-                    asterQuantity: data.asterQuantity || '',
-                    asterInventoryItem: data.asterInventoryItem ? (data.asterInventoryItem._id || data.asterInventoryItem) : '',
-                    asterSellingPrice: data.asterSellingPrice || '',
-                    assignedKarigar: data.assignedKarigar ? (data.assignedKarigar._id || data.assignedKarigar) : ''
+                    orderId: normalized.orderId,
+                    customerName: normalized.customerName,
+                    apparelType: normalized.apparelType,
+                    status: normalized.status,
+                    deliveryDate: normalized.deliveryDate ? new Date(normalized.deliveryDate).toISOString().split('T')[0] : '',
+                    price: normalized.price,
+                    fabric: '',
+                    needsAster: false,
+                    asterQuantity: '',
+                    asterInventoryItem: '',
+                    asterSellingPrice: '',
+                    assignedKarigar: ''
                 });
             } catch (err) {
                 console.error(err);
@@ -106,17 +113,17 @@ export const EditOrder = () => {
 
         setSaving(true);
         try {
-             await api.put(`/orders/${id}`, {
-                 status: formData.status,
-                 deliveryDate: formData.deliveryDate,
-                 price: Number(formData.price),
-                 fabric: formData.fabric,
-                 needsAster: formData.needsAster,
-                 asterQuantity: formData.needsAster ? (parseFloat(formData.asterQuantity) || 0) : 0,
-                 asterInventoryItem: formData.needsAster ? (formData.asterInventoryItem || null) : null,
-                 asterSellingPrice: formData.needsAster ? (parseFloat(formData.asterSellingPrice) || 0) : 0,
-                 assignedKarigar: formData.assignedKarigar || null
+             await api.patch(`/orders/${id}`, {
+                 totalPaise: rupeesToPaise(Number(formData.price)),
+                 version: orderVersion,
              });
+             if (primaryGarment) {
+                 await api.patch(`/garments/${primaryGarment.id}`, {
+                     status: String(formData.status).toLowerCase(),
+                     dueDate: formData.deliveryDate,
+                     version: primaryGarment.version,
+                 });
+             }
             navigate('/orders');
         } catch (err) {
             setError(err.message || tf('failedUpdateOrder', 'Failed to update order.'));

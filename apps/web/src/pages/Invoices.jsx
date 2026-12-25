@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
+import { normalizeOrder, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -22,8 +23,17 @@ export const Invoices = () => {
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const data = await api.get('/orders');
-      setOrders(data);
+      const [ordersRes, balancesRes] = await Promise.all([
+        api.get('/orders'),
+        api.get('/balances').catch(() => ({ data: { balances: [] } })),
+      ]);
+      const balanceByOrder = new Map(
+        (unwrapData(balancesRes)?.balances || []).map((b) => [b.order_id, Number(b.balance_paise || 0)])
+      );
+      const rows = (unwrapData(ordersRes)?.orders || []).map((o) =>
+        normalizeOrder(o, { balancePaise: balanceByOrder.get(o.id) })
+      );
+      setOrders(rows);
     } catch (err) {
       console.error('Failed to fetch orders for invoices:', err);
     } finally {

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../../../context/LanguageContext';
 import { api } from '../../../services/api';
+import { normalizeOrder, paiseToRupees, unwrapData } from '../../../services/v1Adapters';
 
 export const useDashboard = () => {
   const navigate = useNavigate();
@@ -68,8 +69,34 @@ export const useDashboard = () => {
 
   const fetchStats = async () => {
     try {
-      const data = await api.get('/dashboard/stats');
-      setStats(data);
+      const [todayRes, customersRes, ordersRes, balancesRes] = await Promise.all([
+        api.get('/today'),
+        api.get('/customers'),
+        api.get('/orders'),
+        api.get('/balances').catch(() => ({ data: { balances: [] } })),
+      ]);
+      const todayData = unwrapData(todayRes) || {};
+      const customersData = unwrapData(customersRes)?.customers || [];
+      const ordersData = unwrapData(ordersRes)?.orders || [];
+      const balancesData = unwrapData(balancesRes)?.balances || [];
+      const balanceByOrder = new Map(balancesData.map((b) => [b.order_id, Number(b.balance_paise || 0)]));
+      const totalRevenuePaise = balancesData.reduce((sum, b) => sum + Number(b.paid_paise || 0), 0);
+      const recentOrders = ordersData.slice(0, 10).map((o) =>
+        normalizeOrder(o, { balancePaise: balanceByOrder.get(o.id) })
+      );
+
+      setStats({
+        todayDelivery: (todayData.today || []).length,
+        lateDelivery: (todayData.late || []).length,
+        incomingOrders: ordersData.length,
+        totalCustomers: customersData.length,
+        totalRevenue: paiseToRupees(totalRevenuePaise),
+        recentOrders,
+        reminders: [...(todayData.late || []), ...(todayData.tomorrow || [])],
+        dailyStitching: [0, 0, 0, 0, 0, 0, (todayData.today || []).length],
+        karigarPerformance: [],
+        machinePerformance: [],
+      });
     } catch (err) {
       console.error('Failed to fetch dashboard stats:', err);
     } finally {
@@ -83,15 +110,16 @@ export const useDashboard = () => {
 
   const updateOrderStatus = async (orderId, newStatus) => {
     try {
-      await api.put(`/orders/${orderId}`, { status: newStatus });
-      fetchStats();
+      const target = stats.recentOrders.find(o => o._id === orderId);
+      const garment = target?.garments?.[0];
+      if (!garment) return;
+      await api.patch(`/garments/${garment.id}`, {
+        status: String(newStatus).toLowerCase(),
+        version: garment.version,
+      });
+      await fetchStats();
     } catch (err) {
       console.error('Failed to update status:', err);
-      // Fallback state update locally
-      setStats(prev => ({
-        ...prev,
-        recentOrders: prev.recentOrders.map(o => o._id === orderId ? { ...o, status: newStatus } : o)
-      }));
     }
   };
 

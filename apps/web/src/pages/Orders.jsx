@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
+import { normalizeOrder, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { MdSearch, MdAdd, MdFilterList, MdEdit, MdDelete, MdClose } from 'react-icons/md';
@@ -26,8 +27,17 @@ export const Orders = () => {
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const data = await api.get('/orders');
-      setOrders(data);
+      const [ordersRes, balancesRes] = await Promise.all([
+        api.get('/orders'),
+        api.get('/balances').catch(() => ({ data: { balances: [] } })),
+      ]);
+      const balanceByOrder = new Map(
+        (unwrapData(balancesRes)?.balances || []).map((b) => [b.order_id, Number(b.balance_paise || 0)])
+      );
+      const rows = (unwrapData(ordersRes)?.orders || []).map((o) =>
+        normalizeOrder(o, { balancePaise: balanceByOrder.get(o.id) })
+      );
+      setOrders(rows);
     } catch (err) {
       console.error('Failed to fetch orders:', err);
     } finally {
@@ -44,23 +54,17 @@ export const Orders = () => {
 
   const handleDeleteOrderSubmit = async () => {
     if (!deleteTargetOrder) return;
-    setDeleteLoading(true);
-    setDeleteError('');
-    try {
-      await api.delete(`/orders/${deleteTargetOrder._id}`);
-      setDeleteTargetOrder(null);
-      fetchOrders();
-    } catch (err) {
-      setDeleteError(err.message || 'Failed to delete order.');
-    } finally {
-      setDeleteLoading(false);
-    }
+    setDeleteError('Order deletion is not supported in v1. Mark garments as cancelled instead.');
   };
 
   const updateOrderStatus = async (orderId, newStatus) => {
     try {
-      await api.put(`/orders/${orderId}`, { status: newStatus });
-      setOrders(prev => prev.map(o => o._id === orderId ? { ...o, status: newStatus } : o));
+      const target = orders.find(o => o._id === orderId);
+      const garment = target?.garments?.[0];
+      if (!garment) return;
+      const v1Status = String(newStatus).toLowerCase();
+      await api.patch(`/garments/${garment.id}`, { status: v1Status, version: garment.version });
+      await fetchOrders();
     } catch (err) {
       console.error('Failed to update status:', err);
     }
@@ -74,7 +78,7 @@ export const Orders = () => {
     return valid.includes(s) ? s : 'All';
   });
 
-  const statusList = ['All', 'Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered', 'Cancelled'];
+  const statusList = ['All', 'Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
 
   const getStatusBadgeClass = (status) => {
     switch (status) {

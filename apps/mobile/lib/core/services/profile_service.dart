@@ -128,7 +128,7 @@ class ProfileService {
 
       // 1. Get signed upload URL from backend
       final urlResponse = await http.post(
-        Uri.parse('${AuthService.baseUrl}/upload/get-upload-url'),
+        Uri.parse('${AuthService.baseUrl}/uploads'),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
@@ -247,7 +247,7 @@ class ProfileService {
     }
   }
 
-  // Switch shop
+  // Switch shop (v1 is single-owner shop; refreshes active shop metadata from /me)
   Future<Map<String, dynamic>> switchShop(String shopId) async {
     try {
       final token = await _authService.getToken();
@@ -256,8 +256,8 @@ class ProfileService {
       }
 
       final response = await http
-          .put(
-            Uri.parse('${AuthService.baseUrl}/auth/switch-shop/$shopId'),
+          .get(
+            Uri.parse('${AuthService.baseUrl}/me'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
@@ -266,19 +266,25 @@ class ProfileService {
           .timeout(const Duration(seconds: 30));
 
       if (response.statusCode != 200) {
-        throw Exception('Shop switch failed (HTTP ${response.statusCode}).');
+        throw Exception('Shop refresh failed (HTTP ${response.statusCode}).');
       }
-      final data = json.decode(response.body) as Map<String, dynamic>;
+      final payload = json.decode(response.body) as Map<String, dynamic>;
+      final inner = payload['data'] is Map<String, dynamic>
+          ? payload['data'] as Map<String, dynamic>
+          : payload;
+      final shop = inner['shop'] is Map<String, dynamic>
+          ? inner['shop'] as Map<String, dynamic>
+          : <String, dynamic>{};
       final prefs = await SharedPreferences.getInstance();
-      final activeShopId = data['shopId']?.toString();
+      final activeShopId = shop['id']?.toString();
       if (activeShopId != null && activeShopId.isNotEmpty) {
         await prefs.setString('shopId', activeShopId);
       }
-      final shopName = data['shopName']?.toString();
+      final shopName = shop['name']?.toString();
       if (shopName != null && shopName.isNotEmpty) {
         await prefs.setString('shopName', shopName);
       }
-      return data;
+      return shop;
     } catch (e, stackTrace) {
       developer.log(
         'Switch shop failed',

@@ -5,6 +5,8 @@ import { useAuth } from '../../../hooks/useAuth';
 import { useTheme } from '../../../context/ThemeContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { api } from '../../../services/api';
+import supabase from '../../../services/supabase';
+import { unwrapData } from '../../../services/v1Adapters';
 import { uploadToPrivateBucket, getSignedUrl } from '../../../services/storage';
 import { validateMinLength, validatePhone, validateRequired, validatePassword } from '../../../utils/formValidators';
 
@@ -99,14 +101,19 @@ export const useProfile = () => {
     localStorage.setItem('stitchcraft_settings', JSON.stringify(settings));
   }, [settings]);
 
-  // Fetch shops when Shop Info is loaded
   const fetchShops = async () => {
     setShopsLoading(true);
     try {
-      const data = await api.get('/shops');
-      setShops(data);
+      const res = await api.get('/me');
+      const shop = unwrapData(res)?.shop;
+      setShops(shop ? [{
+        ...shop,
+        _id: shop.id,
+        shopName: shop.name,
+        upiId: shop.upi_id,
+      }] : []);
     } catch (err) {
-      console.error('Failed to fetch shops:', err);
+      console.error('Failed to fetch shop:', err);
     } finally {
       setShopsLoading(false);
     }
@@ -152,9 +159,7 @@ export const useProfile = () => {
     setShopModalLoading(true);
     try {
       const path = await uploadToPrivateBucket('profile-images', file);
-      const data = await api.put('/auth/profile', { avatar: path });
-      updateUser(data);
-      // Immediately refresh the signed URL so the new photo shows without reload
+      updateUser({ avatar: path });
       const freshUrl = await getSignedUrl('profile-images', path);
       setAvatarUrl(freshUrl || null);
     } catch (err) {
@@ -165,14 +170,8 @@ export const useProfile = () => {
     }
   };
 
-  const handleSwitchShop = async (shopId) => {
-    try {
-      const data = await api.put(`/auth/switch-shop/${shopId}`);
-      updateUser(data);
-      navigate('/dashboard');
-    } catch (err) {
-      alert(err.message || 'Failed to switch shop');
-    }
+  const handleSwitchShop = async () => {
+    navigate('/dashboard');
   };
 
   const handleOpenCreateShopModal = () => {
@@ -232,20 +231,26 @@ export const useProfile = () => {
     setShopModalLoading(true);
     setShopError('');
     try {
-      if (shopModalMode === 'create') {
-        const data = await api.post('/shops', shopForm);
-        setShops(prev => [...prev, data]);
-        if (!user.shopId) {
-          const profile = await api.get('/auth/profile');
-          updateUser(profile);
-        }
-      } else {
-        const data = await api.put(`/shops/${selectedShop._id}`, shopForm);
-        setShops(prev => prev.map(s => s._id === data._id ? data : s));
-        if (user.shopId === selectedShop._id) {
-          const profile = await api.get('/auth/profile');
-          updateUser(profile);
-        }
+      const res = await api.patch('/me', {
+        name: shopForm.shopName,
+        phone: shopForm.phone || '',
+        address: shopForm.address || '',
+        upiId: shopForm.upiId || '',
+      });
+      const updatedShop = unwrapData(res)?.shop;
+      if (updatedShop) {
+        const normalizedShop = {
+          ...updatedShop,
+          _id: updatedShop.id,
+          shopName: updatedShop.name,
+          upiId: updatedShop.upi_id,
+        };
+        setShops([normalizedShop]);
+        updateUser({
+          shopId: updatedShop.id,
+          shopName: updatedShop.name,
+          shop: updatedShop,
+        });
       }
       setIsShopModalOpen(false);
     } catch (err) {
@@ -256,23 +261,7 @@ export const useProfile = () => {
   };
 
   const handleDeleteShopSubmit = async () => {
-    if (!deleteTargetShop) return;
-    setDeleteShopLoading(true);
-    setDeleteShopError('');
-    try {
-      await api.delete(`/shops/${deleteTargetShop._id}`);
-      setShops(prev => prev.filter(s => s._id !== deleteTargetShop._id));
-      if (user.shopId === deleteTargetShop._id) {
-        const profile = await api.get('/auth/profile');
-        updateUser(profile);
-        navigate('/dashboard');
-      }
-      setDeleteTargetShop(null);
-    } catch (err) {
-      setDeleteShopError(err.message || 'Failed to delete shop.');
-    } finally {
-      setDeleteShopLoading(false);
-    }
+    setDeleteShopError('Deleting the sole shop is not supported. Use Delete Account instead.');
   };
 
   const handleActionClick = (type) => {
@@ -331,8 +320,8 @@ export const useProfile = () => {
 
     try {
       if (privacyAction === 'DOWNLOAD') {
-        const response = await api.post('/auth/account/download-data', { password: privacyPassword });
-        const blob = new Blob([JSON.stringify(response, null, 2)], { type: 'application/json' });
+        const response = await api.get('/account/export');
+        const blob = new Blob([JSON.stringify(unwrapData(response), null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
@@ -346,46 +335,16 @@ export const useProfile = () => {
         setPrivacyPassword('');
         alert('Data downloaded successfully!');
       } else if (privacyAction === 'WIPE') {
-        await api.post('/auth/account/delete-all-data', { password: privacyPassword });
-        setIsPrivacyModalOpen(false);
-        setPrivacyPassword('');
-        alert('All shop records have been permanently deleted.');
+        setPrivacyError('Wiping all shop data directly is not available in v1.');
       } else if (privacyAction === 'DELETE_ACCOUNT') {
-        await api.post('/auth/verify-password', { password: privacyPassword });
         setIsPrivacyModalOpen(false);
         setDeletionReason('');
         setIsReasonModalOpen(true);
       } else if (privacyAction === 'IMPORT') {
-        if (!importJsonData) {
-          setPrivacyError('Please select a valid JSON backup file.');
-          setPrivacyLoading(false);
-          return;
-        }
-
-        await api.post('/auth/verify-password', { password: privacyPassword });
-        setIsPrivacyModalOpen(false);
-
-        setConflictLoading(true);
-        try {
-          const res = await api.post('/auth/account/check-conflicts', { data: importJsonData });
-          setConflictLoading(false);
-          if (res.hasConflicts) {
-            setConflictsList(res.conflicts || []);
-            const initialResolutions = {};
-            res.conflicts.forEach(c => {
-              initialResolutions[c._id] = 'database';
-            });
-            setResolutions(initialResolutions);
-            setIsConflictModalOpen(true);
-          } else {
-            await performImport({});
-          }
-        } catch (err) {
-          alert(err.message || 'Failed to check backup duplicate records.');
-        }
+        setPrivacyError('JSON import is not available in v1.');
       }
     } catch (err) {
-      setPrivacyError(err.message || 'Verification failed. Please try again.');
+      setPrivacyError(err.message || 'Request failed. Please try again.');
     } finally {
       setPrivacyLoading(false);
     }
@@ -396,13 +355,10 @@ export const useProfile = () => {
     setReasonLoading(true);
 
     try {
-      await api.post('/auth/account/delete-account', {
-        password: privacyPassword,
-        reason: deletionReason
-      });
+      await api.delete('/account', { confirm: 'DELETE' });
       setIsReasonModalOpen(false);
       setPrivacyPassword('');
-      alert('Your account deletion request has been registered. You will now be logged out. You can reactivate your account anytime within the next 15 days by logging back in.');
+      alert('Your account has been deleted. You will now be logged out.');
       handleLogout();
     } catch (err) {
       alert(err.message || 'Failed to process account deletion request.');
@@ -438,10 +394,10 @@ export const useProfile = () => {
     setPasswordFieldErrors({});
     setPasswordLoading(true);
     try {
-      await api.put('/auth/update-password', {
-        currentPassword: passwordForm.currentPassword,
-        newPassword: passwordForm.newPassword,
+      const { error } = await supabase.auth.updateUser({
+        password: passwordForm.newPassword,
       });
+      if (error) throw error;
       setPasswordSuccess('Password updated successfully!');
       setPasswordForm({ currentPassword: '', newPassword: '', confirmNewPassword: '' });
     } catch (err) {

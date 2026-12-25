@@ -47,7 +47,7 @@ export const validateRuntimeEnv = (env = process.env) => {
 
   if (!isServiceRoleKey(supabaseKey)) {
     throw new Error(
-      'SUPABASE_SERVICE_ROLE_KEY must be a Supabase service-role/secret key; anon or publishable keys cannot write app_records',
+      'SUPABASE_SERVICE_ROLE_KEY must be a Supabase service-role/secret key; anon or publishable keys cannot write stitchcraft_v2',
     );
   }
 

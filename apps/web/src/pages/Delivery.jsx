@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Card from '../components/common/Card';
 import { api } from '../services/api';
+import { normalizeGarment, unwrapData } from '../services/v1Adapters';
 import { formatDate } from '../utils/formatters';
 import { MdLocalShipping, MdCheckCircle } from 'react-icons/md';
 import { useLanguage } from '../context/LanguageContext';
@@ -37,8 +38,23 @@ export const Delivery = () => {
   const fetchDeliveries = async () => {
     setLoading(true);
     try {
-      const data = await api.get(`/deliveries?tab=${activeTab}`);
-      setDeliveries(data);
+      let rows = [];
+      if (activeTab === 'Delivered') {
+        const res = await api.get('/garments?status=delivered');
+        rows = (unwrapData(res)?.garments || []).map(normalizeGarment);
+      } else {
+        const res = await api.get('/today');
+        const todayData = unwrapData(res) || {};
+        if (activeTab === 'Today') rows = (todayData.today || []).map(normalizeGarment);
+        else if (activeTab === 'Late') rows = (todayData.late || []).map(normalizeGarment);
+        else rows = (todayData.tomorrow || []).map(normalizeGarment);
+      }
+      setDeliveries(rows.map((g) => ({
+        ...g,
+        orderId: g.tagNo ? `TAG-${g.tagNo}` : `ORD-${String(g.orderId || g.id).slice(0, 6).toUpperCase()}`,
+        apparelType: g.garmentType,
+        deliveryDate: g.dueDate,
+      })));
     } catch (err) {
       console.error('Failed to fetch deliveries:', err);
     }
@@ -49,30 +65,19 @@ export const Delivery = () => {
     fetchDeliveries();
   }, [activeTab]);
 
-  const handleMarkDelivered = async (id, allowCredit = false, creditReason = '') => {
+  const handleMarkDelivered = async (id) => {
     try {
-      await api.put(`/deliveries/${id}/deliver`, { allowCredit, creditReason });
-      fetchDeliveries();
+      const target = deliveries.find((d) => d._id === id || d.id === id);
+      if (!target) return;
+      await api.patch(`/garments/${target.id}`, {
+        status: 'delivered',
+        deliveredAt: new Date().toISOString(),
+        version: target.version,
+      });
+      await fetchDeliveries();
     } catch (err) {
-      if (err.message && err.message.includes('outstanding balance')) {
-        const confirmCredit = window.confirm(
-          `${err.message}\n\nDo you want to confirm delivery on credit (Udhar)?`
-        );
-        if (confirmCredit) {
-          const reason = window.prompt(
-            'Enter reason for credit delivery (required for Udhar audit):',
-            'Trusted customer credit'
-          );
-          if (reason && reason.trim()) {
-            handleMarkDelivered(id, true, reason.trim());
-          } else {
-            alert('Delivery on credit cancelled: Reason is required.');
-          }
-        }
-      } else {
-        console.error('Failed to mark delivered:', err);
-        alert(err.message || 'Failed to mark as delivered');
-      }
+      console.error('Failed to mark delivered:', err);
+      alert(err.message || 'Failed to mark as delivered');
     }
   };
 

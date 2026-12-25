@@ -17,6 +17,15 @@ export const bootstrapMe = async (req, res) => {
     return sendJsonError(res, 400, 'INVALID_LANGUAGE', 'language must be gu, en, or hi', { requestId: req.requestId });
   }
 
+  // Upsert profile before creating shop so shops.owner_id -> profiles.id FK always passes.
+  const profilePayload = {
+    id: supabaseUser.id,
+    display_name: req.body?.displayName || String(shopName).trim(),
+    language: language || 'gu',
+  };
+  const upserted = await client.from('profiles').upsert(profilePayload, { onConflict: 'id' }).select().single();
+  if (upserted.error) throw new Error(upserted.error.message);
+
   let shop;
   const existing = await client.from('shops').select('*').limit(1);
   if (existing.error) throw existing.error;
@@ -48,14 +57,6 @@ export const bootstrapMe = async (req, res) => {
     if (updated.error) throw new Error(updated.error.message);
     shop = updated.data;
   }
-
-  const profilePayload = {
-    id: supabaseUser.id,
-    display_name: req.body?.displayName || shop.name,
-    language: language || 'gu',
-  };
-  const upserted = await client.from('profiles').upsert(profilePayload, { onConflict: 'id' }).select().single();
-  if (upserted.error) throw new Error(upserted.error.message);
 
   return res.json({
     data: { profile: upserted.data, shop },

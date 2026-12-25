@@ -22,12 +22,7 @@ app.use(helmet({
 app.use(corsMiddleware);
 
 const defaultJsonParser = express.json({ limit: '256kb' });
-const importJsonParser = express.json({ limit: '2mb' });
-app.use((req, res, next) => (
-  req.path.startsWith('/v1/auth/account/')
-    ? importJsonParser(req, res, next)
-    : defaultJsonParser(req, res, next)
-));
+app.use(defaultJsonParser);
 
 app.use('/v1', apiLimiter);
 app.use('/v1', v1Router);

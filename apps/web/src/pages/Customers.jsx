@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
+import { normalizeCustomer, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
 import { MdSearch, MdPersonAdd, MdClose, MdPeople } from 'react-icons/md';
 import { GiSewingNeedle } from 'react-icons/gi';
@@ -34,8 +35,10 @@ export const Customers = () => {
   const fetchCustomers = async (search = '') => {
     setLoading(true);
     try {
-      const data = await api.get(`/customers?search=${encodeURIComponent(search)}`);
-      setCustomers(data);
+      const qs = search ? `?q=${encodeURIComponent(search)}` : '';
+      const res = await api.get(`/customers${qs}`);
+      const rows = unwrapData(res)?.customers || [];
+      setCustomers(rows.map(normalizeCustomer));
     } catch (err) {
       console.error('Failed to fetch customers:', err);
     } finally {
@@ -77,19 +80,20 @@ export const Customers = () => {
     setAddError('');
     setFieldErrors({});
     try {
-      const data = await api.post('/customers', {
+      const res = await api.post('/customers', {
         name: newName,
         phone: newPhone,
-        email: newEmail,
-        address: newAddress,
+        email: newEmail || null,
+        notes: newAddress || null,
       });
-      setCustomers(prev => [data, ...prev]);
+      const created = normalizeCustomer(unwrapData(res)?.customer);
+      setCustomers(prev => [created, ...prev]);
       setIsAddModalOpen(false);
       setNewName('');
       setNewPhone('');
       setNewEmail('');
       setNewAddress('');
-      navigate(`/customers/${data._id}`);
+      navigate(`/customers/${created._id}`);
     } catch (err) {
       setAddError(err.message || 'Failed to create customer.');
     } finally {

@@ -42,19 +42,6 @@ export const createOwnerProfileForSupabaseUser = async (supabaseUser) => {
   const phone = supabaseUser.user_metadata?.phone || null;
   const address = supabaseUser.user_metadata?.address || null;
 
-  const { data: shop, error: shopError } = await supabase
-    .from('shops')
-    .insert({
-      owner_id: supabaseUser.id,
-      name: shopName,
-      phone,
-      address,
-    })
-    .select()
-    .single();
-
-  if (shopError) throw shopError;
-
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
     .upsert(
@@ -69,6 +56,19 @@ export const createOwnerProfileForSupabaseUser = async (supabaseUser) => {
     .single();
 
   if (profileError) throw profileError;
+
+  const { data: shop, error: shopError } = await supabase
+    .from('shops')
+    .insert({
+      owner_id: supabaseUser.id,
+      name: shopName,
+      phone,
+      address,
+    })
+    .select()
+    .single();
+
+  if (shopError) throw shopError;
 
   return {
     _id: profile.id,

@@ -1,17 +1,19 @@
 import { useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { normalizeCustomer, unwrapData } from '../services/v1Adapters';
 
 export const useCustomers = () => {
   const [customers, setCustomers] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Fetch customers from backend
   const fetchCustomers = async (search = '') => {
     setLoading(true);
     try {
-      const data = await api.get(`/customers?search=${encodeURIComponent(search)}`);
-      setCustomers(data);
+      const qs = search ? `?q=${encodeURIComponent(search)}` : '';
+      const res = await api.get(`/customers${qs}`);
+      const rows = unwrapData(res)?.customers || [];
+      setCustomers(rows.map(normalizeCustomer));
     } catch (err) {
       console.error('Failed to fetch customers:', err);
     } finally {
@@ -19,33 +21,32 @@ export const useCustomers = () => {
     }
   };
 
-  // Re-fetch when search changes
   useEffect(() => {
     fetchCustomers(searchQuery);
   }, [searchQuery]);
 
-  // Create a new customer profile
   const addCustomer = async (customer) => {
     try {
-      const data = await api.post('/customers', customer);
-      setCustomers((prev) => [data, ...prev]);
-      return data;
+      const res = await api.post('/customers', customer);
+      const created = normalizeCustomer(unwrapData(res)?.customer);
+      setCustomers((prev) => [created, ...prev]);
+      return created;
     } catch (err) {
       console.error('Failed to add customer:', err);
       throw err;
     }
   };
 
-  // Update customer sizing measurements
-  const updateMeasurements = async (customerId, measurements) => {
+  const updateCustomer = async (customerId, updates, version) => {
     try {
-      const data = await api.put(`/customers/${customerId}`, { measurements });
+      const res = await api.patch(`/customers/${customerId}`, { ...updates, version });
+      const updated = normalizeCustomer(unwrapData(res)?.customer);
       setCustomers((prev) =>
-        prev.map((c) => (c.id === customerId ? data : c))
+        prev.map((c) => (c.id === customerId ? updated : c))
       );
-      return data;
+      return updated;
     } catch (err) {
-      console.error('Failed to update measurements:', err);
+      console.error('Failed to update customer:', err);
       throw err;
     }
   };
@@ -56,7 +57,7 @@ export const useCustomers = () => {
     searchQuery,
     setSearchQuery,
     addCustomer,
-    updateMeasurements,
+    updateCustomer,
     loading,
     refreshCustomers: () => fetchCustomers(searchQuery),
   };
