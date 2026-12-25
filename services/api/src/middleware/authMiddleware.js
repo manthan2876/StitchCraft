@@ -31,6 +31,24 @@ export const protect = async (req, res, next) => {
       const user = await findUserBySupabaseId(supabaseUser.id);
 
       if (!user) {
+        // Allow a verified Supabase Auth user to fetch/bootstrap their own profile
+        // so first-time logins and pre-v2 accounts are never stuck in a 401 loop.
+        if (req.path === '/me/bootstrap' || req.path === '/me') {
+          req.supabaseToken = token;
+          req.supabaseUser = supabaseUser;
+          req.user = {
+            _id: supabaseUser.id,
+            id: supabaseUser.id,
+            supabaseId: supabaseUser.id,
+            email: supabaseUser.email,
+            name: supabaseUser.user_metadata?.name || supabaseUser.email?.split('@')[0] || 'Shop Owner',
+            role: 'owner',
+            status: 'active',
+            isActive: true,
+            shopId: null,
+          };
+          return next();
+        }
         return res.status(401).json({ message: 'User profile not found in application database' });
       }
 
@@ -49,6 +67,7 @@ export const protect = async (req, res, next) => {
       }
 
       req.supabaseToken = token;
+      req.supabaseUser = supabaseUser;
       req.user = user;
       next();
     } catch (error) {

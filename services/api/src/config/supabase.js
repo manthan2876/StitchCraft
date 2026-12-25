@@ -29,12 +29,15 @@ const serverAuthOptions = {
   detectSessionInUrl: false,
 };
 
+const dbSchema = process.env.SUPABASE_DB_SCHEMA || 'stitchcraft_v2';
+
 // Dedicated service-role DB/Storage client: accessToken prevents any user session
 // from ever overriding the server Authorization header and hitting RLS failures.
 export const supabase = createClient(
   supabaseUrl,
   supabaseKey,
   {
+    db: { schema: dbSchema },
     auth: serverAuthOptions,
     accessToken: async () => (supabaseKey.startsWith('sb_secret_') ? null : supabaseKey),
   },
@@ -63,6 +66,7 @@ export const createPerUserClient = (accessToken) => {
     throw new Error('SUPABASE_PUBLISHABLE_KEY is required for per-user Supabase clients');
   }
   return createClient(supabaseUrl, supabaseAnonKey, {
+    db: { schema: dbSchema },
     auth: serverAuthOptions,
     accessToken: async () => accessToken,
   });

@@ -1,10 +1,11 @@
 import { createPerUserClient } from '../../config/supabase.js';
 import { sendJsonError } from '../../config/apiError.js';
+import { getShop } from './_common.js';
 
 export const bootstrapMe = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
-  const { data: { user: supabaseUser }, error } = await client.auth.getUser();
-  if (error || !supabaseUser) {
+  const supabaseUser = req.supabaseUser;
+  if (!supabaseUser?.id) {
     return sendJsonError(res, 401, 'UNAUTHENTICATED', 'Sign in required', { requestId: req.requestId });
   }
 
@@ -38,14 +39,14 @@ export const bootstrapMe = async (req, res) => {
   }
 
   const updates = {};
-  if (language) updates.language = language;
   if (typeof upiId === 'string') updates.upi_id = upiId || null;
   if (typeof phone === 'string') updates.phone = phone || null;
   if (typeof address === 'string') updates.address = address || null;
   if (Number.isInteger(dailyCapacity) && dailyCapacity > 0) updates.daily_capacity = dailyCapacity;
   if (Object.keys(updates).length > 0) {
-    const updated = await client.from('shops').update(updates).eq('id', shop.id);
+    const updated = await client.from('shops').update(updates).eq('id', shop.id).select().single();
     if (updated.error) throw new Error(updated.error.message);
+    shop = updated.data;
   }
 
   const profilePayload = {
@@ -64,8 +65,8 @@ export const bootstrapMe = async (req, res) => {
 
 export const getMe = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
-  const { data: { user: supabaseUser }, error } = await client.auth.getUser();
-  if (error || !supabaseUser) {
+  const supabaseUser = req.supabaseUser;
+  if (!supabaseUser?.id) {
     return sendJsonError(res, 401, 'UNAUTHENTICATED', 'Sign in required', { requestId: req.requestId });
   }
 
@@ -87,8 +88,8 @@ export const getMe = async (req, res) => {
 
 export const patchMe = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
-  const { data: { user: supabaseUser }, error } = await client.auth.getUser();
-  if (error || !supabaseUser) {
+  const supabaseUser = req.supabaseUser;
+  if (!supabaseUser?.id) {
     return sendJsonError(res, 401, 'UNAUTHENTICATED', 'Sign in required', { requestId: req.requestId });
   }
 
