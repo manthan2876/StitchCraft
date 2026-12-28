@@ -4,6 +4,12 @@ import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../../../context/LanguageContext';
 import { api } from '../../../services/api';
 import { normalizeOrder, paiseToRupees, unwrapData } from '../../../services/v1Adapters';
+import {
+  buildLast7DaysSeries,
+  buildLast7DaysIncomeSeries,
+  parseOrderDateLocal,
+  toLocalDateKey,
+} from '../../../utils/dashboardChart';
 
 export const useDashboard = () => {
   const navigate = useNavigate();
@@ -15,7 +21,6 @@ export const useDashboard = () => {
       showStatsCards: true,
       showRecentOrders: true,
       showWeeklyStitching: true,
-      showPerformanceTracking: true,
       showCalendar: true,
       showReminders: true,
     };
@@ -42,15 +47,13 @@ export const useDashboard = () => {
     recentOrders: [],
     reminders: [],
     dailyStitching: [0, 0, 0, 0, 0, 0, 0],
-    machinePerformance: []
+    dailyIncome: [0, 0, 0, 0, 0, 0, 0],
+    dailyStitchingLabels: buildLast7DaysSeries([]).labels,
   });
 
-  const [perfTab, setPerfTab] = useState('Machines');
   const [loading, setLoading] = useState(true);
-  const [activeDayIdx, setActiveDayIdx] = useState(() => {
-    const d = new Date().getDay();
-    return d === 0 ? 6 : d - 1;
-  });
+  // Default active point is today (index 6 in the rolling last-7-days window)
+  const [activeDayIdx, setActiveDayIdx] = useState(6);
 
   const [selectedRange, setSelectedRange] = useState({ start: null, end: null });
   const [calendarMonth, setCalendarMonth] = useState(() => {
@@ -68,18 +71,24 @@ export const useDashboard = () => {
 
   const fetchStats = async () => {
     try {
-      const [todayRes, customersRes, ordersRes, balancesRes, garmentsRes] = await Promise.all([
+      const today = new Date();
+      const sevenDaysAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
+      const fromKey = `${sevenDaysAgo.getFullYear()}-${String(sevenDaysAgo.getMonth() + 1).padStart(2, '0')}-${String(sevenDaysAgo.getDate()).padStart(2, '0')}`;
+
+      const [todayRes, customersRes, ordersRes, balancesRes, garmentsRes, paymentsRes] = await Promise.all([
         api.get('/today'),
         api.get('/customers'),
         api.get('/orders'),
         api.get('/balances').catch(() => ({ data: { balances: [] } })),
         api.get('/garments?limit=200').catch(() => ({ data: { garments: [] } })),
+        api.get(`/payments?from=${encodeURIComponent(fromKey)}`).catch(() => ({ data: { payments: [] } })),
       ]);
       const todayData = unwrapData(todayRes) || {};
       const customersData = unwrapData(customersRes)?.customers || [];
       const ordersData = unwrapData(ordersRes)?.orders || [];
       const balancesData = unwrapData(balancesRes)?.balances || [];
       const garmentsData = unwrapData(garmentsRes)?.garments || [];
+      const paymentsData = unwrapData(paymentsRes)?.payments || [];
       const customersById = new Map(customersData.map((c) => [c.id, c]));
       const garmentsByOrder = new Map();
       for (const g of garmentsData) {
@@ -96,59 +105,80 @@ export const useDashboard = () => {
         })
       );
 
-      // Compute Mon-Sun daily order value (in INR) for the current week
-      const dailyStitching = [0, 0, 0, 0, 0, 0, 0];
+      // Compute rolling last 7 days completed work value & net income (in INR), oldest -> today
+      // Only count garments marked Ready or Delivered on active (non-deleted) orders
       const now = new Date();
-      const dayOfWeek = now.getDay(); // 0=Sun..6=Sat
-      const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-      const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + mondayOffset);
-      weekStart.setHours(0, 0, 0, 0);
-      const weekEnd = new Date(weekStart);
-      weekEnd.setDate(weekStart.getDate() + 7);
+      const activeOrderIds = new Set(ordersData.map((o) => o.id));
+      const activeGarmentsData = garmentsData.filter((g) => activeOrderIds.has(g.order_id));
+      const activePaymentsData = paymentsData.filter((p) => activeOrderIds.has(p.order_id));
+      const { values: dailyStitching, labels: dailyStitchingLabels } =
+        buildLast7DaysSeries(ordersData, now, activeGarmentsData);
+      const dailyIncome = buildLast7DaysIncomeSeries(activePaymentsData, now);
 
-      for (const order of ordersData) {
-        const rawDate = order.ordered_on || order.created_at;
-        if (!rawDate) continue;
-        const orderDate = new Date(rawDate);
-        if (Number.isNaN(orderDate.getTime())) continue;
-        if (orderDate >= weekStart && orderDate < weekEnd) {
-          const jsDay = orderDate.getDay();
-          const idx = jsDay === 0 ? 6 : jsDay - 1;
-          dailyStitching[idx] += paiseToRupees(order.total_paise);
-        }
-      }
-
-      const formatReminder = (garment, isLate) => {
+      const formatReminder = (garment, bucket) => {
         const order = ordersData.find((o) => o.id === garment.order_id);
         const customer = order ? customersById.get(order.customer_id) : null;
-        const tag = garment.tag_no ? `#${garment.tag_no}` : '';
+        const resolvedTag = order?.tag_no ?? garment.tag_no;
+        const tag = resolvedTag ? `#${resolvedTag}` : '';
         const type = garment.garment_type || 'Garment';
         const name = customer?.name || 'Customer';
-        const prefix = isLate ? 'Late' : 'Tomorrow';
+        const prefix =
+          bucket === 'late'
+            ? tf('lateReminderPrefix', 'Late')
+            : bucket === 'today'
+              ? tf('today', 'Today')
+              : tf('tomorrowReminderPrefix', 'Tomorrow');
         return {
-          _id: garment.id,
+          _id: `${bucket}-${garment.order_id || garment.id}`,
           orderId: garment.order_id,
-          isLate,
+          isLate: bucket === 'late',
+          isToday: bucket === 'today',
           message: `${prefix}: ${type} ${tag} — ${name}`.replace(/\s+/g, ' ').trim(),
           createdAt: garment.due_date || garment.updated_at || garment.created_at,
         };
       };
 
+      const dedupeByOrder = (list) => {
+        const seen = new Set();
+        return list.filter((g) => {
+          const key = g.order_id || g.id;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      };
+
+      const lateGarments = (todayData.late || []).filter((g) => activeOrderIds.has(g.order_id));
+      const todayGarments = (todayData.today || []).filter((g) => activeOrderIds.has(g.order_id));
+      const tomorrowGarments = (todayData.tomorrow || []).filter((g) => activeOrderIds.has(g.order_id));
+
+      const todayOrderCount = new Set(todayGarments.map((g) => g.order_id)).size;
+      const lateOrderCount = new Set(lateGarments.map((g) => g.order_id)).size;
+
       const reminders = [
-        ...(todayData.late || []).map((g) => formatReminder(g, true)),
-        ...(todayData.tomorrow || []).map((g) => formatReminder(g, false)),
+        ...dedupeByOrder(lateGarments).map((g) => formatReminder(g, 'late')),
+        ...dedupeByOrder(todayGarments).map((g) => formatReminder(g, 'today')),
+        ...dedupeByOrder(tomorrowGarments).map((g) => formatReminder(g, 'tomorrow')),
       ];
 
+      const todayKey = toLocalDateKey(now);
+      const newOrdersTodayCount = ordersData.filter((o) => {
+        if (o.cancelled_at) return false;
+        const orderDate = parseOrderDateLocal(o.ordered_on || o.created_at);
+        return orderDate && toLocalDateKey(orderDate) === todayKey;
+      }).length;
+
       setStats({
-        todayDelivery: (todayData.today || []).length,
-        lateDelivery: (todayData.late || []).length,
-        incomingOrders: ordersData.length,
+        todayDelivery: todayOrderCount,
+        lateDelivery: lateOrderCount,
+        incomingOrders: newOrdersTodayCount,
         totalCustomers: customersData.length,
         totalRevenue: paiseToRupees(totalRevenuePaise),
         recentOrders,
         reminders,
         dailyStitching,
-        machinePerformance: [],
+        dailyIncome,
+        dailyStitchingLabels,
       });
     } catch (err) {
       console.error('Failed to fetch dashboard stats:', err);
@@ -164,12 +194,17 @@ export const useDashboard = () => {
   const updateOrderStatus = async (orderId, newStatus) => {
     try {
       const target = stats.recentOrders.find(o => o._id === orderId);
-      const garment = target?.garments?.[0];
-      if (!garment) return;
-      await api.patch(`/garments/${garment.id}`, {
-        status: String(newStatus).toLowerCase(),
-        version: garment.version,
-      });
+      const garments = target?.garments || [];
+      if (garments.length === 0) return;
+      const v1Status = String(newStatus).toLowerCase();
+      await Promise.all(
+        garments.map((g) =>
+          api.patch(`/garments/${g.id}`, {
+            status: v1Status,
+            version: g.version,
+          }),
+        ),
+      );
       await fetchStats();
     } catch (err) {
       console.error('Failed to update status:', err);
@@ -238,8 +273,6 @@ export const useDashboard = () => {
     settings,
     tf,
     stats,
-    perfTab,
-    setPerfTab,
     loading,
     activeDayIdx,
     setActiveDayIdx,

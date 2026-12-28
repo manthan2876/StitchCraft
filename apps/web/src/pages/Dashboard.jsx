@@ -2,10 +2,9 @@
 import StatCard from '../components/specific/StatCard';
 import RecentOrders from '../components/specific/RecentOrders';
 import Card from '../components/common/Card';
-import { GiScissors, GiSewingNeedle } from 'react-icons/gi';
+import { GiScissors } from 'react-icons/gi';
 import {
-  MdTimer, MdWarning, MdPeople, MdNotificationsActive,
-  MdPersonAdd, MdStraighten, MdAdd
+  MdTimer, MdWarning, MdPeople, MdNotificationsActive
 } from 'react-icons/md';
 
 // Custom State/Business Logic Hook
@@ -13,7 +12,6 @@ import useDashboard from '../features/dashboard/hooks/useDashboard';
 
 // Modular Feature Components
 import WeeklyStitchingChart from '../features/dashboard/components/WeeklyStitchingChart';
-import PerformanceTracker from '../features/dashboard/components/PerformanceTracker';
 import DashboardCalendar from '../features/dashboard/components/DashboardCalendar';
 import RemindersPanel from '../features/dashboard/components/RemindersPanel';
 
@@ -23,8 +21,6 @@ export const Dashboard = () => {
     t,
     settings,
     stats,
-    perfTab,
-    setPerfTab,
     loading,
     activeDayIdx,
     setActiveDayIdx,
@@ -32,8 +28,6 @@ export const Dashboard = () => {
     setSelectedRange,
     calendarMonth,
     calendarYear,
-    fabOpen,
-    setFabOpen,
     updateOrderStatus,
     handlePrevMonth,
     handleNextMonth,
@@ -53,7 +47,7 @@ export const Dashboard = () => {
             subtitle={t('todayDeliverySub')}
             variant="blue"
             icon={<MdTimer className="w-6 h-6 text-white-forced" />}
-            onClick={() => navigate('/deliveries?tab=Today')}
+            onClick={() => navigate('/orders?due=today')}
           />
           <StatCard
             title={t('lateDelivery')}
@@ -61,7 +55,7 @@ export const Dashboard = () => {
             subtitle={t('lateDeliverySub')}
             variant="pink"
             icon={<MdWarning className="w-6 h-6 text-white-forced animate-bounce" />}
-            onClick={() => navigate('/deliveries?tab=Late')}
+            onClick={() => navigate('/orders?due=late')}
           />
           <StatCard
             title={t('incomingOrdersCount')}
@@ -69,7 +63,7 @@ export const Dashboard = () => {
             subtitle={t('incomingOrdersSub')}
             variant="purple"
             icon={<GiScissors className="w-6 h-6 text-white-forced" />}
-            onClick={() => navigate('/orders?status=Incoming')}
+            onClick={() => navigate('/orders?created=today')}
           />
           <StatCard
             title={t('totalCustomers')}
@@ -83,7 +77,7 @@ export const Dashboard = () => {
       )}
 
       {(() => {
-        const showLeftCol = settings.showRecentOrders || settings.showWeeklyStitching || settings.showPerformanceTracking;
+        const showLeftCol = settings.showRecentOrders || settings.showWeeklyStitching;
         const showRightCol = settings.showCalendar || settings.showReminders;
 
         if (!showLeftCol && !showRightCol) {
@@ -121,17 +115,10 @@ export const Dashboard = () => {
                 {settings.showWeeklyStitching && (
                   <WeeklyStitchingChart
                     chartData={stats.dailyStitching}
+                    incomeData={stats.dailyIncome}
+                    dayLabels={stats.dailyStitchingLabels}
                     activeDayIdx={activeDayIdx}
                     setActiveDayIdx={setActiveDayIdx}
-                    t={t}
-                  />
-                )}
-
-                {settings.showPerformanceTracking && (
-                  <PerformanceTracker
-                    stats={stats}
-                    perfTab={perfTab}
-                    setPerfTab={setPerfTab}
                     t={t}
                   />
                 )}
@@ -167,44 +154,6 @@ export const Dashboard = () => {
           </div>
         );
       })()}
-
-      {/* FAB actions */}
-      <div className="fixed bottom-8 right-8 z-50 flex flex-col items-end gap-3">
-        <div className={`flex flex-col gap-2 items-end transition-all duration-300 ${fabOpen ? 'opacity-100 translate-y-0 pointer-events-auto' : 'opacity-0 translate-y-4 pointer-events-none'
-          }`}>
-          {[
-            { label: t('createOrder'), icon: <GiSewingNeedle className="w-4 h-4" />, to: '/new-order', color: 'bg-color-accent-purple' },
-            { label: t('newCustomer'), icon: <MdPersonAdd className="w-4 h-4" />, to: '/customers?action=new', color: 'bg-color-accent-blue' },
-            { label: t('addMeasurement'), icon: <MdStraighten className="w-4 h-4" />, to: '/customers', color: 'bg-color-accent-pink' },
-          ].map((action) => (
-            <button
-              key={action.label}
-              onClick={() => { setFabOpen(false); navigate(action.to); }}
-              className={`flex items-center gap-3 px-4 py-2.5 ${action.color} text-white-forced rounded-2xl font-bold text-sm shadow-xl cursor-pointer hover:opacity-90 active:scale-95 transition-all whitespace-nowrap`}
-            >
-              {action.icon}
-              <span>{action.label}</span>
-            </button>
-          ))}
-        </div>
-
-        <button
-          onClick={() => setFabOpen(prev => !prev)}
-          className={`w-14 h-14 rounded-2xl flex items-center justify-center shadow-2xl cursor-pointer transition-all duration-300 ${fabOpen
-            ? 'bg-rose-500 shadow-rose-500/30 rotate-45'
-            : 'bg-color-accent-purple shadow-color-accent-purple/40 hover:scale-110'
-            }`}
-        >
-          <MdAdd className="w-7 h-7 text-white-forced" />
-        </button>
-      </div>
-
-      {fabOpen && (
-        <div
-          className="fixed inset-0 z-40"
-          onClick={() => setFabOpen(false)}
-        />
-      )}
     </div>
   );
 };

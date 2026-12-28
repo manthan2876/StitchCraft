@@ -1,6 +1,7 @@
 /* src/styles/variables.css */
 /* Unified Tailor Atelier tokens matching apps/mobile/lib/core/theme/design_tokens.dart */
 :root {
+  color-scheme: dark;
   /* Dark (Charcoal) */
   --color-bg-primary: #1C1A17;
   --color-bg-secondary: #27241F;
@@ -66,6 +67,7 @@
 
 /* Light (Paper & Indigo) */
 .light-theme {
+  color-scheme: light;
   --color-bg-primary: #F6F2EA;
   --color-bg-secondary: #FFFFFF;
   --color-secondary: #FFFFFF;

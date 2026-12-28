@@ -5,10 +5,12 @@ import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { GiScissors, GiPadlock } from 'react-icons/gi';
 import { MdEmail, MdVisibility, MdVisibilityOff } from 'react-icons/md';
-import { validateEmail, validateRequired } from '../utils/formValidators';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
+import Dropdown from '../components/common/Dropdown';
 
 export const Login = () => {
   const { t, language, changeLanguage } = useLanguage();
+  const { validateEmail, validateRequired, formatApiError } = useLocalizedValidators();
   const { themePreference, setTheme } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -39,7 +41,7 @@ export const Login = () => {
 
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
-      setErrorMsg(tf('fixFormErrors', 'Please correct the errors below.'));
+      setErrorMsg(tf('valPleaseFixErrors', 'Please fix the highlighted fields.'));
       return;
     }
 
@@ -47,37 +49,45 @@ export const Login = () => {
       const profile = await login(email, password);
       navigate(profile?.shopId ? '/dashboard' : '/onboarding', { replace: true });
     } catch (err) {
-      setErrorMsg(err.message);
+      setErrorMsg(formatApiError(err));
     }
   };
 
   return (
     <div className="min-h-screen w-full bg-bg-primary flex flex-col items-center justify-center p-4 relative">
       <div className="absolute top-4 right-4 flex items-center gap-2">
-        <select
-          aria-label="Language"
+        <Dropdown
+          ariaLabel="Language"
+          size="sm"
+          align="right"
+          minMenuWidth={130}
           value={language}
-          onChange={(e) => changeLanguage(e.target.value)}
-          className="bg-bg-secondary border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-main outline-none"
-        >
-          <option value="gu">ગુજરાતી</option>
-          <option value="en">English</option>
-          <option value="hi">हिन्दी</option>
-        </select>
-        <select
-          aria-label="Theme"
+          onChange={changeLanguage}
+          triggerClassName="!bg-bg-secondary !border-border-subtle"
+          options={[
+            { value: 'gu', label: 'ગુજરાતી' },
+            { value: 'en', label: 'English' },
+            { value: 'hi', label: 'हिन्दी' },
+          ]}
+        />
+        <Dropdown
+          ariaLabel="Theme"
+          size="sm"
+          align="right"
+          minMenuWidth={120}
           value={themePreference}
-          onChange={(e) => setTheme(e.target.value)}
-          className="bg-bg-secondary border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-main outline-none"
-        >
-          <option value="system">{tf('systemTheme', 'System')}</option>
-          <option value="light">{tf('lightTheme', 'Light')}</option>
-          <option value="dark">{tf('darkTheme', 'Dark')}</option>
-        </select>
+          onChange={setTheme}
+          triggerClassName="!bg-bg-secondary !border-border-subtle"
+          options={[
+            { value: 'system', label: tf('systemTheme', 'System') },
+            { value: 'light', label: tf('lightTheme', 'Light') },
+            { value: 'dark', label: tf('darkTheme', 'Dark') },
+          ]}
+        />
       </div>
 
       <div className="w-full max-w-[400px] bg-bg-secondary rounded-xl border border-border-subtle p-8">
-        <form onSubmit={handleSubmit} className="w-full flex flex-col items-center">
+        <form onSubmit={handleSubmit} noValidate className="w-full flex flex-col items-center">
           <div className="flex flex-col items-center gap-2 mb-7">
             <div className="w-12 h-12 rounded-xl bg-color-accent-purple flex items-center justify-center text-white">
               <GiScissors className="w-6 h-6 transform -rotate-45" />

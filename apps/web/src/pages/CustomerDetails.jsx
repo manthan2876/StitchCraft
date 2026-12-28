@@ -9,13 +9,14 @@ import {
 } from 'react-icons/md';
 import { FaWhatsapp } from 'react-icons/fa';
 import { useLanguage } from '../context/LanguageContext';
-import { validateMinLength, validatePhone, validateEmail } from '../utils/formValidators';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
 import { buildGreetingMessage, formatWhatsAppPhone, openWhatsApp } from '../utils/whatsapp';
 
 export const CustomerDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { t, language } = useLanguage();
+  const { validateMinLength, validatePhone, validateEmail, formatApiError } = useLocalizedValidators();
   const [customer, setCustomer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('Overview'); // 'Overview', 'Measurements'
@@ -37,8 +38,9 @@ export const CustomerDetails = () => {
   const [deleteError, setDeleteError] = useState('');
 
   // Measurements form states
-  const [shirtMeasures, setShirtMeasures] = useState({});
-  const [pantMeasures, setPantMeasures] = useState({});
+  const [profileRecord, setProfileRecord] = useState(null);
+  const [profileMeasures, setProfileMeasures] = useState({});
+  const [catalogFieldNames, setCatalogFieldNames] = useState([]);
   const [otherNotes, setOtherNotes] = useState('');
 
   const tabs = ['Overview', 'Measurements'];
@@ -49,28 +51,60 @@ export const CustomerDetails = () => {
     return val === key ? fallback : val;
   };
 
-  const [shirtRecord, setShirtRecord] = useState(null);
-  const [pantRecord, setPantRecord] = useState(null);
-
   const fetchCustomerDetails = async () => {
     setLoading(true);
     try {
-      const [custRes, measRes] = await Promise.all([
+      const [custRes, measRes, catalogRes] = await Promise.all([
         api.get(`/customers/${id}`),
         api.get(`/customers/${id}/measurements`).catch(() => ({ data: { measurements: [] } })),
+        api.get('/garment-catalog').catch(() => ({ data: { items: [] } })),
       ]);
       const data = unwrapData(custRes);
       const cust = normalizeCustomer(data?.customer);
       const orders = (data?.orders || []).map((o) => normalizeOrder(o, { customer: cust }));
       const measurements = unwrapData(measRes)?.measurements || [];
-      const shirtRow = measurements.find((m) => String(m.garment_type).toLowerCase() === 'shirt') || null;
-      const pantRow = measurements.find((m) => String(m.garment_type).toLowerCase() === 'pant') || null;
 
-      setShirtRecord(shirtRow);
-      setPantRecord(pantRow);
-      setShirtMeasures(shirtRow?.values || {});
-      setPantMeasures(pantRow?.values || {});
-      setOtherNotes(cust?.notes || '');
+      const profileRow = measurements.find((m) => String(m.garment_type || '').toLowerCase() === 'profile') || null;
+      setProfileRecord(profileRow);
+
+      // Merge all saved measurement rows (oldest first so latest wins, profile record last)
+      const mergedValues = {};
+      [...measurements]
+        .filter((m) => String(m.garment_type || '').toLowerCase() !== 'profile')
+        .reverse()
+        .forEach((m) => {
+          if (m?.values && typeof m.values === 'object' && !Array.isArray(m.values)) {
+            Object.entries(m.values).forEach(([k, v]) => {
+              if (v !== undefined && v !== null && String(v).trim() !== '') {
+                mergedValues[k] = v;
+              }
+            });
+          }
+        });
+      if (profileRow?.values && typeof profileRow.values === 'object' && !Array.isArray(profileRow.values)) {
+        Object.entries(profileRow.values).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && String(v).trim() !== '') {
+            mergedValues[k] = v;
+          }
+        });
+      }
+
+      const catalogItems = unwrapData(catalogRes)?.items || [];
+      const extraFields = [];
+      const seen = new Set();
+      catalogItems.forEach((item) => {
+        (Array.isArray(item?.measurement_fields) ? item.measurement_fields : []).forEach((f) => {
+          const clean = String(f || '').trim();
+          if (clean && clean !== 'notes' && !seen.has(clean)) {
+            seen.add(clean);
+            extraFields.push(clean);
+          }
+        });
+      });
+
+      setCatalogFieldNames(extraFields);
+      setProfileMeasures(mergedValues);
+      setOtherNotes(mergedValues.notes || cust?.notes || '');
       setCustomer({ ...cust, orders, ordersCount: orders.length });
     } catch (err) {
       console.error('Failed to fetch customer details:', err);
@@ -83,35 +117,44 @@ export const CustomerDetails = () => {
     fetchCustomerDetails();
   }, [id]);
 
-  const upsertMeasurementSet = async (garmentType, values, existing) => {
-    const hasValues = Object.values(values || {}).some((v) => String(v ?? '').trim() !== '');
-    if (!hasValues && !existing) return null;
-    if (existing) {
-      const res = await api.patch(`/measurements/${existing.id}`, {
-        values,
-        version: existing.version,
-      });
-      return unwrapData(res)?.measurement || existing;
-    }
-    const res = await api.post(`/customers/${id}/measurements`, {
-      garmentType,
-      values,
-    });
-    return unwrapData(res)?.measurement || null;
-  };
-
   const handleSaveMeasurements = async () => {
     try {
-      const [savedShirt, savedPant, custRes] = await Promise.all([
-        upsertMeasurementSet('shirt', shirtMeasures, shirtRecord),
-        upsertMeasurementSet('pant', pantMeasures, pantRecord),
-        api.patch(`/customers/${id}`, {
-          notes: otherNotes || null,
-          version: customer?.version,
-        }),
-      ]);
-      if (savedShirt) setShirtRecord(savedShirt);
-      if (savedPant) setPantRecord(savedPant);
+      const cleaned = {};
+      Object.entries(profileMeasures || {}).forEach(([k, v]) => {
+        if (k === 'notes') return;
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+          cleaned[k] = v;
+        }
+      });
+      if (String(otherNotes || '').trim() !== '') {
+        cleaned.notes = String(otherNotes).trim();
+      }
+
+      let savedProfile = profileRecord;
+      if (profileRecord?.id) {
+        const res = await api.patch(`/measurements/${profileRecord.id}`, {
+          garmentType: 'profile',
+          values: cleaned,
+          takenOn: new Date().toISOString().slice(0, 10),
+          version: profileRecord.version,
+        });
+        savedProfile = unwrapData(res)?.measurement || profileRecord;
+      } else if (Object.keys(cleaned).length > 0) {
+        const res = await api.post(`/customers/${id}/measurements`, {
+          garmentType: 'profile',
+          values: cleaned,
+          takenOn: new Date().toISOString().slice(0, 10),
+        });
+        savedProfile = unwrapData(res)?.measurement || null;
+      }
+
+      const custRes = await api.patch(`/customers/${id}`, {
+        notes: otherNotes.trim() || null,
+        version: customer?.version,
+      });
+
+      setProfileRecord(savedProfile);
+      setProfileMeasures(cleaned);
       const updated = normalizeCustomer(unwrapData(custRes)?.customer);
       setCustomer((prev) => ({ ...prev, ...updated }));
       setIsEditingMeasures(false);
@@ -134,7 +177,7 @@ export const CustomerDetails = () => {
   const handleEditProfileSubmit = async (e) => {
     e.preventDefault();
     const errs = {};
-    const nameErr = validateMinLength(editName, 2, 'Full Name');
+    const nameErr = validateMinLength(editName, 2, tf('fieldName', 'Full Name'));
     if (nameErr) errs.name = nameErr;
     const phoneErr = validatePhone(editPhone, true);
     if (phoneErr) errs.phone = phoneErr;
@@ -145,7 +188,7 @@ export const CustomerDetails = () => {
 
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
-      setEditError('Please resolve the errors highlighted below.');
+      setEditError(tf('valPleaseFixErrors', 'Please fix the highlighted fields.'));
       return;
     }
 
@@ -157,14 +200,14 @@ export const CustomerDetails = () => {
         name: editName,
         phone: editPhone,
         email: editEmail || null,
-        notes: editAddress || null,
+        address: editAddress || null,
         version: customer?.version,
       });
       const updated = normalizeCustomer(unwrapData(res)?.customer);
       setCustomer(prev => ({ ...prev, ...updated }));
       setIsEditProfileModalOpen(false);
     } catch (err) {
-      setEditError(err.message || 'Failed to update profile.');
+      setEditError(formatApiError(err));
     } finally {
       setEditLoading(false);
     }
@@ -330,38 +373,56 @@ export const CustomerDetails = () => {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-2">
-            <div className="flex flex-col gap-4">
-              <h4 className="text-sm font-bold text-text-main border-b border-border-subtle pb-2">{tf('shirtParameters', 'Shirt Parameters')}</h4>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {['neck', 'chest', 'waist', 'hips', 'shoulder', 'sleeves', 'length', 'frontNeck', 'backNeck'].map((field) => (
-                  <div key={`shirt-${field}`} className="bg-bg-secondary p-3.5 rounded-xl border border-border-subtle flex flex-col gap-1 items-center">
-                    <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf(field, field)}</span>
-                    {isEditingMeasures ? (
-                      <input type="number" value={shirtMeasures[field] || ''} onChange={(e) => setShirtMeasures({ ...shirtMeasures, [field]: Number(e.target.value) })} className="w-16 bg-bg-input text-center text-text-main border border-border-medium rounded-md py-0.5 outline-none focus:border-color-accent-purple text-sm font-black mt-1" />
-                    ) : (
-                      <span className="text-base font-black text-text-main">{shirtMeasures[field] ? `${shirtMeasures[field]}"` : '-'}</span>
-                    )}
-                  </div>
-                ))}
+          {(() => {
+            const defaultFields = [
+              'chest', 'waist', 'hips', 'shoulder', 'sleeves', 'neck',
+              'frontNeck', 'backNeck', 'length', 'lehengaLength', 'choliLength',
+              'inseam', 'thigh', 'rise', 'bottom',
+            ];
+            const allFields = [];
+            const seenFields = new Set();
+            [...defaultFields, ...catalogFieldNames, ...Object.keys(profileMeasures || {})].forEach((f) => {
+              const clean = String(f || '').trim();
+              if (clean && clean !== 'notes' && !seenFields.has(clean)) {
+                seenFields.add(clean);
+                allFields.push(clean);
+              }
+            });
+
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 mt-2">
+                {allFields.map((field) => {
+                  const val = profileMeasures[field];
+                  return (
+                    <div key={`m-${field}`} className="bg-bg-secondary p-3.5 rounded-xl border border-border-subtle flex flex-col gap-1 items-center">
+                      <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider text-center">{tf(field, field)}</span>
+                      {isEditingMeasures ? (
+                        <input
+                          type="number"
+                          step="0.1"
+                          min="0"
+                          max="200"
+                          value={val ?? ''}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setProfileMeasures((prev) => ({
+                              ...prev,
+                              [field]: raw === '' ? '' : Number(raw),
+                            }));
+                          }}
+                          className="w-20 bg-bg-input text-center text-text-main border border-border-medium rounded-md py-0.5 outline-none focus:border-color-accent-purple text-sm font-black mt-1"
+                        />
+                      ) : (
+                        <span className="text-base font-black text-text-main">
+                          {val !== undefined && val !== null && String(val).trim() !== '' ? `${val}"` : '-'}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-            </div>
-            <div className="flex flex-col gap-4">
-              <h4 className="text-sm font-bold text-text-main border-b border-border-subtle pb-2">{tf('pantParameters', 'Pant Parameters')}</h4>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {['length', 'waist', 'hips', 'inseam', 'thigh', 'rise', 'bottom'].map((field) => (
-                  <div key={`pant-${field}`} className="bg-bg-secondary p-3.5 rounded-xl border border-border-subtle flex flex-col gap-1 items-center">
-                    <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf(field, field)}</span>
-                    {isEditingMeasures ? (
-                      <input type="number" value={pantMeasures[field] || ''} onChange={(e) => setPantMeasures({ ...pantMeasures, [field]: Number(e.target.value) })} className="w-16 bg-bg-input text-center text-text-main border border-border-medium rounded-md py-0.5 outline-none focus:border-color-accent-purple text-sm font-black mt-1" />
-                    ) : (
-                      <span className="text-base font-black text-text-main">{pantMeasures[field] ? `${pantMeasures[field]}"` : '-'}</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
+            );
+          })()}
           <div className="flex flex-col gap-2 mt-4 text-left">
             <span className="text-xs font-bold text-color-accent-purple flex items-center gap-1 uppercase tracking-wider">
               <MdBookmarkBorder /> {tf('specialSewingNotes', 'Special Sewing Notes')}
@@ -385,7 +446,7 @@ export const CustomerDetails = () => {
             </button>
             <h3 className="text-lg font-black text-text-main flex items-center gap-2 mb-1"><MdEdit className="text-color-accent-purple w-5 h-5" />{tf('editProfile', 'Edit Profile')}</h3>
             <p className="text-xs text-text-muted mb-5 font-semibold">{tf('editClientProfileSub', 'Update customer contact information details.')}</p>
-            <form onSubmit={handleEditProfileSubmit} className="flex flex-col gap-4">
+            <form onSubmit={handleEditProfileSubmit} noValidate className="flex flex-col gap-4">
               <div className="flex flex-col gap-1">
                 <label htmlFor="edit-customer-name" className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('fullName')} <span aria-hidden="true" className="text-color-accent-pink">*</span></label>
                 <input

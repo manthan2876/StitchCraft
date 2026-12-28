@@ -95,7 +95,9 @@ export const createOrder = async (req, res) => {
     p_notes: body.notes || null,
     p_garments: garments.map((g) => ({
       id: g.id || null,
-      tagNo: g.tagNo !== undefined && g.tagNo !== null ? Number(g.tagNo) : null,
+      tagNo: body.tagNo !== undefined && body.tagNo !== null
+        ? Number(body.tagNo)
+        : (g.tagNo !== undefined && g.tagNo !== null ? Number(g.tagNo) : null),
       type: g.type || g.garmentType || 'blouse',
       dueDate: g.dueDate || today,
       status: g.status || 'pending',
@@ -103,10 +105,15 @@ export const createOrder = async (req, res) => {
       pricePaise: Number(g.pricePaise || 0),
       liningPaise: Number(g.liningPaise || 0),
       hasSample: g.hasSample === true,
+      notes: g.notes !== undefined && g.notes !== null ? String(g.notes).trim() || null : null,
     })),
     p_advance_paise: Number(body.advancePaise || 0),
     p_advance_method: body.method || 'cash',
     p_idempotency_key: idempotencyKey,
+    p_measurements_snapshot:
+      body.measurementsSnapshot && typeof body.measurementsSnapshot === 'object' && !Array.isArray(body.measurementsSnapshot)
+        ? body.measurementsSnapshot
+        : null,
   };
 
   const { data, error } = await client.rpc('create_order_atomic', rpcPayload);
@@ -131,10 +138,20 @@ export const getOrder = async (req, res) => {
   const { id } = req.params;
   const shop = await getShop(client);
 
-  const [orderResult, paymentsResult, garmentsResult] = await Promise.all([
+  const [orderResult, paymentsResult, garmentsResult, shareLinkResult] = await Promise.all([
     client.from('orders').select('*').eq('id', id).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle(),
     client.from('payments').select('*').eq('order_id', id).eq('shop_id', shop.id).order('paid_at', { ascending: false }),
-    client.from('garments').select('*').eq('order_id', id).eq('shop_id', shop.id).is('deleted_at', null).order('tag_no', { ascending: true }),
+    client.from('garments').select('*').eq('order_id', id).eq('shop_id', shop.id).is('deleted_at', null).order('seq', { ascending: true }),
+    client
+      .from('share_links')
+      .select('id,expires_at,revoked_at,created_at')
+      .eq('order_id', id)
+      .eq('shop_id', shop.id)
+      .is('revoked_at', null)
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
   if (orderResult.error) throw orderResult.error;
   if (!orderResult.data) {
@@ -142,6 +159,7 @@ export const getOrder = async (req, res) => {
   }
   if (paymentsResult.error) throw paymentsResult.error;
   if (garmentsResult.error) throw garmentsResult.error;
+  const hasActiveShareLink = Boolean(!shareLinkResult.error && shareLinkResult.data);
 
   const garmentIds = (garmentsResult.data || []).map((g) => g.id);
   let photos = [];
@@ -176,6 +194,7 @@ export const getOrder = async (req, res) => {
       garments: garmentsResult.data || [],
       payments: paymentsResult.data || [],
       photos,
+      hasActiveShareLink,
       balancePaise: Math.max(0, Number(orderResult.data.total_paise) - paid),
     },
     requestId: req.requestId,

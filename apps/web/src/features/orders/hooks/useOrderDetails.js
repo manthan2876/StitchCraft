@@ -3,14 +3,19 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../../services/api';
 import { getSignedUrl } from '../../../services/storage';
 import { normalizeOrder, rupeesToPaise, unwrapData } from '../../../services/v1Adapters';
+import { useLanguage } from '../../../context/LanguageContext';
+import { useLocalizedValidators } from '../../../hooks/useLocalizedValidators';
 
 export const useOrderDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { t } = useLanguage();
+  const { validateNumber, formatApiError } = useLocalizedValidators();
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
   const [maapSignedUrl, setMaapSignedUrl] = useState('');
+  const [hasActiveShareLink, setHasActiveShareLink] = useState(false);
 
   // Payment Modal states
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -44,12 +49,14 @@ export const useOrderDetails = () => {
           customer = null;
         }
       }
+      setHasActiveShareLink(Boolean(data?.hasActiveShareLink));
       setOrder(normalizeOrder(data?.order, {
         customer,
         garments: data?.garments || [],
         payments: data?.payments || [],
         photos: data?.photos || [],
         balancePaise: data?.balancePaise,
+        hasActiveShareLink: Boolean(data?.hasActiveShareLink),
       }));
     } catch (err) {
       console.error('Failed to fetch order details:', err);
@@ -81,21 +88,23 @@ export const useOrderDetails = () => {
 
   const handleRecordPayment = async (e) => {
     e.preventDefault();
-    const parsedAmount = Number(payAmount);
-    if (!payAmount || isNaN(parsedAmount) || parsedAmount <= 0) {
-      setPaymentError('Please enter a valid positive payment amount.');
-      return;
-    }
     const asterPrice = order?.needsAster ? ((order.asterSellingPrice || 0) * (order.asterQuantity || 0)) : 0;
     const totalValue = (order?.price || 0) + asterPrice;
     const balanceAmount = order?.payment
       ? Math.max(0, order.payment.totalAmount - order.payment.paidAmount)
       : totalValue;
 
-    if (parsedAmount > balanceAmount) {
-      setPaymentError(`Payment amount (₹${parsedAmount}) cannot exceed the remaining balance (₹${balanceAmount}).`);
+    const amountLabel = t('fieldAmount') === 'fieldAmount' ? 'Amount' : t('fieldAmount');
+    const amountErr = validateNumber(payAmount, amountLabel, {
+      allowZero: false,
+      min: 1,
+      max: balanceAmount,
+    });
+    if (amountErr) {
+      setPaymentError(amountErr);
       return;
     }
+    const parsedAmount = Number(payAmount);
     setPaymentLoading(true);
     setPaymentError('');
     try {
@@ -108,7 +117,7 @@ export const useOrderDetails = () => {
       setIsPaymentModalOpen(false);
       setPayAmount('');
     } catch (err) {
-      setPaymentError(err.message || 'Failed to record payment.');
+      setPaymentError(formatApiError(err));
     } finally {
       setPaymentLoading(false);
     }
@@ -173,6 +182,7 @@ export const useOrderDetails = () => {
       const token = data?.token;
       const shareUrl = token ? `${window.location.origin}/invoice/share/${token}` : data?.url;
       if (shareUrl) {
+        setHasActiveShareLink(true);
         try {
           localStorage.setItem(
             getShareLinkCacheKey(id),
@@ -202,6 +212,7 @@ export const useOrderDetails = () => {
   const handleRevokeShareLink = async () => {
     try {
       await api.delete(`/orders/${id}/share-link`);
+      setHasActiveShareLink(false);
       try {
         localStorage.removeItem(getShareLinkCacheKey(id));
       } catch {
@@ -229,12 +240,17 @@ export const useOrderDetails = () => {
 
   const handleStatusChange = async (newStatus) => {
     try {
-      const garment = order?.garments?.[0];
-      if (!garment) return;
-      await api.patch(`/garments/${garment.id}`, {
-        status: String(newStatus).toLowerCase(),
-        version: garment.version,
-      });
+      const garments = order?.garments || [];
+      if (garments.length === 0) return;
+      const v1Status = String(newStatus).toLowerCase();
+      await Promise.all(
+        garments.map((g) =>
+          api.patch(`/garments/${g.id}`, {
+            status: v1Status,
+            version: g.version,
+          }),
+        ),
+      );
       await fetchOrderDetails();
     } catch (err) {
       console.error('Failed to update status:', err);
@@ -285,6 +301,7 @@ export const useOrderDetails = () => {
     handleCancelOrder,
     handleCreateShareLink,
     handleRevokeShareLink,
+    hasActiveShareLink,
     handleAlterGarment,
     handleStatusChange,
     noteText,

@@ -8,12 +8,13 @@ import { api } from '../../../services/api';
 import supabase from '../../../services/supabase';
 import { unwrapData } from '../../../services/v1Adapters';
 import { uploadToPrivateBucket, getSignedUrl } from '../../../services/storage';
-import { validateMinLength, validatePhone, validateRequired, validatePassword } from '../../../utils/formValidators';
+import { useLocalizedValidators } from '../../../hooks/useLocalizedValidators';
 
 export const useProfile = () => {
   const { user, logout, updateUser } = useAuth();
   const navigate = useNavigate();
   const { language, changeLanguage, t } = useLanguage();
+  const { validateMinLength, validatePhone, validateRequired, validatePassword } = useLocalizedValidators();
   const { theme, toggleTheme } = useTheme();
 
   const [activeTab, setActiveTab] = useState('Profile');
@@ -83,7 +84,6 @@ export const useProfile = () => {
       showStatsCards: true,
       showRecentOrders: true,
       showWeeklyStitching: true,
-      showPerformanceTracking: true,
       showCalendar: true,
       showReminders: true,
     };

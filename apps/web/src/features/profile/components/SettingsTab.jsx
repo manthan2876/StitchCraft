@@ -1,5 +1,6 @@
 /* src/features/profile/components/SettingsTab.jsx */
 import Card from '../../../components/common/Card';
+import Dropdown from '../../../components/common/Dropdown';
 import { MdPalette, MdCloudDownload, MdDelete } from 'react-icons/md';
 import { useTheme } from '../../../context/ThemeContext';
 
@@ -26,43 +27,57 @@ export const SettingsTab = ({
           <MdPalette className="w-4 h-4 text-color-accent-purple" /> {t('display')}
         </p>
 
-        <div className="flex items-center justify-between bg-bg-input border border-border-subtle rounded-lg px-4 py-3">
+        <div className="flex items-center justify-between gap-3 bg-bg-input border border-border-subtle rounded-lg px-4 py-3">
           <p className="text-sm font-semibold text-text-main">{t('darkModeTheme')}</p>
-          <select
+          <Dropdown
             value={themePreference}
-            onChange={(e) => setTheme(e.target.value)}
-            className="bg-bg-primary border border-border-medium rounded-lg px-3 py-1.5 text-xs text-text-main outline-none focus:border-color-accent-purple cursor-pointer"
-          >
-            <option value="system">{t('systemTheme')}</option>
-            <option value="light">{t('lightTheme')}</option>
-            <option value="dark">{t('darkTheme')}</option>
-          </select>
+            onChange={setTheme}
+            size="sm"
+            align="right"
+            className="w-36 shrink-0"
+            ariaLabel={t('darkModeTheme')}
+            triggerClassName="!bg-bg-primary"
+            options={[
+              { value: 'system', label: t('systemTheme') },
+              { value: 'light', label: t('lightTheme') },
+              { value: 'dark', label: t('darkTheme') },
+            ]}
+          />
         </div>
 
-        <div className="flex items-center justify-between bg-bg-input border border-border-subtle rounded-lg px-4 py-3">
+        <div className="flex items-center justify-between gap-3 bg-bg-input border border-border-subtle rounded-lg px-4 py-3">
           <p className="text-sm font-semibold text-text-main">{t('languageLabel')}</p>
-          <select
+          <Dropdown
             value={language}
-            onChange={(e) => changeLanguage(e.target.value)}
-            className="bg-bg-primary border border-border-medium rounded-lg px-3 py-1.5 text-xs text-text-main outline-none focus:border-color-accent-purple cursor-pointer"
-          >
-            <option value="gu">ગુજરાતી (Gujarati)</option>
-            <option value="en">English</option>
-            <option value="hi">हिन्दी (Hindi)</option>
-          </select>
+            onChange={changeLanguage}
+            size="sm"
+            align="right"
+            className="w-44 shrink-0"
+            ariaLabel={t('languageLabel')}
+            triggerClassName="!bg-bg-primary"
+            options={[
+              { value: 'gu', label: 'ગુજરાતી (Gujarati)' },
+              { value: 'en', label: 'English' },
+              { value: 'hi', label: 'हिन्दी (Hindi)' },
+            ]}
+          />
         </div>
 
-        <div className="flex items-center justify-between bg-bg-input border border-border-subtle rounded-lg px-4 py-3">
+        <div className="flex items-center justify-between gap-3 bg-bg-input border border-border-subtle rounded-lg px-4 py-3">
           <p className="text-sm font-semibold text-text-main">{t('dateFormat')}</p>
-          <select
+          <Dropdown
             value={settings.dateFormat}
-            onChange={(e) => setSettings(prev => ({ ...prev, dateFormat: e.target.value }))}
-            className="bg-bg-primary border border-border-medium rounded-lg px-3 py-1.5 text-xs text-text-main outline-none focus:border-color-accent-purple cursor-pointer"
-          >
-            {['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].map(o => (
-              <option key={o} value={o}>{o}</option>
-            ))}
-          </select>
+            onChange={(val) => setSettings(prev => ({ ...prev, dateFormat: val }))}
+            size="sm"
+            align="right"
+            className="w-36 shrink-0"
+            ariaLabel={t('dateFormat')}
+            triggerClassName="!bg-bg-primary"
+            options={['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].map((o) => ({
+              value: o,
+              label: o,
+            }))}
+          />
         </div>
       </div>
 

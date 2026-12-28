@@ -36,7 +36,7 @@ export const PrivacyActionConfirmModal = ({
           {t('confirmActionDesc')}
         </p>
 
-        <form onSubmit={handlePrivacyPasswordSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handlePrivacyPasswordSubmit} noValidate className="flex flex-col gap-4">
           {privacyAction === 'IMPORT' && (
             <div className="flex flex-col gap-1.5">
               <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">Select Backup File (.json)</label>

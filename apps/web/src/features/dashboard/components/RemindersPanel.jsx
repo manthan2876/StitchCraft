@@ -27,7 +27,11 @@ export const RemindersPanel = ({
           reminders.map((alert) => {
             const label = alert.message || `${alert.garment_type || 'Garment'} ${alert.tag_no ? `#${alert.tag_no}` : ''}`.trim();
             const dueDate = alert.createdAt || alert.due_date;
-            const dotColor = alert.isLate ? 'bg-color-accent-pink' : 'bg-color-accent-amber';
+            const dotColor = alert.isLate
+              ? 'bg-color-accent-pink'
+              : alert.isToday
+                ? 'bg-color-accent-blue'
+                : 'bg-color-accent-amber';
             const content = (
               <div className="p-3 bg-bg-secondary border border-border-subtle rounded-xl flex items-start gap-3 hover:border-border-medium transition-colors">
                 <div className={`w-2 h-2 rounded-full ${dotColor} shrink-0 mt-1.5`} />

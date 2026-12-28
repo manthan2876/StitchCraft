@@ -3,12 +3,16 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import { paiseToRupees, rupeesToPaise, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
+import Dropdown from '../components/common/Dropdown';
+import FieldError from '../components/common/FieldError';
 import { useLanguage } from '../context/LanguageContext';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
 import { formatCurrency } from '../utils/formatters';
 import { MdSearch, MdFilterList, MdCheckCircle, MdPayment, MdClose, MdAccountBalanceWallet } from 'react-icons/md';
 
 export const Payments = () => {
   const { t } = useLanguage();
+  const { validateNumber, formatApiError } = useLocalizedValidators();
   const [payments, setPayments] = useState([]);
   const [summary, setSummary] = useState({ totalSales: 0, totalReceived: 0, totalOutstanding: 0 });
   const [loading, setLoading] = useState(false);
@@ -124,13 +128,14 @@ export const Payments = () => {
 
   const handleRecordPaymentSubmit = async (e) => {
     e.preventDefault();
-    if (!collectAmount || Number(collectAmount) <= 0) {
-      setModalError('Please enter a positive amount to collect.');
-      return;
-    }
-
-    if (Number(collectAmount) > selectedPayment.balance) {
-      setModalError(`Cannot collect more than the remaining balance (${formatCurrency(selectedPayment.balance)}).`);
+    const amountLabel = tf('fieldAmount', 'Amount');
+    const amountErr = validateNumber(collectAmount, amountLabel, {
+      allowZero: false,
+      min: 1,
+      max: selectedPayment.balance,
+    });
+    if (amountErr) {
+      setModalError(amountErr);
       return;
     }
 
@@ -147,7 +152,7 @@ export const Payments = () => {
       fetchSummary();
       fetchPayments();
     } catch (err) {
-      setModalError(err.message || 'Failed to record payment.');
+      setModalError(formatApiError(err));
     } finally {
       setModalLoading(false);
     }
@@ -334,7 +339,7 @@ export const Payments = () => {
                 .replace('{orderId}', selectedPayment.orderId)}
             </p>
 
-            <form onSubmit={handleRecordPaymentSubmit} className="flex flex-col gap-4">
+            <form onSubmit={handleRecordPaymentSubmit} noValidate className="flex flex-col gap-4">
               <div className="bg-bg-secondary border border-border-subtle rounded-xl p-4 flex flex-col gap-1.5 text-left">
                 <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('remainingBalance', 'Remaining Balance')}</span>
                 <span className="text-xl font-black text-color-accent-pink">{formatCurrency(selectedPayment.balance)}</span>
@@ -344,34 +349,41 @@ export const Payments = () => {
                 <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('amountToCollect', 'Amount to Collect')}</label>
                 <input
                   type="number"
-                  required
-                  min="1"
-                  max={selectedPayment.balance}
+                  inputMode="decimal"
                   value={collectAmount}
-                  onChange={(e) => { setCollectAmount(e.target.value); setModalError(''); }}
-                  placeholder="Enter amount"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setCollectAmount(next);
+                    if (modalError) {
+                      setModalError(
+                        validateNumber(next, tf('fieldAmount', 'Amount'), {
+                          allowZero: false,
+                          min: 1,
+                          max: selectedPayment.balance,
+                        }),
+                      );
+                    }
+                  }}
+                  placeholder={tf('enterAmountPlaceholder', 'Enter amount')}
+                  aria-invalid={Boolean(modalError)}
                   className={`w-full px-4 py-2.5 bg-bg-input border ${modalError ? 'border-color-accent-pink' : 'border-border-medium'} rounded-xl text-text-main outline-none focus:border-color-accent-purple text-sm font-bold`}
                 />
+                <FieldError message={modalError} />
               </div>
 
               <div className="flex flex-col gap-1 text-left">
                 <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('paymentMethod', 'Payment Method')}</label>
-                <select
+                <Dropdown
                   value={collectMethod}
-                  onChange={(e) => setCollectMethod(e.target.value)}
-                  className="w-full px-4 py-2.5 bg-bg-input border border-border-medium rounded-xl text-text-main outline-none focus:border-color-accent-purple text-sm font-bold cursor-pointer"
-                >
-                  <option value="Cash" className="bg-bg-secondary text-text-main">{tf('cashMethod', 'Cash')}</option>
-                  <option value="Online" className="bg-bg-secondary text-text-main">{tf('onlineMethod', 'Online')}</option>
-                  <option value="Card" className="bg-bg-secondary text-text-main">{tf('cardMethod', 'Card')}</option>
-                </select>
+                  onChange={setCollectMethod}
+                  ariaLabel={tf('paymentMethod', 'Payment Method')}
+                  options={[
+                    { value: 'Cash', label: tf('cashMethod', 'Cash') },
+                    { value: 'Online', label: tf('onlineMethod', 'Online') },
+                    { value: 'Card', label: tf('cardMethod', 'Card') },
+                  ]}
+                />
               </div>
-
-              {modalError && (
-                <span className="text-xs text-color-accent-pink font-bold text-center animate-pulse">
-                  {modalError}
-                </span>
-              )}
 
               <button
                 type="submit"

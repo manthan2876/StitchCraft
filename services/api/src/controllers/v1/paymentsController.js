@@ -77,4 +77,40 @@ export const listPayments = async (req, res) => {
   return res.json({ data: { payments: data || [] }, requestId: req.requestId });
 };
 
-export default { recordPayment, listPayments };
+export const listShopPayments = async (req, res) => {
+  const client = createPerUserClient(req.supabaseToken);
+  const shop = await getShop(client);
+  const limitRaw = Number(req.query.limit);
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 1000) : 500;
+  const from = typeof req.query.from === 'string' && req.query.from.trim() ? req.query.from.trim() : null;
+
+  let paymentsQuery = client
+    .from('payments')
+    .select('id,order_id,kind,amount_paise,method,paid_at,created_at')
+    .eq('shop_id', shop.id)
+    .order('paid_at', { ascending: false })
+    .limit(limit);
+
+  if (from) {
+    paymentsQuery = paymentsQuery.gte('paid_at', from);
+  }
+
+  const [{ data: payments, error: paymentsError }, { data: activeOrders, error: ordersError }] = await Promise.all([
+    paymentsQuery,
+    client
+      .from('orders')
+      .select('id')
+      .eq('shop_id', shop.id)
+      .is('deleted_at', null),
+  ]);
+
+  if (paymentsError) throw apiError('PAYMENTS_LIST_FAILED', paymentsError.message, 500);
+  if (ordersError) throw apiError('ORDERS_LOOKUP_FAILED', ordersError.message, 500);
+
+  const activeOrderIds = new Set((activeOrders || []).map((o) => o.id));
+  const filteredPayments = (payments || []).filter((p) => activeOrderIds.has(p.order_id));
+
+  return res.json({ data: { payments: filteredPayments }, requestId: req.requestId });
+};
+
+export default { recordPayment, listPayments, listShopPayments };

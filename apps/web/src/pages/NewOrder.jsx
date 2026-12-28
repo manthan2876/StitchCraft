@@ -3,6 +3,8 @@ import React, { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import Card from '../components/common/Card';
+import Dropdown from '../components/common/Dropdown';
+import DatePicker from '../components/common/DatePicker';
 import Button from '../components/common/Button';
 import InputField from '../components/common/InputField';
 import MeasurementForm from '../components/specific/MeasurementForm';
@@ -73,7 +75,7 @@ export const NewOrder = () => {
   } = useNewOrder(tf);
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-8 select-none text-left">
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-8 select-none text-left">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* ── Left: Order Info ── */}
         <div className="lg:col-span-1 flex flex-col gap-6">
@@ -100,14 +102,19 @@ export const NewOrder = () => {
             {custMode === 'select' ? (
               <div className="flex flex-col gap-2">
                 <label className="text-sm font-medium text-text-muted">{tf('selectCustomer', 'Select Customer')}</label>
-                <select value={selectedCustomerId} onChange={(e) => setSelectedCustomerId(e.target.value)}
-                  className={`w-full px-4 py-3 bg-bg-input border rounded-xl text-text-main outline-none text-sm font-semibold
-                    ${fieldErrors?.selectedCustomerId ? 'border-color-accent-pink' : 'border-border-medium focus:border-color-accent-purple'}`} required>
-                  <option value="">-- {tf('selectCustomer', 'Select Customer')} --</option>
-                  {rawCustomers.map(c => (
-                    <option key={c._id} value={c._id}>{c.name} ({c.phone})</option>
-                  ))}
-                </select>
+                <Dropdown
+                  value={selectedCustomerId}
+                  onChange={(val) => setSelectedCustomerId(val)}
+                  placeholder={`-- ${tf('selectCustomer', 'Select Customer')} --`}
+                  searchable={rawCustomers.length >= 6}
+                  searchPlaceholder={tf('searchCustomerPlaceholder', 'Search by name or phone...')}
+                  triggerClassName={fieldErrors?.selectedCustomerId ? '!border-color-accent-pink' : ''}
+                  options={rawCustomers.map((c) => ({
+                    value: c._id,
+                    label: c.name,
+                    sublabel: c.phone,
+                  }))}
+                />
                 {fieldErrors?.selectedCustomerId && <span className="text-[11px] text-color-accent-pink font-semibold">{fieldErrors.selectedCustomerId}</span>}
               </div>
             ) : (
@@ -165,23 +172,20 @@ export const NewOrder = () => {
                         )}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
+                        <Dropdown
                           value={item.apparelType}
-                          onChange={(e) => {
-                            updateItem(item.id, 'apparelType', e.target.value);
-                            if (index === 0) handleApparelTypeChange(e);
+                          size="sm"
+                          placeholder={tf('selectGarment', 'Select garment...')}
+                          searchPlaceholder={tf('search', 'Search...')}
+                          onChange={(val) => {
+                            updateItem(item.id, 'apparelType', val);
+                            if (index === 0) handleApparelTypeChange({ target: { value: val } });
                           }}
-                          className="w-full min-w-0 px-2.5 py-2 bg-bg-input border border-border-medium rounded-lg text-text-main text-xs font-semibold outline-none focus:border-color-accent-purple"
-                        >
-                          {(catalogItems || []).map((c) => (
-                            <option key={c.id} value={c.name}>{c.name}</option>
-                          ))}
-                          {['Suit', 'Shirt', 'Kurta', 'Blouse', 'Lehenga', 'Pants', 'Sherwani', 'Custom']
-                            .filter((def) => !(catalogItems || []).some((c) => c.name.toLowerCase() === def.toLowerCase()))
-                            .map((def) => (
-                              <option key={def} value={def}>{tf(def.toLowerCase(), def)}</option>
-                            ))}
-                        </select>
+                          options={(catalogItems || []).map((c) => ({
+                            value: c.name,
+                            label: c.name,
+                          }))}
+                        />
                         <div className="flex gap-1.5 min-w-0">
                           <input
                             type="number"
@@ -208,47 +212,52 @@ export const NewOrder = () => {
                         onChange={(e) => updateItem(item.id, 'fabric', e.target.value)}
                         className="w-full px-2.5 py-1.5 bg-bg-input border border-border-subtle rounded-lg text-text-main text-[11px] outline-none focus:border-color-accent-purple"
                       />
+
+                      {/* Per-garment lining (Aster) toggle */}
+                      <div className="flex items-center justify-between pt-1.5 border-t border-border-subtle/60">
+                        <div>
+                          <p className="text-[11px] font-bold text-text-main">{tf('addAster', 'Lining Needed (Astar)')}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => updateItem(item.id, 'needsAster', !item.needsAster)}
+                          className={`w-9 h-5 rounded-full border-2 transition-all cursor-pointer relative ${
+                            item.needsAster
+                              ? 'bg-color-accent-purple border-color-accent-purple'
+                              : 'bg-bg-hover border-border-medium'
+                          }`}
+                        >
+                          <span className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-all ${
+                            item.needsAster ? 'left-[calc(100%-14px)]' : 'left-0.5'
+                          }`} />
+                        </button>
+                      </div>
+
+                      {item.needsAster && (
+                        <div className="bg-color-accent-purple/5 border border-color-accent-purple/20 rounded-lg p-2.5">
+                          <InputField
+                            label={tf('liningSellingPriceLabel', 'Lining Charge (₹)')}
+                            type="number"
+                            min="0"
+                            value={item.asterSellingPrice || ''}
+                            onChange={(e) => updateItem(item.id, 'asterSellingPrice', e.target.value)}
+                            placeholder={tf('liningSellingPricePlaceholder', 'e.g. 150')}
+                            error={fieldErrors?.[`items.${index}.asterSellingPrice`]}
+                          />
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
               </div>
 
-              <InputField
+              <DatePicker
                 label={tf('deliveryDeadline', 'Delivery Deadline')}
-                type="date"
                 value={deliveryDate}
-                onChange={(e) => setDeliveryDate(e.target.value)}
+                onChange={(val) => setDeliveryDate(val)}
                 required
                 error={fieldErrors?.deliveryDate}
               />
-
-              {/* Needs Aster toggle */}
-              <div className="flex items-center justify-between bg-bg-secondary border border-border-subtle rounded-xl px-4 py-3">
-                <div>
-                  <p className="text-sm font-bold text-text-main">{tf('addAster', 'Lining Needed (Astar)')}</p>
-                  <p className="text-[10px] text-text-muted mt-0.5">{tf('addAsterDesc', 'Requires extra inner lining material')}</p>
-                </div>
-                <button type="button" onClick={() => { setNeedsAster(prev => !prev); setAsterQuantity(''); setAsterInventoryItem(''); }}
-                  className={`w-11 h-6 rounded-full border-2 transition-all cursor-pointer relative ${needsAster ? 'bg-color-accent-purple border-color-accent-purple' : 'bg-bg-hover border-border-medium'}`}>
-                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${needsAster ? 'left-[calc(100%-18px)]' : 'left-0.5'}`} />
-                </button>
-              </div>
-
-              {/* Lining charge — simplified to match stitchcraft_v2 lining_paise */}
-              {needsAster && (
-                <div className="flex flex-col gap-3 bg-color-accent-purple/5 border border-color-accent-purple/20 rounded-xl p-4">
-                  <p className="text-[10px] font-extrabold text-color-accent-purple uppercase tracking-wider">{tf('astarLiningDetails', 'Astar / Lining Details')}</p>
-                  <InputField
-                    label={tf('liningSellingPriceLabel', 'Lining Charge (₹)')}
-                    type="number"
-                    min="0"
-                    value={asterSellingPrice}
-                    onChange={(e) => setAsterSellingPrice(e.target.value)}
-                    placeholder={tf('liningSellingPricePlaceholder', 'e.g. 150')}
-                    error={fieldErrors?.asterSellingPrice}
-                  />
-                </div>
-              )}
             </div>
 
             <div className="h-[1px] bg-border-subtle" />
@@ -392,9 +401,69 @@ export const NewOrder = () => {
             )}
 
             {/* ── Measurements Form ── */}
-            {measurementType === 'Measurements' && (
-              <MeasurementForm apparelType={apparelType} measurements={measurements} onChange={setMeasurements} />
-            )}
+            {measurementType === 'Measurements' && (() => {
+              const getDefaultFieldsForType = (typeName) => {
+                const tLower = String(typeName || '').toLowerCase();
+                if (tLower === 'blouse') {
+                  return ['chest', 'waist', 'hips', 'shoulder', 'sleeves', 'frontNeck', 'backNeck', 'length'];
+                }
+                if (tLower === 'lehenga') {
+                  return ['chest', 'waist', 'hips', 'shoulder', 'sleeves', 'lehengaLength', 'choliLength', 'length'];
+                }
+                if (tLower === 'pants' || tLower === 'pant') {
+                  return ['waist', 'hips', 'inseam', 'thigh', 'rise', 'bottom', 'length'];
+                }
+                if (tLower === 'suit') {
+                  return ['chest', 'waist', 'hips', 'shoulder', 'sleeves', 'neck', 'inseam', 'length'];
+                }
+                return ['chest', 'waist', 'hips', 'shoulder', 'sleeves', 'neck', 'length'];
+              };
+
+              const selectedTypes = [];
+              const seenTypeKeys = new Set();
+              items.forEach((it) => {
+                const name = String(it.apparelType || '').trim();
+                const key = name.toLowerCase();
+                if (name && !seenTypeKeys.has(key)) {
+                  seenTypeKeys.add(key);
+                  selectedTypes.push(name);
+                }
+              });
+              if (selectedTypes.length === 0 && apparelType) {
+                selectedTypes.push(apparelType);
+              }
+
+              const combinedFields = [];
+              const seenFields = new Set();
+              selectedTypes.forEach((typeName) => {
+                const match = (catalogItems || []).find(
+                  (c) => String(c.name || '').toLowerCase() === String(typeName).toLowerCase(),
+                );
+                const list = Array.isArray(match?.measurement_fields) && match.measurement_fields.length > 0
+                  ? match.measurement_fields
+                  : getDefaultFieldsForType(typeName);
+                list.forEach((f) => {
+                  const clean = String(f || '').trim();
+                  if (clean && !seenFields.has(clean)) {
+                    seenFields.add(clean);
+                    combinedFields.push(clean);
+                  }
+                });
+              });
+
+              const labelText = selectedTypes.length > 1
+                ? selectedTypes.map((n) => tf('apparel' + n, n)).join(' + ')
+                : (selectedTypes[0] || apparelType);
+
+              return (
+                <MeasurementForm
+                  apparelType={labelText}
+                  fields={combinedFields}
+                  measurements={measurements}
+                  onChange={setMeasurements}
+                />
+              );
+            })()}
 
             {/* Submit row */}
             <div className="flex flex-col gap-3 border-t border-border-subtle pt-4">

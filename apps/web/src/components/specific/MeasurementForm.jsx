@@ -1,7 +1,25 @@
 import InputField from '../common/InputField';
 import { useLanguage } from '../../context/LanguageContext';
 
-export const MeasurementForm = ({ apparelType, measurements, onChange }) => {
+const FIELD_META = {
+  chest: { key: 'chest', fallback: 'Chest', placeholder: 'e.g. 38' },
+  waist: { key: 'waist', fallback: 'Waist', placeholder: 'e.g. 32' },
+  hips: { key: 'hips', fallback: 'Hips', placeholder: 'e.g. 40' },
+  shoulder: { key: 'shoulderWidth', fallback: 'Shoulder Width', placeholder: 'e.g. 17' },
+  sleeves: { key: 'sleeveLength', fallback: 'Sleeve Length', placeholder: 'e.g. 24' },
+  neck: { key: 'neck', fallback: 'Neck', placeholder: 'e.g. 16' },
+  length: { key: 'totalLength', fallback: 'Total Length', placeholder: 'e.g. 29' },
+  frontNeck: { key: 'frontNeck', fallback: 'Front Neck', placeholder: 'e.g. 7.5' },
+  backNeck: { key: 'backNeck', fallback: 'Back Neck', placeholder: 'e.g. 9' },
+  inseam: { key: 'inseam', fallback: 'Inseam', placeholder: 'e.g. 32' },
+  thigh: { key: 'thigh', fallback: 'Thigh', placeholder: 'e.g. 22' },
+  rise: { key: 'rise', fallback: 'Rise', placeholder: 'e.g. 11' },
+  bottom: { key: 'bottom', fallback: 'Bottom', placeholder: 'e.g. 14' },
+  lehengaLength: { key: 'lehengaLength', fallback: 'Lehenga Length', placeholder: 'e.g. 40' },
+  choliLength: { key: 'choliLength', fallback: 'Choli Length', placeholder: 'e.g. 14' },
+};
+
+export const MeasurementForm = ({ apparelType, fields = null, measurements, onChange }) => {
   const { t } = useLanguage();
 
   const handleNumChange = (e) => {
@@ -51,6 +69,18 @@ export const MeasurementForm = ({ apparelType, measurements, onChange }) => {
     return tf('totalLength', 'Total Length');
   };
 
+  const configuredFields = Array.isArray(fields)
+    ? fields.map((f) => String(f || '').trim()).filter(Boolean)
+    : [];
+
+  const getFieldLabel = (fieldName) => {
+    if (fieldName === 'length') return getLengthLabel();
+    if (fieldName === 'chest' && isBlouseOrLehenga) return tf('bust', 'Bust');
+    const meta = FIELD_META[fieldName];
+    if (meta) return tf(meta.key, meta.fallback);
+    return tf(fieldName, fieldName);
+  };
+
   return (
     <div className="flex flex-col gap-6 w-full">
       <div className="flex items-center justify-between">
@@ -62,6 +92,24 @@ export const MeasurementForm = ({ apparelType, measurements, onChange }) => {
         </span>
       </div>
 
+      {configuredFields.length > 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+          {configuredFields.map((fieldName) => (
+            <InputField
+              key={fieldName}
+              label={getFieldLabel(fieldName)}
+              name={fieldName}
+              type="number"
+              min="0"
+              max="200"
+              step="0.1"
+              value={measurements[fieldName] ?? ''}
+              onChange={handleNumChange}
+              placeholder={FIELD_META[fieldName]?.placeholder || 'e.g. 0'}
+            />
+          ))}
+        </div>
+      ) : (
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
         {/* Common Parameters */}
         {apparelType !== 'Pants' && (
@@ -251,6 +299,7 @@ export const MeasurementForm = ({ apparelType, measurements, onChange }) => {
           placeholder="e.g. 29"
         />
       </div>
+      )}
 
       {/* Special Sewing Notes */}
       <div className="flex flex-col gap-2">

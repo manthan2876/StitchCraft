@@ -67,43 +67,96 @@ const buildSmoothPath = (points) => {
   return d;
 };
 
+const DEFAULT_DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
 export const WeeklyStitchingChart = ({
   chartData = [0, 0, 0, 0, 0, 0, 0],
-  activeDayIdx = 0,
+  incomeData = [0, 0, 0, 0, 0, 0, 0],
+  dayLabels = null,
+  activeDayIdx = 6,
   setActiveDayIdx,
   t,
 }) => {
+  const resolvedLabels =
+    Array.isArray(dayLabels) && dayLabels.length === 7
+      ? dayLabels
+      : DEFAULT_DAY_KEYS.map((key) => ({ key, dayNum: null }));
+
   const safeData = X_COORDS.map((_, i) => {
     const num = Number(chartData[i] ?? 0);
     return Number.isFinite(num) && num >= 0 ? num : 0;
   });
 
-  const maxVal = Math.max(...safeData, 1);
-  const hasAnyData = safeData.some((v) => v > 0);
+  const safeIncome = X_COORDS.map((_, i) => {
+    const num = Number(incomeData[i] ?? 0);
+    return Number.isFinite(num) && num >= 0 ? num : 0;
+  });
+
+  const maxVal = Math.max(...safeData, ...safeIncome, 1);
+  const hasAnyOrders = safeData.some((v) => v > 0);
+  const hasAnyIncome = safeIncome.some((v) => v > 0);
+  const hasAnyData = hasAnyOrders || hasAnyIncome;
   const plotHeight = BASE_Y - TOP_Y;
 
-  const points = X_COORDS.map((x, i) => {
+  const orderPoints = X_COORDS.map((x, i) => {
     const val = safeData[i];
     const y = hasAnyData ? BASE_Y - (val / maxVal) * plotHeight : BASE_Y;
     return [x, y];
   });
 
-  const safeActiveIdx = Math.min(Math.max(Number(activeDayIdx) || 0, 0), 6);
-  const linePath = buildSmoothPath(points);
-  const fillPath = `${linePath} L ${X_COORDS[6]},${BASE_Y} L ${X_COORDS[0]},${BASE_Y} Z`;
-  const activePoint = points[safeActiveIdx];
-  const activeVal = safeData[safeActiveIdx];
+  const incomePoints = X_COORDS.map((x, i) => {
+    const val = safeIncome[i];
+    const y = hasAnyData ? BASE_Y - (val / maxVal) * plotHeight : BASE_Y;
+    return [x, y];
+  });
 
-  const dotLeftPct = (activePoint[0] / SVG_WIDTH) * 100;
-  const dotTopPct = (activePoint[1] / SVG_HEIGHT) * 100;
-  const tooltipLeftPct = Math.min(Math.max(dotLeftPct, 10), 90);
-  const tooltipTopPct = Math.max(dotTopPct - 24, 4);
+  const safeActiveIdx = Math.min(Math.max(Number(activeDayIdx) || 0, 0), 6);
+  const linePath = buildSmoothPath(orderPoints);
+  const fillPath = `${linePath} L ${X_COORDS[6]},${BASE_Y} L ${X_COORDS[0]},${BASE_Y} Z`;
+  const incomeLinePath = buildSmoothPath(incomePoints);
+  const incomeFillPath = `${incomeLinePath} L ${X_COORDS[6]},${BASE_Y} L ${X_COORDS[0]},${BASE_Y} Z`;
+
+  const activeOrderPoint = orderPoints[safeActiveIdx];
+  const activeIncomePoint = incomePoints[safeActiveIdx];
+  const activeVal = safeData[safeActiveIdx];
+  const activeIncomeVal = safeIncome[safeActiveIdx];
+
+  const orderDotLeftPct = (activeOrderPoint[0] / SVG_WIDTH) * 100;
+  const orderDotTopPct = (activeOrderPoint[1] / SVG_HEIGHT) * 100;
+  const incomeDotLeftPct = (activeIncomePoint[0] / SVG_WIDTH) * 100;
+  const incomeDotTopPct = (activeIncomePoint[1] / SVG_HEIGHT) * 100;
+
+  const highestDotTopPct = Math.min(orderDotTopPct, incomeDotTopPct);
+  const tooltipLeftPct = Math.min(Math.max(orderDotLeftPct, 14), 86);
+  const tooltipTopPct = Math.max(highestDotTopPct - 28, 4);
+
+  const ordersLabel = t('ordersValueLabel') === 'ordersValueLabel' ? 'Orders Value' : t('ordersValueLabel');
+  const incomeLabel = t('incomeReceivedLabel') === 'incomeReceivedLabel' ? 'Income Received' : t('incomeReceivedLabel');
 
   return (
     <Card className="flex flex-col gap-5">
-      <div>
-        <h3 className="text-lg font-bold text-text-main tracking-wide">{t('weeklyStitching')}</h3>
-        <p className="text-xs text-text-muted mt-0.5">{t('weeklyStitchingSub')}</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h3 className="text-lg font-bold text-text-main tracking-wide">{t('weeklyStitching')}</h3>
+          <p className="text-xs text-text-muted mt-0.5">{t('weeklyStitchingSub')}</p>
+        </div>
+
+        <div className="flex items-center gap-4 text-[11px] font-semibold text-text-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundColor: 'var(--color-accent-purple)' }}
+            />
+            {ordersLabel}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundColor: 'var(--color-accent-emerald, #10b981)' }}
+            />
+            {incomeLabel}
+          </span>
+        </div>
       </div>
 
       <div className="relative bg-bg-secondary border border-border-subtle rounded-xl overflow-hidden h-[192px] px-0 py-0">
@@ -115,8 +168,12 @@ export const WeeklyStitchingChart = ({
         >
           <defs>
             <linearGradient id="weeklyWaveFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--color-accent-purple)" stopOpacity="0.32" />
+              <stop offset="0%" stopColor="var(--color-accent-purple)" stopOpacity="0.28" />
               <stop offset="100%" stopColor="var(--color-accent-purple)" stopOpacity="0.02" />
+            </linearGradient>
+            <linearGradient id="weeklyIncomeFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--color-accent-emerald, #10b981)" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="var(--color-accent-emerald, #10b981)" stopOpacity="0.01" />
             </linearGradient>
           </defs>
 
@@ -133,6 +190,8 @@ export const WeeklyStitchingChart = ({
           ))}
 
           <path d={fillPath} fill="url(#weeklyWaveFill)" />
+          <path d={incomeFillPath} fill="url(#weeklyIncomeFill)" />
+
           <path
             d={linePath}
             fill="none"
@@ -143,7 +202,17 @@ export const WeeklyStitchingChart = ({
             strokeLinejoin="round"
           />
 
-          {points.map((p, idx) => (
+          <path
+            d={incomeLinePath}
+            fill="none"
+            stroke="var(--color-accent-emerald, #10b981)"
+            strokeWidth="2.5"
+            vectorEffect="non-scaling-stroke"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+
+          {orderPoints.map((p, idx) => (
             <rect
               key={idx}
               x={p[0] - 38}
@@ -158,37 +227,57 @@ export const WeeklyStitchingChart = ({
           ))}
         </svg>
 
-        {/* HTML dot stays perfectly round at every viewport width */}
+        {/* Active dots stay perfectly round at every viewport width */}
         <div
           className="absolute w-3.5 h-3.5 rounded-full pointer-events-none transition-all duration-150 -translate-x-1/2 -translate-y-1/2 border-2"
           style={{
-            left: `${dotLeftPct}%`,
-            top: `${dotTopPct}%`,
+            left: `${orderDotLeftPct}%`,
+            top: `${orderDotTopPct}%`,
             backgroundColor: 'var(--color-accent-purple)',
             borderColor: 'var(--color-bg-secondary)',
           }}
         />
-
-        {/* Crisp tooltip anchored directly above the active dot */}
         <div
-          className="absolute px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all duration-150 -translate-x-1/2 pointer-events-none select-none z-10 whitespace-nowrap tabular-nums"
+          className="absolute w-3.5 h-3.5 rounded-full pointer-events-none transition-all duration-150 -translate-x-1/2 -translate-y-1/2 border-2"
+          style={{
+            left: `${incomeDotLeftPct}%`,
+            top: `${incomeDotTopPct}%`,
+            backgroundColor: 'var(--color-accent-emerald, #10b981)',
+            borderColor: 'var(--color-bg-secondary)',
+          }}
+        />
+
+        {/* Crisp tooltip showing both Orders and Income for active day */}
+        <div
+          className="absolute px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-all duration-150 -translate-x-1/2 pointer-events-none select-none z-10 whitespace-nowrap tabular-nums bg-bg-modal border border-border-medium shadow-lg flex flex-col gap-0.5"
           style={{
             left: `${tooltipLeftPct}%`,
             top: `${tooltipTopPct}%`,
-            backgroundColor: 'var(--color-accent-purple)',
-            color: 'var(--color-text-inverse)',
           }}
         >
-          {formatCurrency(activeVal)}
+          <span className="inline-flex items-center gap-1.5 text-text-main">
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ backgroundColor: 'var(--color-accent-purple)' }}
+            />
+            {formatCurrency(activeVal)}
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-text-main">
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ backgroundColor: 'var(--color-accent-emerald, #10b981)' }}
+            />
+            {formatCurrency(activeIncomeVal)}
+          </span>
         </div>
       </div>
 
       <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-text-muted">
-        {['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((key, idx) => (
+        {resolvedLabels.map((item, idx) => (
           <button
             type="button"
-            key={key}
-            className={`cursor-pointer transition-colors py-1 rounded-md ${
+            key={item.dateKey || `${item.key}-${idx}`}
+            className={`cursor-pointer transition-colors py-1 rounded-md flex flex-col items-center leading-tight ${
               safeActiveIdx === idx
                 ? 'text-color-accent-purple font-bold'
                 : 'hover:text-text-main'
@@ -196,7 +285,12 @@ export const WeeklyStitchingChart = ({
             onMouseEnter={() => setActiveDayIdx(idx)}
             onClick={() => setActiveDayIdx(idx)}
           >
-            {t(key)}
+            <span>{t(item.key)}</span>
+            {item.dayNum != null && (
+              <span className="text-[10px] opacity-70 tabular-nums mt-0.5">
+                {item.dayNum}
+              </span>
+            )}
           </button>
         ))}
       </div>

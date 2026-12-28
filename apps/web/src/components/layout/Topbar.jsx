@@ -6,6 +6,7 @@ import {
   MdReceipt, MdLocalShipping, MdPerson
 } from 'react-icons/md';
 import { useLanguage } from '../../context/LanguageContext';
+import Dropdown from '../common/Dropdown';
 import { useTheme } from '../../context/ThemeContext';
 import { useState, useEffect } from 'react';
 import { getSignedUrl } from '../../services/storage';
@@ -200,7 +201,7 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
 
       {/* Center Search bar */}
       <div className="hidden sm:block w-full max-w-[200px] md:max-w-[380px] mx-4 relative">
-        <form onSubmit={submitSearch} role="search">
+        <form onSubmit={submitSearch} noValidate role="search">
           <label htmlFor="global-record-search" className="sr-only">Search customers and orders</label>
           <input
             id="global-record-search"
@@ -256,17 +257,20 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
       {/* Right widgets */}
       <div className="flex items-center gap-1.5 sm:gap-6">
         {/* Language Switcher */}
-        <div className="flex items-center gap-1 bg-bg-primary border border-border-subtle rounded-xl px-2 py-1 sm:px-2.5 sm:py-1.5 shadow-sm">
-          <select
-            value={language}
-            onChange={(e) => changeLanguage(e.target.value)}
-            className="bg-transparent text-[10px] sm:text-xs font-bold text-text-main outline-none cursor-pointer"
-          >
-            <option value="en" className="bg-bg-card">{isMobile ? 'EN' : 'English (EN)'}</option>
-            <option value="gu" className="bg-bg-card">{isMobile ? 'GU' : 'ગુજરાતી (GU)'}</option>
-            <option value="hi" className="bg-bg-card">{isMobile ? 'HI' : 'हिन्दी (HI)'}</option>
-          </select>
-        </div>
+        <Dropdown
+          value={language}
+          onChange={changeLanguage}
+          size="sm"
+          align="right"
+          ariaLabel="Language"
+          minMenuWidth={145}
+          triggerClassName="!bg-bg-primary !border-border-subtle !rounded-xl !font-bold shadow-sm"
+          options={[
+            { value: 'en', label: isMobile ? 'EN' : 'English (EN)' },
+            { value: 'gu', label: isMobile ? 'GU' : 'ગુજરાતી (GU)' },
+            { value: 'hi', label: isMobile ? 'HI' : 'हिन्दी (HI)' },
+          ]}
+        />
 
         {/* Theme Toggle Button */}
         <button

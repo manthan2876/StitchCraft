@@ -7,6 +7,7 @@ import { uploadToPrivateBucket } from '../services/storage';
 import { paiseToRupees, rupeesToPaise, unwrapData } from '../services/v1Adapters';
 import { formatCurrency } from '../utils/formatters';
 import { useLanguage } from '../context/LanguageContext';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
 
 const SUGGESTED_FIELDS = [
   'chest', 'waist', 'hips', 'shoulder', 'sleeves', 'neck',
@@ -15,6 +16,7 @@ const SUGGESTED_FIELDS = [
 
 export const GarmentCatalog = () => {
   const { t } = useLanguage();
+  const { validateRequired, validateNumber, formatApiError } = useLocalizedValidators();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
@@ -103,9 +105,17 @@ export const GarmentCatalog = () => {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!name.trim()) {
-      setError(tf('garmentNameRequired', 'Garment name is required.'));
+    const nameErr = validateRequired(name, tf('fieldGarmentName', 'Garment name'));
+    if (nameErr) {
+      setError(nameErr);
       return;
+    }
+    if (price !== '') {
+      const priceErr = validateNumber(price, tf('fieldPrice', 'Price'), { allowZero: true, min: 0 });
+      if (priceErr) {
+        setError(priceErr);
+        return;
+      }
     }
     setSaving(true);
     setError('');
@@ -124,7 +134,7 @@ export const GarmentCatalog = () => {
       setModalOpen(false);
       await fetchItems();
     } catch (err) {
-      setError(err.message || 'Failed to save garment.');
+      setError(formatApiError(err));
     } finally {
       setSaving(false);
     }
@@ -233,7 +243,7 @@ export const GarmentCatalog = () => {
         onClose={() => { if (!saving) setModalOpen(false); }}
         title={editing ? tf('editGarmentType', 'Edit Garment Type') : tf('addGarment', 'Add Garment')}
       >
-        <form onSubmit={handleSave} className="flex flex-col gap-4">
+        <form onSubmit={handleSave} noValidate className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
             <label className="text-xs font-semibold text-text-muted">{tf('garment', 'Garment')} *</label>
             <input

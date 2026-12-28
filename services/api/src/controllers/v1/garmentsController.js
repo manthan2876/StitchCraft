@@ -27,6 +27,7 @@ const garmentCreateMap = {
   pricePaise: 'price_paise',
   liningPaise: 'lining_paise',
   hasSample: 'has_sample',
+  notes: 'notes',
 };
 
 const garmentUpdateMap = {
@@ -38,6 +39,7 @@ const garmentUpdateMap = {
   liningPaise: 'lining_paise',
   sampleReturnedAt: 'sample_returned_at',
   deliveredAt: 'delivered_at',
+  notes: 'notes',
 };
 
 const camelToSnakeMap = (object, map) => {
@@ -134,10 +136,19 @@ export const patchGarment = async (req, res) => {
   }
 
   const shop = await getShop(client);
-  const existing = await client.from('garments').select('id,seq,status,due_date,urgent').eq('id', id).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
+  const existing = await client.from('garments').select('id,seq,status,due_date,urgent,delivered_at').eq('id', id).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
   if (existing.error) throw existing.error;
   if (!existing.data) {
     return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found or belongs to another shop', { requestId: req.requestId });
+  }
+
+  // Keep delivered_at accurate when status transitions into or out of delivered
+  if (update.status !== undefined) {
+    if (update.status === 'delivered' && update.delivered_at === undefined && !existing.data.delivered_at) {
+      update.delivered_at = new Date().toISOString();
+    } else if (update.status !== 'delivered' && existing.data.status === 'delivered' && update.delivered_at === undefined) {
+      update.delivered_at = null;
+    }
   }
 
   const updated = await client

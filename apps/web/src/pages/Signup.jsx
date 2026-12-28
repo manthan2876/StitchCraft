@@ -6,10 +6,12 @@ import { useTheme } from '../context/ThemeContext';
 import supabase from '../services/supabase';
 import { GiScissors, GiPadlock } from 'react-icons/gi';
 import { MdEmail, MdPerson, MdStore, MdPhone, MdLocationOn, MdVisibility, MdVisibilityOff, MdCheckCircleOutline } from 'react-icons/md';
-import { validateEmail, validatePhone, validateMinLength, validatePassword } from '../utils/formValidators';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
+import Dropdown from '../components/common/Dropdown';
 
 export const Signup = () => {
   const { t, language, changeLanguage } = useLanguage();
+  const { validateEmail, validatePhone, validateMinLength, validatePassword, formatApiError } = useLocalizedValidators();
   const { themePreference, setTheme } = useTheme();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -63,7 +65,7 @@ export const Signup = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validateForm()) {
-      setErrorMsg(tf('fixFormErrors', 'Please fix the errors indicated below.'));
+      setErrorMsg(tf('valPleaseFixErrors', 'Please fix the highlighted fields.'));
       return;
     }
 
@@ -76,7 +78,7 @@ export const Signup = () => {
         setErrorMsg('');
         return;
       }
-      setErrorMsg(err.message);
+      setErrorMsg(formatApiError(err));
     }
   };
 
@@ -100,26 +102,34 @@ export const Signup = () => {
   return (
     <div className="min-h-screen w-full bg-bg-primary flex flex-col items-center justify-center p-6 relative">
       <div className="absolute top-4 right-4 flex items-center gap-2">
-        <select
-          aria-label="Language"
+        <Dropdown
+          ariaLabel="Language"
+          size="sm"
+          align="right"
+          minMenuWidth={130}
           value={language}
-          onChange={(e) => changeLanguage(e.target.value)}
-          className="bg-bg-secondary border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-main outline-none"
-        >
-          <option value="gu">ગુજરાતી</option>
-          <option value="en">English</option>
-          <option value="hi">हिन्दी</option>
-        </select>
-        <select
-          aria-label="Theme"
+          onChange={changeLanguage}
+          triggerClassName="!bg-bg-secondary !border-border-subtle"
+          options={[
+            { value: 'gu', label: 'ગુજરાતી' },
+            { value: 'en', label: 'English' },
+            { value: 'hi', label: 'हिन्दी' },
+          ]}
+        />
+        <Dropdown
+          ariaLabel="Theme"
+          size="sm"
+          align="right"
+          minMenuWidth={120}
           value={themePreference}
-          onChange={(e) => setTheme(e.target.value)}
-          className="bg-bg-secondary border border-border-subtle rounded-lg px-2.5 py-1.5 text-xs font-semibold text-text-main outline-none"
-        >
-          <option value="system">{tf('systemTheme', 'System')}</option>
-          <option value="light">{tf('lightTheme', 'Light')}</option>
-          <option value="dark">{tf('darkTheme', 'Dark')}</option>
-        </select>
+          onChange={setTheme}
+          triggerClassName="!bg-bg-secondary !border-border-subtle"
+          options={[
+            { value: 'system', label: tf('systemTheme', 'System') },
+            { value: 'light', label: tf('lightTheme', 'Light') },
+            { value: 'dark', label: tf('darkTheme', 'Dark') },
+          ]}
+        />
       </div>
 
       <div className="w-full max-w-[460px] bg-bg-secondary rounded-xl border border-border-subtle p-8 my-8">
@@ -157,7 +167,7 @@ export const Signup = () => {
             </Link>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="w-full flex flex-col gap-4 text-left">
+          <form onSubmit={handleSubmit} noValidate className="w-full flex flex-col gap-4 text-left">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="signup-name" className="text-xs font-semibold text-text-muted">{tf('masterjiName', 'Masterji name')} *</label>
               <div className="relative">

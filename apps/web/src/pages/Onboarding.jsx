@@ -5,11 +5,14 @@ import { api } from '../services/api';
 import { unwrapData } from '../services/v1Adapters';
 import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../context/LanguageContext';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
+import Dropdown from '../components/common/Dropdown';
 
 export const Onboarding = () => {
   const navigate = useNavigate();
   const { updateUser, user } = useAuth();
   const { t, language, changeLanguage } = useLanguage();
+  const { validateRequired, formatApiError } = useLocalizedValidators();
   const [shopName, setShopName] = useState(user?.shopName || '');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
@@ -25,8 +28,9 @@ export const Onboarding = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!shopName.trim()) {
-      setError(tf('shopNameRequired', 'Shop name is required'));
+    const shopErr = validateRequired(shopName, tf('fieldShopName', 'Shop name'));
+    if (shopErr) {
+      setError(shopErr);
       return;
     }
 
@@ -52,7 +56,7 @@ export const Onboarding = () => {
       });
       navigate('/dashboard', { replace: true });
     } catch (err) {
-      setError(err.message || 'Unable to set up shop.');
+      setError(formatApiError(err));
     } finally {
       setSaving(false);
     }
@@ -71,7 +75,7 @@ export const Onboarding = () => {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4 text-left">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4 text-left">
           <div className="flex flex-col gap-1">
             <label className="text-xs font-semibold text-text-muted">{tf('shopName', 'Shop name')} *</label>
             <input
@@ -128,15 +132,16 @@ export const Onboarding = () => {
 
           <div className="flex flex-col gap-1">
             <label className="text-xs font-semibold text-text-muted">{tf('languageLabel', 'Language')}</label>
-            <select
+            <Dropdown
               value={language}
-              onChange={(e) => changeLanguage(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-bg-input border border-border-subtle rounded-lg text-sm text-text-main outline-none focus:border-color-accent-purple"
-            >
-              <option value="gu">ગુજરાતી (Gujarati)</option>
-              <option value="en">English</option>
-              <option value="hi">हिन्दी (Hindi)</option>
-            </select>
+              onChange={changeLanguage}
+              ariaLabel={tf('languageLabel', 'Language')}
+              options={[
+                { value: 'gu', label: 'ગુજરાતી (Gujarati)' },
+                { value: 'en', label: 'English' },
+                { value: 'hi', label: 'हिन्दी (Hindi)' },
+              ]}
+            />
           </div>
 
           {error && <p role="alert" className="text-xs text-color-accent-pink font-semibold text-center">{error}</p>}

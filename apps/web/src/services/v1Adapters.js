@@ -20,6 +20,7 @@ export const normalizeCustomer = (customer) => {
     ...customer,
     id,
     _id: id,
+    address: customer.address || customer.notes || '',
     customerId: customer.customerId || (id ? `CUST-${String(id).slice(0, 6).toUpperCase()}` : ''),
     ordersCount: customer.ordersCount ?? 0,
   };
@@ -35,6 +36,8 @@ export const normalizeGarment = (garment) => {
     orderId: garment.order_id || garment.orderId,
     tagNo: garment.tag_no ?? garment.tagNo,
     garmentType: garment.garment_type || garment.garmentType || 'blouse',
+    notes: garment.notes || '',
+    fabric: garment.notes || garment.fabric || '',
     dueDate: garment.due_date || garment.dueDate,
     pricePaise: Number(garment.price_paise ?? garment.pricePaise ?? 0),
     liningPaise: Number(garment.lining_paise ?? garment.liningPaise ?? 0),
@@ -63,7 +66,7 @@ export const normalizePayment = (payment) => {
   };
 };
 
-export const normalizeOrder = (order, { garments = [], payments = [], photos = [], customer = null, balancePaise = undefined } = {}) => {
+export const normalizeOrder = (order, { garments = [], payments = [], photos = [], customer = null, balancePaise = undefined, hasActiveShareLink = false } = {}) => {
   if (!order) return null;
   const id = order.id || order._id;
   const normalizedGarments = garments.map(normalizeGarment);
@@ -83,21 +86,39 @@ export const normalizeOrder = (order, { garments = [], payments = [], photos = [
   const rawStatus = primaryGarment?.status || order.status || 'pending';
   const displayStatus = rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1);
 
-  const displayTag = primaryGarment?.tagNo ? `#${primaryGarment.tagNo}` : (id ? `ORD-${String(id).slice(0, 6).toUpperCase()}` : '');
+  const resolvedTagNo = order.tag_no ?? order.tagNo ?? primaryGarment?.tagNo ?? null;
+  const displayTag = resolvedTagNo ? `#${resolvedTagNo}` : (id ? `ORD-${String(id).slice(0, 6).toUpperCase()}` : '');
   const totalLiningPaise = normalizedGarments.reduce((sum, g) => sum + Number(g?.liningPaise || 0), 0);
 
   const primaryPhoto = (photos || []).find((p) => p?.signedUrl || p?.storage_path) || null;
   const hasMaap = Boolean(primaryGarment?.hasSample || primaryPhoto);
+  const measurementsSnapshot = order.measurements_snapshot || order.measurementsSnapshot || null;
+
+  const items = normalizedGarments.map((g) => ({
+    id: g.id,
+    name: g.garmentType,
+    apparelType: g.garmentType,
+    status: g.status ? g.status.charAt(0).toUpperCase() + g.status.slice(1) : 'Pending',
+    quantity: 1,
+    price: g.price,
+    liningPaise: g.liningPaise,
+    liningAmount: paiseToRupees(g.liningPaise),
+    fabric: g.notes || '',
+    notes: g.notes || '',
+    dueDate: g.dueDate,
+  }));
 
   return {
     ...order,
     id,
     _id: id,
-    tagNo: primaryGarment?.tagNo ?? null,
+    tagNo: resolvedTagNo,
     liningPaise: totalLiningPaise,
     liningAmount: paiseToRupees(totalLiningPaise),
     hasLining: totalLiningPaise > 0,
     measurementType: hasMaap ? 'Maap' : 'Measurements',
+    measurementsSnapshot,
+    hasActiveShareLink: Boolean(hasActiveShareLink),
     maapImageUrl: primaryPhoto?.signedUrl || primaryPhoto?.storage_path || null,
     photos: photos || [],
     orderId: order.orderId || displayTag,
@@ -105,6 +126,7 @@ export const normalizeOrder = (order, { garments = [], payments = [], photos = [
     customerName: customer?.name || order.customerName || 'Customer',
     customerPhone: customer?.phone || order.customerPhone || '',
     apparelType: primaryGarment?.garmentType || order.apparelType || 'Garment',
+    fabric: primaryGarment?.notes || order.fabric || '',
     date: order.ordered_on || order.created_at || order.date,
     deliveryDate: primaryGarment?.dueDate || order.deliveryDate || order.ordered_on,
     status: displayStatus,
@@ -113,6 +135,7 @@ export const normalizeOrder = (order, { garments = [], payments = [], photos = [
     totalPaise,
     balancePaise: resolvedBalancePaise,
     garments: normalizedGarments,
+    items,
     payments: normalizedPayments,
     payment: {
       totalAmount,

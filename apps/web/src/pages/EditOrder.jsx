@@ -5,15 +5,25 @@ import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
 import { normalizeOrder, rupeesToPaise, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
+import Dropdown from '../components/common/Dropdown';
+import DatePicker from '../components/common/DatePicker';
 import Button from '../components/common/Button';
 import InputField from '../components/common/InputField';
-import { MdArrowBack, MdSave, MdDelete, MdClose, MdContentCut } from 'react-icons/md';
-import { validateNumber, validateDate } from '../utils/formValidators';
+import { MdArrowBack, MdSave, MdDelete, MdClose } from 'react-icons/md';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
+
+const statusList = ['Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
+
+const toDisplayStatus = (raw) => {
+    const s = String(raw || 'pending').toLowerCase();
+    return s.charAt(0).toUpperCase() + s.slice(1);
+};
 
 export const EditOrder = () => {
     const { id } = useParams();
     const navigate = useNavigate();
     const { t } = useLanguage();
+    const { validateNumber, validateDate } = useLocalizedValidators();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
@@ -23,28 +33,25 @@ export const EditOrder = () => {
     const [deleteLoading, setDeleteLoading] = useState(false);
     const [deleteError, setDeleteError] = useState('');
 
-    const [formData, setFormData] = useState({
-        orderId: '', customerName: '', apparelType: '', status: 'Pending',
-        deliveryDate: '', price: '', fabric: '', needsAster: false,
-        asterQuantity: '', asterInventoryItem: '', asterSellingPrice: ''
+    const [orderMeta, setOrderMeta] = useState({
+        orderId: '',
+        customerName: '',
+        apparelType: '',
+        version: null,
+        status: 'Pending',
+        deliveryDate: '',
+    });
+    const [garmentForms, setGarmentForms] = useState([]);
+    const [fallbackForm, setFallbackForm] = useState({
+        price: '',
+        needsAster: false,
+        asterSellingPrice: '',
     });
 
-    const [inventoryItems, setInventoryItems] = useState([]);
-
-    // Helper with fallbacks for translations
     const tf = (key, fallback) => {
         const val = t(key);
         return val === key ? fallback : val;
     };
-
-    const [orderVersion, setOrderVersion] = useState(null);
-    const [primaryGarment, setPrimaryGarment] = useState(null);
-
-    useEffect(() => {
-        setInventoryItems([]);
-    }, []);
-
-    const statusList = ['Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
 
     useEffect(() => {
         const fetchOrder = async () => {
@@ -52,26 +59,39 @@ export const EditOrder = () => {
                 const res = await api.get(`/orders/${id}`);
                 const data = unwrapData(res);
                 const normalized = normalizeOrder(data?.order, {
+                    customer: data?.customer || null,
                     garments: data?.garments || [],
                     payments: data?.payments || [],
                     balancePaise: data?.balancePaise,
                 });
-                const g = normalized?.garments?.[0] || null;
-                setOrderVersion(normalized?.version ?? null);
-                setPrimaryGarment(g);
-                setFormData({
+
+                setOrderMeta({
                     orderId: normalized.orderId,
                     customerName: normalized.customerName,
                     apparelType: normalized.apparelType,
-                    status: normalized.status,
+                    version: normalized?.version ?? null,
+                    status: toDisplayStatus(normalized.status),
                     deliveryDate: normalized.deliveryDate ? new Date(normalized.deliveryDate).toISOString().split('T')[0] : '',
-                    price: normalized.price,
-                    fabric: '',
-                    needsAster: Boolean(g?.liningPaise > 0),
-                    asterQuantity: '',
-                    asterInventoryItem: '',
-                    asterSellingPrice: g?.liningPaise > 0 ? String(g.liningPaise / 100) : ''
                 });
+
+                const list = normalized?.garments || [];
+                if (list.length > 0) {
+                    setGarmentForms(list.map((g) => ({
+                        id: g.id,
+                        version: g.version,
+                        garmentType: g.garmentType || 'Garment',
+                        price: String(g.price ?? ''),
+                        notes: g.notes || '',
+                        needsAster: Boolean(g.liningPaise > 0),
+                        asterSellingPrice: g.liningPaise > 0 ? String(g.liningPaise / 100) : '',
+                    })));
+                } else {
+                    setFallbackForm({
+                        price: String(normalized.price ?? ''),
+                        needsAster: false,
+                        asterSellingPrice: '',
+                    });
+                }
             } catch (err) {
                 console.error(err);
                 setError(tf('failedLoadOrder', 'Failed to load order details.'));
@@ -82,49 +102,73 @@ export const EditOrder = () => {
         fetchOrder();
     }, [id]);
 
+    const updateGarmentField = (index, field, value) => {
+        setGarmentForms((prev) => prev.map((g, i) => (i === index ? { ...g, [field]: value } : g)));
+        setFieldErrors((prev) => {
+            const key = `${index}.${field}`;
+            if (!prev[key]) return prev;
+            return { ...prev, [key]: '' };
+        });
+    };
+
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError('');
         setFieldErrors({});
 
         const errs = {};
-        const priceErr = validateNumber(formData.price, 'Total Order Value', { allowZero: false });
-        if (priceErr) errs.price = priceErr;
 
-        const dateErr = validateDate(formData.deliveryDate, 'Delivery date');
+        const dateErr = validateDate(orderMeta.deliveryDate, tf('fieldDueDate', 'Delivery date'));
         if (dateErr) errs.deliveryDate = dateErr;
 
-        if (formData.needsAster) {
-            const spErr = validateNumber(formData.asterSellingPrice, 'Lining charge', { allowZero: true });
-            if (spErr) errs.asterSellingPrice = spErr;
+        if (garmentForms.length > 0) {
+            garmentForms.forEach((g, idx) => {
+                const priceErr = validateNumber(g.price, tf('fieldPrice', 'Price'), { allowZero: false });
+                if (priceErr) errs[`${idx}.price`] = priceErr;
+
+                if (g.needsAster) {
+                    const spErr = validateNumber(g.asterSellingPrice, tf('liningCharge', 'Lining charge'), { allowZero: true });
+                    if (spErr) errs[`${idx}.asterSellingPrice`] = spErr;
+                }
+            });
+        } else {
+            const priceErr = validateNumber(fallbackForm.price, tf('fieldPrice', 'Price'), { allowZero: false });
+            if (priceErr) errs.price = priceErr;
         }
 
         if (Object.keys(errs).length > 0) {
             setFieldErrors(errs);
-            setError(tf('fixFormErrors', 'Please fix the errors indicated below.'));
+            setError(tf('valPleaseFixErrors', 'Please fix the highlighted fields.'));
             return;
         }
 
         setSaving(true);
         try {
-             const prevLiningPaise = Number(primaryGarment?.liningPaise || 0);
-             const newLiningPaise = formData.needsAster ? rupeesToPaise(parseFloat(formData.asterSellingPrice) || 0) : 0;
-             const liningDeltaPaise = newLiningPaise - prevLiningPaise;
-             const nextTotalPaise = Math.max(0, rupeesToPaise(Number(formData.price)) + liningDeltaPaise);
-
-             await api.patch(`/orders/${id}`, {
-                 totalPaise: nextTotalPaise,
-                 version: orderVersion,
-             });
-             if (primaryGarment) {
-                 await api.patch(`/garments/${primaryGarment.id}`, {
-                     status: String(formData.status).toLowerCase(),
-                     dueDate: formData.deliveryDate,
-                     liningPaise: newLiningPaise,
-                     version: primaryGarment.version,
-                 });
-             }
-            navigate('/orders');
+            if (garmentForms.length > 0) {
+                const sharedStatus = String(orderMeta.status).toLowerCase();
+                await Promise.all(
+                    garmentForms.map((g) => {
+                        const newPricePaise = rupeesToPaise(Number(g.price));
+                        const newLiningPaise = g.needsAster ? rupeesToPaise(parseFloat(g.asterSellingPrice) || 0) : 0;
+                        return api.patch(`/garments/${g.id}`, {
+                            status: sharedStatus,
+                            dueDate: orderMeta.deliveryDate,
+                            pricePaise: newPricePaise,
+                            liningPaise: newLiningPaise,
+                            notes: g.notes.trim() || null,
+                            version: g.version,
+                        });
+                    }),
+                );
+            } else {
+                const newPricePaise = rupeesToPaise(Number(fallbackForm.price));
+                const newLiningPaise = fallbackForm.needsAster ? rupeesToPaise(parseFloat(fallbackForm.asterSellingPrice) || 0) : 0;
+                await api.patch(`/orders/${id}`, {
+                    totalPaise: Math.max(0, newPricePaise + newLiningPaise),
+                    version: orderMeta.version,
+                });
+            }
+            navigate(`/orders/${id}`);
         } catch (err) {
             setError(err.message || tf('failedUpdateOrder', 'Failed to update order.'));
             setSaving(false);
@@ -132,121 +176,184 @@ export const EditOrder = () => {
     };
 
     const handleDeleteOrder = async () => {
-        setDeleteLoading(true); setDeleteError('');
+        setDeleteLoading(true);
+        setDeleteError('');
         try {
-            await api.delete(`/orders/${id}`, { version: orderVersion });
+            await api.delete(`/orders/${id}`, { version: orderMeta.version });
             navigate('/orders');
-        } catch (err) { setDeleteError(err.message || tf('failedDeleteOrder', 'Failed to delete order.')); }
-        finally { setDeleteLoading(false); }
+        } catch (err) {
+            setDeleteError(err.message || tf('failedDeleteOrder', 'Failed to delete order.'));
+        } finally {
+            setDeleteLoading(false);
+        }
     };
 
     if (loading) return <div className="p-8 text-center text-text-muted text-sm">{tf('syncing', 'Syncing...')}</div>;
 
+    const isMultiGarment = garmentForms.length > 1;
+
     return (
         <div className="flex flex-col gap-6 select-none max-w-3xl mx-auto text-left">
             <div className="flex items-center justify-between">
-                <Link to="/orders" className="flex items-center gap-1.5 text-xs text-text-muted hover:text-text-main font-bold transition-colors">
+                <Link to={`/orders/${id}`} className="flex items-center gap-1.5 text-xs text-text-muted hover:text-text-main font-bold transition-colors">
                     <MdArrowBack className="w-4 h-4" />
-                    <span>{tf('backToOrders', 'Back to Orders')}</span>
+                    <span>{tf('backToOrder', 'Back to Order')}</span>
                 </Link>
             </div>
 
             <Card className="flex flex-col gap-6">
-                <div className="border-b border-border-subtle pb-4">
-                    <h2 className="text-xl font-bold text-text-main tracking-wide">{tf('editOrder', 'Edit Order')}: <span className="text-color-accent-purple">{formData.orderId}</span></h2>
-                    <p className="text-xs text-text-muted mt-0.5 font-semibold">
-                        {tf('editOrderSub', 'Update project details for')} {formData.customerName}'s {formData.apparelType ? tf('apparel' + formData.apparelType, formData.apparelType) : '—'}
-                    </p>
+                <div className="border-b border-border-subtle pb-4 flex items-start justify-between gap-4">
+                    <div>
+                        <h2 className="text-xl font-bold text-text-main tracking-wide">
+                            {tf('editOrder', 'Edit Order')}: <span className="text-color-accent-purple">{orderMeta.orderId}</span>
+                        </h2>
+                        <p className="text-xs text-text-muted mt-0.5 font-semibold">
+                            {tf('editOrderSub', 'Update project details for')} {orderMeta.customerName}
+                            {!isMultiGarment && orderMeta.apparelType
+                                ? `'s ${tf('apparel' + orderMeta.apparelType, orderMeta.apparelType)}`
+                                : ''}
+                        </p>
+                    </div>
+                    {garmentForms.length > 0 && (
+                        <span className="text-[10px] font-bold text-color-accent-purple bg-color-accent-purple/10 px-2.5 py-1 rounded-full whitespace-nowrap">
+                            {garmentForms.length} {garmentForms.length === 1 ? 'Garment' : 'Garments'}
+                        </span>
+                    )}
                 </div>
 
-                <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+                <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="flex flex-col gap-1.5">
                             <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('customerName', 'Customer Name')}</label>
                             <div className="px-4 py-3 bg-bg-primary/50 border border-border-subtle rounded-xl text-text-main/50 text-sm font-semibold cursor-not-allowed">
-                                {formData.customerName}
+                                {orderMeta.customerName}
                             </div>
                         </div>
 
-                        <div className="flex flex-col gap-1.5">
-                            <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('apparelCategory', 'Apparel Category')}</label>
-                            <div className="px-4 py-3 bg-bg-primary/50 border border-border-subtle rounded-xl text-text-main/50 text-sm font-semibold cursor-not-allowed">
-                                {formData.apparelType ? tf('apparel' + formData.apparelType, formData.apparelType) : '—'}
+                        {!isMultiGarment && (
+                            <div className="flex flex-col gap-1.5">
+                                <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('apparelCategory', 'Apparel Category')}</label>
+                                <div className="px-4 py-3 bg-bg-primary/50 border border-border-subtle rounded-xl text-text-main/50 text-sm font-semibold cursor-not-allowed">
+                                    {orderMeta.apparelType ? tf('apparel' + orderMeta.apparelType, orderMeta.apparelType) : '—'}
+                                </div>
                             </div>
-                        </div>
+                        )}
 
-                        <InputField
-                            label={tf('totalOrderValue', 'Total Order Value')}
-                            type="number"
-                            value={formData.price}
-                            onChange={(e) => { setFormData({ ...formData, price: e.target.value }); setFieldErrors(prev => ({ ...prev, price: '' })); }}
-                            required
-                            error={fieldErrors.price}
-                        />
-                        <InputField
+                        <DatePicker
                             label={tf('deliveryDeadline', 'Delivery Deadline')}
-                            type="date"
-                            value={formData.deliveryDate}
-                            onChange={(e) => { setFormData({ ...formData, deliveryDate: e.target.value }); setFieldErrors(prev => ({ ...prev, deliveryDate: '' })); }}
+                            value={orderMeta.deliveryDate}
+                            onChange={(val) => {
+                                setOrderMeta((prev) => ({ ...prev, deliveryDate: val }));
+                                setFieldErrors((prev) => ({ ...prev, deliveryDate: '' }));
+                            }}
                             required
                             error={fieldErrors.deliveryDate}
                         />
-                        <InputField label={tf('fabricDetails', 'Fabric Details')} type="text" placeholder={tf('fabricDetailsPlaceholder', 'e.g. Silk blend, provided by customer')} value={formData.fabric} onChange={(e) => setFormData({ ...formData, fabric: e.target.value })} />
 
                         <div className="flex flex-col gap-1.5">
                             <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('productionStatus', 'Production Status')}</label>
-                            <select
-                                value={formData.status}
-                                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                                className="w-full px-4 py-3 bg-bg-input border border-border-medium rounded-xl text-text-main outline-none focus:border-color-accent-purple transition-all font-bold cursor-pointer text-sm"
-                            >
-                                {statusList.map(s => <option key={s} value={s} className="bg-bg-card text-text-main">{tf('status' + s, s)}</option>)}
-                            </select>
-                        </div>
-
-                        {/* Needs Aster toggle */}
-                        <div className="flex items-center justify-between bg-bg-secondary border border-border-subtle rounded-xl px-4 py-3">
-                          <div>
-                            <p className="text-sm font-bold text-text-main">{tf('addAster', 'Lining Needed (Aster)')}</p>
-                            <p className="text-[10px] text-text-muted mt-0.5">{tf('addAsterDesc', 'Requires extra inner lining material')}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setFormData(prev => ({
-                                ...prev,
-                                needsAster: !prev.needsAster,
-                                asterQuantity: prev.needsAster ? '' : prev.asterQuantity,
-                                asterInventoryItem: prev.needsAster ? '' : prev.asterInventoryItem,
-                                asterSellingPrice: prev.needsAster ? '' : prev.asterSellingPrice
-                            }))}
-                            className={`w-11 h-6 rounded-full border-2 transition-all cursor-pointer relative ${
-                              formData.needsAster
-                                ? 'bg-color-accent-purple border-color-accent-purple'
-                                : 'bg-bg-hover border-border-medium'
-                              }`}
-                          >
-                            <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${
-                              formData.needsAster ? 'left-[calc(100%-18px)]' : 'left-0.5'
-                              }`} />
-                          </button>
-                        </div>
-
-                        {/* Lining charge — simplified to match stitchcraft_v2 lining_paise */}
-                        {formData.needsAster && (
-                          <div className="flex flex-col gap-3 bg-color-accent-purple/5 border border-color-accent-purple/20 rounded-xl p-4 md:col-span-2">
-                            <p className="text-[10px] font-extrabold text-color-accent-purple uppercase tracking-wider">{tf('astarLiningDetails', 'Astar / Lining Details')}</p>
-                            <InputField
-                              label={tf('liningSellingPriceLabel', 'Lining Charge (₹)')}
-                              type="number"
-                              min="0"
-                              value={formData.asterSellingPrice}
-                              onChange={(e) => { setFormData({ ...formData, asterSellingPrice: e.target.value }); setFieldErrors(prev => ({ ...prev, asterSellingPrice: '' })); }}
-                              placeholder={tf('liningSellingPricePlaceholder', 'e.g. 150')}
-                              error={fieldErrors.asterSellingPrice}
+                            <Dropdown
+                                value={orderMeta.status}
+                                onChange={(val) => setOrderMeta((prev) => ({ ...prev, status: val }))}
+                                ariaLabel={tf('productionStatus', 'Production Status')}
+                                options={statusList.map((s) => ({
+                                    value: s,
+                                    label: tf('status' + s, s),
+                                }))}
                             />
-                          </div>
-                        )}
+                        </div>
                     </div>
+
+                    {garmentForms.length > 0 ? (
+                        <div className="flex flex-col gap-5">
+                            {garmentForms.map((g, idx) => (
+                                <div
+                                    key={g.id}
+                                    className={
+                                        isMultiGarment
+                                            ? 'p-4 bg-bg-secondary/60 border border-border-subtle rounded-2xl flex flex-col gap-4'
+                                            : 'flex flex-col gap-6'
+                                    }
+                                >
+                                    {isMultiGarment && (
+                                        <div className="flex items-center justify-between border-b border-border-subtle pb-2">
+                                            <span className="text-xs font-black text-text-main uppercase tracking-wider capitalize">
+                                                #{idx + 1} · {tf('apparel' + g.garmentType, g.garmentType)}
+                                            </span>
+                                        </div>
+                                    )}
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                                        <InputField
+                                            label={isMultiGarment ? tf('price', 'Garment Price') : tf('totalOrderValue', 'Total Order Value')}
+                                            type="number"
+                                            value={g.price}
+                                            onChange={(e) => updateGarmentField(idx, 'price', e.target.value)}
+                                            required
+                                            error={fieldErrors[`${idx}.price`]}
+                                        />
+                                        <InputField
+                                            label={tf('fabricDetails', 'Fabric Details / Note')}
+                                            type="text"
+                                            placeholder={tf('fabricDetailsPlaceholder', 'e.g. Silk blend, provided by customer')}
+                                            value={g.notes}
+                                            onChange={(e) => updateGarmentField(idx, 'notes', e.target.value)}
+                                        />
+
+                                        <div className="flex items-center justify-between bg-bg-secondary border border-border-subtle rounded-xl px-4 py-3 md:col-span-2">
+                                            <div>
+                                                <p className="text-sm font-bold text-text-main">{tf('addAster', 'Lining Needed (Aster)')}</p>
+                                                <p className="text-[10px] text-text-muted mt-0.5">{tf('addAsterDesc', 'Requires extra inner lining material')}</p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const next = !g.needsAster;
+                                                    updateGarmentField(idx, 'needsAster', next);
+                                                    if (!next) updateGarmentField(idx, 'asterSellingPrice', '');
+                                                }}
+                                                className={`w-11 h-6 rounded-full border-2 transition-all cursor-pointer relative ${
+                                                    g.needsAster
+                                                        ? 'bg-color-accent-purple border-color-accent-purple'
+                                                        : 'bg-bg-hover border-border-medium'
+                                                }`}
+                                            >
+                                                <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${
+                                                    g.needsAster ? 'left-[calc(100%-18px)]' : 'left-0.5'
+                                                }`} />
+                                            </button>
+                                        </div>
+
+                                        {g.needsAster && (
+                                            <div className="flex flex-col gap-3 bg-color-accent-purple/5 border border-color-accent-purple/20 rounded-xl p-4 md:col-span-2">
+                                                <p className="text-[10px] font-extrabold text-color-accent-purple uppercase tracking-wider">{tf('astarLiningDetails', 'Astar / Lining Details')}</p>
+                                                <InputField
+                                                    label={tf('liningSellingPriceLabel', 'Lining Charge (₹)')}
+                                                    type="number"
+                                                    min="0"
+                                                    value={g.asterSellingPrice}
+                                                    onChange={(e) => updateGarmentField(idx, 'asterSellingPrice', e.target.value)}
+                                                    placeholder={tf('liningSellingPricePlaceholder', 'e.g. 150')}
+                                                    error={fieldErrors[`${idx}.asterSellingPrice`]}
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <InputField
+                                label={tf('totalOrderValue', 'Total Order Value')}
+                                type="number"
+                                value={fallbackForm.price}
+                                onChange={(e) => { setFallbackForm((prev) => ({ ...prev, price: e.target.value })); setFieldErrors((prev) => ({ ...prev, price: '' })); }}
+                                required
+                                error={fieldErrors.price}
+                            />
+                        </div>
+                    )}
 
                     {error && <p className="text-xs text-color-accent-pink font-bold text-center animate-pulse">{error}</p>}
 
@@ -255,7 +362,7 @@ export const EditOrder = () => {
                             <MdDelete className="w-4 h-4 text-color-accent-pink" />
                             <span>{tf('deleteOrder', 'Delete Order')}</span>
                         </button>
-                        <Button variant="dark" onClick={() => navigate(-1)}>{tf('cancel', 'Cancel')}</Button>
+                        <Button variant="dark" onClick={() => navigate(`/orders/${id}`)}>{tf('cancel', 'Cancel')}</Button>
                         <Button variant="primary" type="submit" disabled={saving}>
                             <MdSave className="w-4 h-4" />
                             <span>{saving ? tf('saving', 'Saving...') : tf('saveUpdates', 'Save Updates')}</span>
@@ -274,7 +381,7 @@ export const EditOrder = () => {
                             <MdDelete className="text-color-accent-pink w-5 h-5" /> {tf('deleteOrder', 'Delete Order')}
                         </h3>
                         <p className="text-xs text-text-muted mb-4 font-semibold text-left">
-                            {tf('deleteOrderConfirm', 'Are you sure you want to permanently delete the tailoring order record')} <span className="text-text-main font-bold">{formData.orderId}</span>?
+                            {tf('deleteOrderConfirm', 'Are you sure you want to permanently delete the tailoring order record')} <span className="text-text-main font-bold">{orderMeta.orderId}</span>?
                         </p>
                         {deleteError && <span className="text-xs text-color-accent-pink font-bold text-center block mb-4 animate-pulse">{deleteError}</span>}
                         <div className="flex gap-3">

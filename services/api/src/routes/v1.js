@@ -80,6 +80,7 @@ router.get('/orders/:id', ordersController.getOrder);
 router.patch('/orders/:id', ordersController.patchOrder);
 router.post('/orders/:id/cancel', ordersController.cancelOrder);
 router.delete('/orders/:id', ordersController.deleteOrder);
+router.get('/payments', paymentsController.listShopPayments);
 router.post('/orders/:id/payments', paymentsController.recordPayment);
 router.get('/orders/:id/payments', paymentsController.listPayments);
 

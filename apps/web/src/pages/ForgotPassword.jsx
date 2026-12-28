@@ -4,10 +4,11 @@ import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../context/LanguageContext';
 import { GiScissors } from 'react-icons/gi';
 import { MdEmail, MdCheckCircleOutline } from 'react-icons/md';
-import { validateEmail } from '../utils/formValidators';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
 
 export const ForgotPassword = () => {
   const { t } = useLanguage();
+  const { validateEmail, formatApiError } = useLocalizedValidators();
   const [email, setEmail] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
@@ -23,7 +24,7 @@ export const ForgotPassword = () => {
 
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
-      setErrorMsg('Please enter a valid email address.');
+      setErrorMsg(emailErr);
       setShake(true);
       setTimeout(() => setShake(false), 500);
       return;
@@ -33,7 +34,7 @@ export const ForgotPassword = () => {
       await forgotPassword(email);
       setIsSubmitted(true);
     } catch (err) {
-      setErrorMsg(err.message || 'Failed to send password reset email. Please try again.');
+      setErrorMsg(formatApiError(err));
       setShake(true);
       setTimeout(() => setShake(false), 500);
     }
@@ -70,7 +71,7 @@ export const ForgotPassword = () => {
             </Link>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="w-full flex flex-col items-center">
+          <form onSubmit={handleSubmit} noValidate className="w-full flex flex-col items-center">
             <p className="text-xs text-text-muted text-center mb-6 leading-relaxed">
               {t('forgotPasswordPrompt')}
             </p>

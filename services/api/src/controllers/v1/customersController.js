@@ -46,6 +46,7 @@ export const createCustomer = async (req, res) => {
     name,
     phone: phone || null,
     email: body.email || null,
+    address: body.address !== undefined ? (String(body.address || '').trim() || null) : null,
     notes: body.notes || null,
   }).select().single();
   if (error) throw error;
@@ -99,6 +100,7 @@ export const patchCustomer = async (req, res) => {
   }
   if (body.phone !== undefined) update.phone = String(body.phone).trim();
   if (body.email !== undefined) update.email = body.email || null;
+  if (body.address !== undefined) update.address = String(body.address || '').trim() || null;
   if (body.notes !== undefined) update.notes = body.notes;
   if (Object.keys(update).length === 0) {
     return res.status(400).json({ error: { code: 'NO_FIELDS', message: 'No updatable fields provided', details: [], requestId: req.requestId } });

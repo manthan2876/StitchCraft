@@ -1,6 +1,8 @@
 /* src/pages/OrderDetails.jsx */
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import Card from '../components/common/Card';
+import Dropdown from '../components/common/Dropdown';
 import {
   MdArrowBack, MdPhone, MdEdit, MdDelete,
   MdOutlineInventory, MdAssignmentInd, MdBookmarkBorder, MdCameraAlt,
@@ -13,10 +15,13 @@ import { buildOrderUpdateMessage, formatWhatsAppPhone, openWhatsApp } from '../u
 import { useOrderDetails } from '../features/orders/hooks/useOrderDetails';
 import { PaymentModal } from '../features/orders/components/PaymentModal';
 import { DeleteOrderModal } from '../features/orders/components/DeleteOrderModal';
+import { AlterationModal } from '../features/orders/components/AlterationModal';
 
 export const OrderDetails = () => {
   const navigate = useNavigate();
   const { t, language } = useLanguage();
+  const [isAlterationModalOpen, setIsAlterationModalOpen] = useState(false);
+  const [alterationLoading, setAlterationLoading] = useState(false);
 
   const {
     order,
@@ -40,6 +45,7 @@ export const OrderDetails = () => {
     handleCancelOrder,
     handleCreateShareLink,
     handleRevokeShareLink,
+    hasActiveShareLink,
     handleAlterGarment,
     handleStatusChange,
     noteText,
@@ -126,15 +132,7 @@ export const OrderDetails = () => {
           </button>
           <button
             type="button"
-            onClick={async () => {
-              const suggested = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-              const dueDate = window.prompt(tf('newDueDatePrompt', 'Enter new alteration due date (YYYY-MM-DD):'), suggested);
-              if (dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate.trim())) {
-                await handleAlterGarment(dueDate.trim());
-              } else if (dueDate !== null) {
-                alert(tf('invalidDateFormat', 'Please enter a valid date in YYYY-MM-DD format.'));
-              }
-            }}
+            onClick={() => setIsAlterationModalOpen(true)}
             className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-color-accent-purple border border-border-medium font-semibold rounded-lg text-xs cursor-pointer"
           >
             {tf('alteration', 'Alteration')}
@@ -146,13 +144,15 @@ export const OrderDetails = () => {
           >
             {tf('cancelOrder', 'Cancel order')}
           </button>
-          <button
-            type="button"
-            onClick={handleRevokeShareLink}
-            className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-text-muted border border-border-subtle font-semibold rounded-lg text-xs cursor-pointer"
-          >
-            {tf('revokeLink', 'Revoke link')}
-          </button>
+          {hasActiveShareLink && (
+            <button
+              type="button"
+              onClick={handleRevokeShareLink}
+              className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-text-muted border border-border-subtle font-semibold rounded-lg text-xs cursor-pointer"
+            >
+              {tf('revokeLink', 'Revoke link')}
+            </button>
+          )}
           <Link
             to={`/orders/${order._id}/edit`}
             className="px-3.5 py-1.5 bg-bg-secondary hover:bg-bg-card-hover text-text-main border border-border-medium hover:border-color-accent-purple/50 font-bold rounded-lg text-xs cursor-pointer flex items-center gap-1 transition-all"
@@ -192,17 +192,20 @@ export const OrderDetails = () => {
         </div>
 
         {/* Status Dropdown */}
-        <div className="flex flex-col gap-1 w-full md:w-auto">
+        <div className="flex flex-col gap-1 w-full md:w-auto min-w-[160px]">
           <label className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf('productionStatus', 'Production Status')}</label>
-          <select
+          <Dropdown
             value={order.status}
-            onChange={(e) => handleStatusChange(e.target.value)}
-            className={`px-4 py-2 border rounded-xl text-xs font-black outline-none bg-bg-secondary cursor-pointer transition-all ${getStatusBadgeClass(order.status)}`}
-          >
-            {statusList.map(s => (
-              <option key={s} value={s} className="bg-bg-card text-text-main font-bold">{tf('status' + s, s)}</option>
-            ))}
-          </select>
+            onChange={handleStatusChange}
+            size="sm"
+            align="right"
+            ariaLabel={tf('productionStatus', 'Production Status')}
+            triggerClassName={`!font-black ${getStatusBadgeClass(order.status)}`}
+            options={statusList.map((s) => ({
+              value: s,
+              label: tf('status' + s, s),
+            }))}
+          />
         </div>
       </Card>
 
@@ -241,23 +244,47 @@ export const OrderDetails = () => {
                     <thead>
                       <tr className="border-b border-border-subtle text-[10px] text-text-muted font-bold uppercase">
                         <th className="pb-2">{tf('garment', 'Garment')}</th>
+                        <th className="pb-2">{tf('productionStatus', 'Status')}</th>
                         <th className="pb-2 text-center">{tf('qty', 'Qty')}</th>
-                        <th className="pb-2 text-right">{tf('unitPrice', 'Unit Price')}</th>
+                        <th className="pb-2 text-right">{tf('unitPrice', 'Price')}</th>
                         <th className="pb-2 text-right">{tf('total', 'Total')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-subtle/50">
-                      {order.items.map((it, idx) => (
-                        <tr key={it.id || idx}>
-                          <td className="py-2.5">
-                            <span className="font-semibold text-text-main">{it.name || it.apparelType}</span>
-                            {it.fabric && <span className="block text-[10px] text-text-muted">Fabric: {it.fabric}</span>}
-                          </td>
-                          <td className="py-2.5 text-center text-text-muted">{it.quantity || 1}</td>
-                          <td className="py-2.5 text-right font-medium text-text-main">{formatCurrency(it.price)}</td>
-                          <td className="py-2.5 text-right font-bold text-text-main">{formatCurrency((it.price || 0) * (it.quantity || 1))}</td>
-                        </tr>
-                      ))}
+                      {order.items.map((it, idx) => {
+                        const garmentNote = it.notes || it.fabric || '';
+                        const liningAmt = Number(it.liningAmount || 0);
+                        const rowTotal = (Number(it.price || 0) * Number(it.quantity || 1)) + liningAmt;
+                        return (
+                          <tr key={it.id || idx}>
+                            <td className="py-2.5 pr-2">
+                              <span className="font-semibold text-text-main capitalize">{tf('apparel' + it.name, it.name || it.apparelType)}</span>
+                              {garmentNote ? (
+                                <span className="block text-[10px] text-text-muted mt-0.5 whitespace-pre-wrap">
+                                  {tf('notes', 'Note')}: {garmentNote}
+                                </span>
+                              ) : (
+                                <span className="block text-[10px] text-text-muted/60 mt-0.5">
+                                  {tf('noNotes', 'No note')}
+                                </span>
+                              )}
+                              {liningAmt > 0 && (
+                                <span className="block text-[10px] text-color-accent-pink font-semibold mt-0.5">
+                                  {tf('astarLining', 'Lining')}: {formatCurrency(liningAmt)}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pr-2">
+                              <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${getStatusBadgeClass(it.status || order.status)}`}>
+                                {tf('status' + (it.status || order.status), it.status || order.status)}
+                              </span>
+                            </td>
+                            <td className="py-2.5 text-center text-text-muted">{it.quantity || 1}</td>
+                            <td className="py-2.5 text-right font-medium text-text-main">{formatCurrency(it.price)}</td>
+                            <td className="py-2.5 text-right font-bold text-text-main">{formatCurrency(rowTotal)}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -328,57 +355,93 @@ export const OrderDetails = () => {
                   </>
                 )}
               </div>
-            ) : (
-              <div className="flex flex-col gap-6">
-                {/* Display customer measurements */}
-                {(order.measurementsSnapshot || order.measurements) ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {/* Shirt */}
-                    {(order.measurementsSnapshot?.shirt || order.measurements?.shirt) && Object.values(order.measurementsSnapshot?.shirt || order.measurements?.shirt).some(v => v > 0) && (
-                      <div className="flex flex-col gap-3">
-                        <h4 className="text-xs font-bold text-text-main uppercase tracking-wider border-b border-border-subtle pb-1.5">{tf('shirtParameters', 'Shirt Parameters')}</h4>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                          {Object.entries(order.measurementsSnapshot?.shirt || order.measurements?.shirt).map(([field, val]) => val > 0 && (
-                            <div key={`s-${field}`} className="bg-bg-secondary px-2.5 py-2 border border-border-subtle rounded-xl flex flex-col items-center">
-                              <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf(field, field)}</span>
-                              <span className="text-sm font-black text-text-main mt-0.5">{val}"</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+            ) : (() => {
+              const snapshotValues = order.measurementsSnapshot?.values && typeof order.measurementsSnapshot.values === 'object'
+                ? order.measurementsSnapshot.values
+                : null;
+              const flatEntries = snapshotValues
+                ? Object.entries(snapshotValues).filter(([k, v]) => k !== 'notes' && v !== undefined && v !== null && String(v).trim() !== '')
+                : [];
+              const snapshotNotes = snapshotValues?.notes || order.measurementsSnapshot?.others || order.measurements?.others || '';
+              const shirtObj = order.measurementsSnapshot?.shirt || order.measurements?.shirt;
+              const pantObj = order.measurementsSnapshot?.pant || order.measurements?.pant;
+              const hasShirt = shirtObj && Object.values(shirtObj).some(v => v > 0);
+              const hasPant = pantObj && Object.values(pantObj).some(v => v > 0);
+              const hasAnyMeasurements = flatEntries.length > 0 || hasShirt || hasPant;
 
-                    {/* Pant */}
-                    {(order.measurementsSnapshot?.pant || order.measurements?.pant) && Object.values(order.measurementsSnapshot?.pant || order.measurements?.pant).some(v => v > 0) && (
-                      <div className="flex flex-col gap-3">
-                        <h4 className="text-xs font-bold text-text-main uppercase tracking-wider border-b border-border-subtle pb-1.5">{tf('pantParameters', 'Pant Parameters')}</h4>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                          {Object.entries(order.measurementsSnapshot?.pant || order.measurements?.pant).map(([field, val]) => val > 0 && (
-                            <div key={`p-${field}`} className="bg-bg-secondary px-2.5 py-2 border border-border-subtle rounded-xl flex flex-col items-center">
-                              <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf(field, field)}</span>
-                              <span className="text-sm font-black text-text-main mt-0.5">{val}"</span>
-                            </div>
-                          ))}
+              return (
+                <div className="flex flex-col gap-6">
+                  {hasAnyMeasurements ? (
+                    <>
+                      {flatEntries.length > 0 && (
+                        <div className="flex flex-col gap-3">
+                          <h4 className="text-xs font-bold text-text-main uppercase tracking-wider border-b border-border-subtle pb-1.5">
+                            {Array.isArray(order.measurementsSnapshot?.garmentTypes) && order.measurementsSnapshot.garmentTypes.length > 0
+                              ? `${order.measurementsSnapshot.garmentTypes.map((gt) => tf('apparel' + gt, gt)).join(' + ')} ${tf('measurements', 'Measurements')}`
+                              : (order.measurementsSnapshot?.garmentType
+                                ? `${tf('apparel' + order.measurementsSnapshot.garmentType, order.measurementsSnapshot.garmentType)} ${tf('measurements', 'Measurements')}`
+                                : tf('measurements', 'Measurements'))}
+                          </h4>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                            {flatEntries.map(([field, val]) => (
+                              <div key={`m-${field}`} className="bg-bg-secondary px-2.5 py-2 border border-border-subtle rounded-xl flex flex-col items-center">
+                                <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf(field, field)}</span>
+                                <span className="text-sm font-black text-text-main mt-0.5">{val}"</span>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-center py-6 text-xs text-text-muted font-bold">
-                    {tf('noMeasurementsRecorded', 'No specific measurements recorded on this customer record yet.')}
-                  </div>
-                )}
+                      )}
 
-                {(order.measurementsSnapshot?.others || order.measurements?.others) && (
-                  <div className="bg-bg-secondary border border-border-subtle rounded-xl p-4 text-xs">
-                    <span className="font-bold text-color-accent-purple flex items-center gap-1 uppercase tracking-wider mb-2">
-                      <MdBookmarkBorder /> {tf('specialSewingNotes', 'Special Sewing Notes')}
-                    </span>
-                    <p className="text-text-main opacity-80 italic">"{order.measurementsSnapshot?.others || order.measurements?.others}"</p>
-                  </div>
-                )}
-              </div>
-            )}
+                      {(hasShirt || hasPant) && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                          {hasShirt && (
+                            <div className="flex flex-col gap-3">
+                              <h4 className="text-xs font-bold text-text-main uppercase tracking-wider border-b border-border-subtle pb-1.5">{tf('shirtParameters', 'Shirt Parameters')}</h4>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                {Object.entries(shirtObj).map(([field, val]) => val > 0 && (
+                                  <div key={`s-${field}`} className="bg-bg-secondary px-2.5 py-2 border border-border-subtle rounded-xl flex flex-col items-center">
+                                    <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf(field, field)}</span>
+                                    <span className="text-sm font-black text-text-main mt-0.5">{val}"</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {hasPant && (
+                            <div className="flex flex-col gap-3">
+                              <h4 className="text-xs font-bold text-text-main uppercase tracking-wider border-b border-border-subtle pb-1.5">{tf('pantParameters', 'Pant Parameters')}</h4>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                {Object.entries(pantObj).map(([field, val]) => val > 0 && (
+                                  <div key={`p-${field}`} className="bg-bg-secondary px-2.5 py-2 border border-border-subtle rounded-xl flex flex-col items-center">
+                                    <span className="text-[9px] font-bold text-text-muted uppercase tracking-wider">{tf(field, field)}</span>
+                                    <span className="text-sm font-black text-text-main mt-0.5">{val}"</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="text-center py-6 text-xs text-text-muted font-bold">
+                      {tf('noMeasurementsRecorded', 'No specific measurements recorded on this order yet.')}
+                    </div>
+                  )}
+
+                  {snapshotNotes && (
+                    <div className="bg-bg-secondary border border-border-subtle rounded-xl p-4 text-xs">
+                      <span className="font-bold text-color-accent-purple flex items-center gap-1 uppercase tracking-wider mb-2">
+                        <MdBookmarkBorder /> {tf('specialSewingNotes', 'Special Sewing Notes')}
+                      </span>
+                      <p className="text-text-main opacity-80 italic">"{snapshotNotes}"</p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </Card>
         </div>
 
@@ -552,7 +615,7 @@ export const OrderDetails = () => {
         </div>
 
         {/* Add Note Form */}
-        <form onSubmit={handleAddNote} className="flex gap-2">
+        <form onSubmit={handleAddNote} noValidate className="flex gap-2">
           <input
             type="text"
             value={noteText}
@@ -623,6 +686,21 @@ export const OrderDetails = () => {
         deleteLoading={deleteLoading}
         onConfirm={handleDeleteOrder}
         tf={tf}
+      />
+
+      <AlterationModal
+        isOpen={isAlterationModalOpen}
+        onClose={() => setIsAlterationModalOpen(false)}
+        loading={alterationLoading}
+        tf={tf}
+        onConfirm={async (dueDate) => {
+          setAlterationLoading(true);
+          try {
+            await handleAlterGarment(dueDate);
+          } finally {
+            setAlterationLoading(false);
+          }
+        }}
       />
     </div>
   );

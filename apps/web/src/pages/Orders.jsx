@@ -4,6 +4,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
 import { normalizeOrder, unwrapData } from '../services/v1Adapters';
 import Card from '../components/common/Card';
+import Dropdown from '../components/common/Dropdown';
 import { formatCurrency, formatDate } from '../utils/formatters';
 import { MdSearch, MdAdd, MdFilterList, MdEdit, MdDelete, MdClose } from 'react-icons/md';
 
@@ -84,23 +85,33 @@ export const Orders = () => {
   const updateOrderStatus = async (orderId, newStatus) => {
     try {
       const target = orders.find(o => o._id === orderId);
-      const garment = target?.garments?.[0];
-      if (!garment) return;
+      const garments = target?.garments || [];
+      if (garments.length === 0) return;
       const v1Status = String(newStatus).toLowerCase();
-      await api.patch(`/garments/${garment.id}`, { status: v1Status, version: garment.version });
+      await Promise.all(
+        garments.map((g) =>
+          api.patch(`/garments/${g.id}`, { status: v1Status, version: g.version }),
+        ),
+      );
       await fetchOrders();
     } catch (err) {
       console.error('Failed to update status:', err);
     }
   };
 
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState(() => {
     const s = searchParams.get('status');
     const valid = ['All', 'Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
     return valid.includes(s) ? s : 'All';
   });
+  const dueFilter = (() => {
+    const d = String(searchParams.get('due') || '').toLowerCase();
+    return d === 'today' || d === 'late' ? d : '';
+  })();
+  const createdFilter = String(searchParams.get('created') || '').toLowerCase() === 'today' ? 'today' : '';
+  const todayIstIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
   const statusList = ['All', 'Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
 
@@ -118,12 +129,35 @@ export const Orders = () => {
     }
   };
 
+  const openStatuses = new Set(['pending', 'stitching', 'ready']);
+  const orderHasDueMatch = (order) => {
+    if (!dueFilter) return true;
+    const garments = Array.isArray(order.garments) && order.garments.length > 0
+      ? order.garments
+      : [{ due_date: order.deliveryDate, status: order.status }];
+    return garments.some((g) => {
+      const st = String(g.status || order.status || '').toLowerCase();
+      if (!openStatuses.has(st)) return false;
+      const dueStr = String(g.due_date || g.dueDate || order.deliveryDate || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dueStr)) return false;
+      return dueFilter === 'today' ? dueStr === todayIstIso : dueStr < todayIstIso;
+    });
+  };
+
+  const orderMatchesCreatedToday = (order) => {
+    if (!createdFilter) return true;
+    if (String(order.status || '').toLowerCase() === 'cancelled') return false;
+    const raw = order.ordered_on || order.date || order.createdAt || '';
+    const dateStr = String(raw).slice(0, 10);
+    return dateStr === todayIstIso;
+  };
+
   const filteredOrders = orders.filter(o => {
     const matchesSearch = o.orderId.toLowerCase().includes(searchTerm.toLowerCase()) ||
       o.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       o.apparelType.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === 'All' || o.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    return matchesSearch && matchesStatus && orderHasDueMatch(o) && orderMatchesCreatedToday(o);
   });
 
   return (
@@ -145,8 +179,45 @@ export const Orders = () => {
 
       {/* Filters Card */}
       <Card className="flex flex-col md:flex-row md:items-center justify-between gap-4 py-4 px-6">
-        {/* Search */}
-        <div className="w-full md:w-[320px] relative">
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          {dueFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete('due');
+                setSearchParams(next);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                dueFilter === 'late'
+                  ? 'bg-rose-500/10 text-rose-500 border-rose-500/30 hover:bg-rose-500/20'
+                  : 'bg-blue-500/10 text-blue-500 border-blue-500/30 hover:bg-blue-500/20'
+              }`}
+            >
+              <span>
+                {dueFilter === 'late'
+                  ? tf('lateDelivery', 'Late Delivery')
+                  : tf('todayDelivery', "Today's Delivery")}
+              </span>
+              <MdClose className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {createdFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete('created');
+                setSearchParams(next);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors bg-color-accent-purple/10 text-color-accent-purple border-color-accent-purple/30 hover:bg-color-accent-purple/20"
+            >
+              <span>{tf('incomingOrdersCount', 'New Orders')}</span>
+              <MdClose className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {/* Search */}
+          <div className="w-full md:w-[320px] relative">
           <input
             type="text"
             placeholder={tf('searchOrders', 'Search orders, customers, apparel...')}
@@ -155,6 +226,7 @@ export const Orders = () => {
             className="w-full bg-bg-input border border-border-subtle text-xs rounded-xl px-3 py-2.5 pl-9 text-text-main placeholder:text-text-muted/50 outline-none focus:border-color-accent-purple/50 transition-all text-sm"
           />
           <MdSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-text-muted w-4.5 h-4.5" />
+        </div>
         </div>
 
         {/* Status Tab Filters */}
@@ -242,15 +314,19 @@ export const Orders = () => {
                     <td className="px-6 py-4 text-xs font-bold text-text-main">{formatDate(order.deliveryDate)}</td>
                     <td className="px-6 py-4 text-sm font-black text-color-accent-emerald">{formatCurrency(order.price)}</td>
                     <td className="px-6 py-4 text-sm font-bold">
-                      <select
+                      <Dropdown
                         value={order.status}
-                        onChange={(e) => updateOrderStatus(order._id, e.target.value)}
-                        className={`px-3 py-1 border rounded-lg text-xs font-extrabold outline-none bg-bg-secondary cursor-pointer transition-all ${getStatusBadgeClass(order.status)}`}
-                      >
-                        {statusList.filter(s => s !== 'All').map(s => (
-                          <option key={s} value={s} className="bg-bg-card text-text-main font-bold">{tf('status' + s, s)}</option>
-                        ))}
-                      </select>
+                        onChange={(val) => updateOrderStatus(order._id, val)}
+                        size="sm"
+                        minMenuWidth={145}
+                        triggerClassName={`!font-extrabold ${getStatusBadgeClass(order.status)}`}
+                        options={statusList
+                          .filter((s) => s !== 'All')
+                          .map((s) => ({
+                            value: s,
+                            label: tf('status' + s, s),
+                          }))}
+                      />
                     </td>
                     <td className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center gap-2">
