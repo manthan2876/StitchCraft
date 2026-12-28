@@ -42,6 +42,7 @@ class _KhataScreenState extends State<KhataScreen>
 
   List<Map<String, dynamic>> _pendingOrders = [];
   List<Map<String, dynamic>> _paymentHistory = [];
+  StreamSubscription<void>? _orderSub;
 
   @override
   void initState() {
@@ -53,10 +54,14 @@ class _KhataScreenState extends State<KhataScreen>
       initialIndex: safeIndex,
     );
     _loadData();
+    _orderSub = DatabaseService.orderSignal.stream.listen((_) {
+      if (mounted) _loadData();
+    });
   }
 
   @override
   void dispose() {
+    _orderSub?.cancel();
     _tabController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -262,6 +267,10 @@ class _KhataScreenState extends State<KhataScreen>
                   ? (DateTime.tryParse(rawDate)?.millisecondsSinceEpoch ??
                       nowMs)
                   : nowMs;
+              final rawTag = order['tag_no'] ?? order['tagNo'];
+              final parsedTag = rawTag is int
+                  ? rawTag
+                  : (rawTag != null ? int.tryParse(rawTag.toString()) : null);
               await _localDb.insertRecord('orders', {
                 'id': oid,
                 'customer_id': custId,
@@ -271,6 +280,7 @@ class _KhataScreenState extends State<KhataScreen>
                 'status': (order['status'] ?? 'pending').toString(),
                 'total_amount': totalP / 100.0,
                 'advance_amount': pP / 100.0,
+                'tag_no': ?parsedTag,
                 'shop_id': shopId,
                 'sync_status': 0,
                 'updated_at': nowMs,
@@ -332,10 +342,15 @@ class _KhataScreenState extends State<KhataScreen>
         collected += paid;
         if (bal > 0.01) {
           pendingSum += bal;
+          final localTag = o['tag_no'];
           pending.add({
             'id': oid,
-            'order_tag':
-                oid.length >= 6 ? '#${oid.substring(0, 6).toUpperCase()}' : oid,
+            'tag_no': localTag,
+            'order_tag': localTag != null
+                ? '#$localTag'
+                : (oid.length >= 6
+                    ? '#${oid.substring(0, 6).toUpperCase()}'
+                    : oid),
             'customer_name': (o['customer_name'] ?? 'Customer').toString(),
             'customer_phone': '',
             'total_amount': total,
@@ -349,6 +364,7 @@ class _KhataScreenState extends State<KhataScreen>
       for (final p in localPayments) {
         final oid = (p['order_id'] ?? '').toString();
         final order = localOrderById[oid];
+        final localTag = order?['tag_no'];
         final dateVal = p['date'];
         final dateIso = dateVal is int
             ? DateTime.fromMillisecondsSinceEpoch(dateVal).toIso8601String()
@@ -356,9 +372,11 @@ class _KhataScreenState extends State<KhataScreen>
         localHistory.add({
           'id': (p['id'] ?? '').toString(),
           'order_id': oid,
-          'order_tag': oid.length >= 6
-              ? '#${oid.substring(0, 6).toUpperCase()}'
-              : '',
+          'order_tag': localTag != null
+              ? '#$localTag'
+              : (oid.length >= 6
+                  ? '#${oid.substring(0, 6).toUpperCase()}'
+                  : ''),
           'customer_name':
               (order?['customer_name'] ?? 'Customer').toString(),
           'amount': (p['amount'] as num?)?.toDouble() ?? 0.0,

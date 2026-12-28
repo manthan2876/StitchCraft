@@ -1194,6 +1194,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No jobs assigned currently'**
   String get no_assigned_jobs;
+
+  /// No description provided for @client_settings.
+  ///
+  /// In en, this message translates to:
+  /// **'Client Settings'**
+  String get client_settings;
+
+  /// No description provided for @existing_client.
+  ///
+  /// In en, this message translates to:
+  /// **'Existing Client'**
+  String get existing_client;
+
+  /// No description provided for @new_profile.
+  ///
+  /// In en, this message translates to:
+  /// **'New Profile'**
+  String get new_profile;
+
+  /// No description provided for @garments_in_order.
+  ///
+  /// In en, this message translates to:
+  /// **'Garments in Order'**
+  String get garments_in_order;
+
+  /// No description provided for @delivery_and_payment.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivery & Payment'**
+  String get delivery_and_payment;
+
+  /// No description provided for @remaining_dues.
+  ///
+  /// In en, this message translates to:
+  /// **'REMAINING DUES'**
+  String get remaining_dues;
+
+  /// No description provided for @create_order_lock_ledger.
+  ///
+  /// In en, this message translates to:
+  /// **'Create Order & Lock to Ledger'**
+  String get create_order_lock_ledger;
+
+  /// No description provided for @order_placed.
+  ///
+  /// In en, this message translates to:
+  /// **'Order Placed!'**
+  String get order_placed;
+
+  /// No description provided for @saved_offline.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved Offline!'**
+  String get saved_offline;
+
+  /// No description provided for @send_whatsapp_confirmation.
+  ///
+  /// In en, this message translates to:
+  /// **'Send WhatsApp Confirmation'**
+  String get send_whatsapp_confirmation;
+
+  /// No description provided for @start_stitching.
+  ///
+  /// In en, this message translates to:
+  /// **'Start Stitching'**
+  String get start_stitching;
+
+  /// No description provided for @deliver.
+  ///
+  /// In en, this message translates to:
+  /// **'Deliver'**
+  String get deliver;
 }
 
 class _AppLocalizationsDelegate

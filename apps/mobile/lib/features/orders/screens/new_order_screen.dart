@@ -10,12 +10,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/core/repositories/customer_repository.dart';
 import 'package:stitchcraft/core/repositories/order_repository.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/services/notification_service.dart';
+import 'package:stitchcraft/core/services/whatsapp_service.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
@@ -954,6 +956,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
       bool synced = false;
       String? primaryGarmentId;
       String? uploadedPath;
+      String? confirmedTag;
 
       try {
         final token = await _authService.getToken();
@@ -1039,7 +1042,24 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             if (remoteId != null && remoteId != localOrderId) {
               await _localDb.updateRecordId('orders', localOrderId, remoteId);
             }
-            await _localDb.updateSyncStatus('orders', effectiveId, 0);
+            final remoteTagNo = orderObj?['tag_no'] ?? orderObj?['tagNo'];
+            if (remoteTagNo != null) {
+              confirmedTag = '#$remoteTagNo';
+              await _localDb.updateRecord(
+                'orders',
+                effectiveId,
+                {
+                  'tag_no': remoteTagNo is int
+                      ? remoteTagNo
+                      : int.tryParse(remoteTagNo.toString()),
+                  'sync_status': 0,
+                  'updated_at': DateTime.now().millisecondsSinceEpoch,
+                },
+                fromRepository: true,
+              );
+            } else {
+              await _localDb.updateSyncStatus('orders', effectiveId, 0);
+            }
 
             if (uploadedPath != null && primaryGarmentId != null) {
               try {
@@ -1091,16 +1111,92 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         );
       }
 
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            synced
-                ? 'Order placed and synced successfully!'
-                : 'Offline: Order saved locally and will sync automatically.',
+      if (mounted) {
+        await showModalBottomSheet<void>(
+          context: context,
+          isDismissible: false,
+          enableDrag: false,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
           ),
-          backgroundColor: synced ? AppTheme.trustGreen : AppTheme.warmAmber,
-        ),
-      );
+          builder: (sheetCtx) {
+            final theme = Theme.of(sheetCtx);
+            final due = (total - advance).clamp(0.0, double.infinity);
+            final tagLabel = confirmedTag ?? 'Pending sync';
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      synced ? Icons.check_circle : Icons.cloud_upload_outlined,
+                      size: 52,
+                      color: synced ? AppTheme.trustGreen : AppTheme.warmAmber,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      synced
+                          ? context.loc.order_placed
+                          : context.loc.saved_offline,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '$customerName • $tagLabel\n'
+                      'Total: ${CurrencyUtils.formatINR(total, showDecimals: false)}'
+                      '${due > 0 ? ' • Due: ${CurrencyUtils.formatINR(due, showDecimals: false)}' : ' • Paid'}',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    if (customerPhone.trim().isNotEmpty) ...[
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.chat_outlined),
+                          label: Text(context.loc.send_whatsapp_confirmation),
+                          onPressed: () {
+                            WhatsAppService().sendOrderUpdate(
+                              customerPhone,
+                              tagLabel,
+                              'Confirmed',
+                              customerName: customerName,
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(sheetCtx),
+                        child: const Text('Done'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              synced
+                  ? 'Order placed and synced successfully!'
+                  : 'Offline: Order saved locally and will sync automatically.',
+            ),
+            backgroundColor: synced ? AppTheme.trustGreen : AppTheme.warmAmber,
+          ),
+        );
+      }
       nav.popUntil(ModalRoute.withName('/home'));
     } catch (e) {
       developer.log('Create order failed: $e', name: 'NewOrderScreen');
@@ -1135,7 +1231,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Client Settings',
+                          context.loc.client_settings,
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
@@ -1152,7 +1248,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                           children: [
                             Expanded(
                               child: _ModeTab(
-                                label: 'Existing Client',
+                                label: context.loc.existing_client,
                                 selected: _custMode == 'select',
                                 onTap: () =>
                                     setState(() => _custMode = 'select'),
@@ -1161,7 +1257,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: _ModeTab(
-                                label: 'New Profile',
+                                label: context.loc.new_profile,
                                 selected: _custMode == 'new',
                                 onTap: () => setState(() => _custMode = 'new'),
                               ),
@@ -1271,7 +1367,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              'Garments in Order',
+                              context.loc.garments_in_order,
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.bold,
                               ),
@@ -1279,7 +1375,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                             TextButton.icon(
                               onPressed: _addItem,
                               icon: const Icon(Icons.add, size: 18),
-                              label: const Text('Add Garment'),
+                              label: Text(context.loc.add_garment),
                             ),
                           ],
                         ),
@@ -1489,12 +1585,32 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Delivery & Payment',
+                          context.loc.delivery_and_payment,
                           style: theme.textTheme.titleMedium?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          children: [3, 7, 14].map((days) {
+                            final candidate = DateTime.now().add(
+                              Duration(days: days),
+                            );
+                            final isSelected =
+                                _deliveryDate.year == candidate.year &&
+                                _deliveryDate.month == candidate.month &&
+                                _deliveryDate.day == candidate.day;
+                            return ChoiceChip(
+                              label: Text('+$days days'),
+                              selected: isSelected,
+                              onSelected: (_) {
+                                setState(() => _deliveryDate = candidate);
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 10),
                         InkWell(
                           onTap: _selectDeliveryDate,
                           borderRadius: BorderRadius.circular(AppRadii.control),
@@ -1591,9 +1707,9 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
-                                'REMAINING DUES',
-                                style: TextStyle(
+                              Text(
+                                context.loc.remaining_dues,
+                                style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.bold,
                                 ),
@@ -1849,7 +1965,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                       label: Text(
                         _isSubmitting
                             ? 'Saving...'
-                            : 'Create Order & Lock to Ledger',
+                            : context.loc.create_order_lock_ledger,
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 15,

@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
+import 'package:stitchcraft/core/repositories/order_repository.dart';
+import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
@@ -35,12 +38,63 @@ class _OrderListScreenState extends State<OrderListScreen> {
   bool _isLoading = false;
   String _searchQuery = '';
   String _selectedStatusTab = 'All';
+  StreamSubscription<void>? _orderSub;
 
   @override
   void initState() {
     super.initState();
     _selectedStatusTab = _getInitialStatusTab(widget.statusFilter);
     _loadOrders();
+    _orderSub = DatabaseService.orderSignal.stream.listen((_) {
+      if (mounted) _loadOrders();
+    });
+  }
+
+  @override
+  void dispose() {
+    _orderSub?.cancel();
+    super.dispose();
+  }
+
+  (String nextStatus, String label)? _nextStatusAction(String rawStatus) {
+    final s = rawStatus.toLowerCase();
+    if (s == 'pending' || s == 'incoming' || s == 'new') {
+      return ('Stitching', context.loc.start_stitching);
+    }
+    if (s == 'stitching' || s == 'cutting' || s == 'in progress' || s == 'in_progress') {
+      return ('Ready', context.loc.mark_ready);
+    }
+    if (s == 'ready') {
+      return ('Delivered', context.loc.deliver);
+    }
+    return null;
+  }
+
+  Future<void> _advanceOrderStatus(
+    Map<String, dynamic> order,
+    String nextStatus,
+  ) async {
+    final orderId = (order['id'] ?? '').toString();
+    if (orderId.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await OrderRepository().updateOrderStatus(orderId, nextStatus);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Order moved to $nextStatus'),
+          backgroundColor: AppTheme.trustGreen,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      _loadOrders();
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not update status: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
+      );
+    }
   }
 
   static const List<String> _allStatusTabs = [
@@ -203,6 +257,10 @@ class _OrderListScreenState extends State<OrderListScreen> {
                 'advance_amount': paidAmount,
                 'description': (primaryGarment?['notes'] ?? remoteRecord['notes'] ?? '').toString(),
                 'item_types': garmentSummary,
+                if (resolvedTag != null)
+                  'tag_no': resolvedTag is int
+                      ? resolvedTag
+                      : int.tryParse(resolvedTag.toString()),
                 'sync_status': 0,
                 'updated_at': DateTime.now().millisecondsSinceEpoch,
               };
@@ -785,6 +843,30 @@ class _OrderListScreenState extends State<OrderListScreen> {
                                 if (isPendingSync) ...[
                                   const SizedBox(height: 8),
                                   const PendingChip(compact: true),
+                                ],
+                                if (_nextStatusAction(status) case final action?) ...[
+                                  const SizedBox(height: 10),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 4,
+                                        ),
+                                      ),
+                                      onPressed: () => _advanceOrderStatus(
+                                        order,
+                                        action.$1,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.arrow_forward_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text(action.$2),
+                                    ),
+                                  ),
                                 ],
                               ],
                             ),

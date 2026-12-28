@@ -1063,6 +1063,12 @@ class SyncService {
                 (remoteRecord['delegatedCost'] as num?)?.toDouble() ??
                 (remoteRecord['delegated_cost'] as num?)?.toDouble() ??
                 0.0;
+            final rawTagNo = remoteRecord['tag_no'] ?? remoteRecord['tagNo'];
+            if (rawTagNo != null) {
+              sqliteRecord['tag_no'] = rawTagNo is int
+                  ? rawTagNo
+                  : int.tryParse(rawTagNo.toString());
+            }
             sqliteRecord['shop_id'] =
                 remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
             sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;

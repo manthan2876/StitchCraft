@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
+import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
@@ -27,6 +29,7 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   List<Map<String, dynamic>> _customers = [];
   bool _isLoading = false;
   String _searchQuery = '';
+  StreamSubscription<void>? _customerSub;
 
   List<Map<String, dynamic>> get _displayCustomers {
     if (_searchQuery.trim().isEmpty) return _customers;
@@ -42,6 +45,15 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   void initState() {
     super.initState();
     _loadCustomers();
+    _customerSub = DatabaseService.customerSignal.stream.listen((_) {
+      if (mounted) _loadCustomers();
+    });
+  }
+
+  @override
+  void dispose() {
+    _customerSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadCustomers() async {

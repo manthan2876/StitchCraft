@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/services/profile_service.dart';
 
@@ -42,13 +44,44 @@ class _CustomAppBarState extends State<CustomAppBar> {
   final _profileService = ProfileService();
   bool _isSyncing = false;
   int _pendingSyncCount = 0;
+  bool _hasSyncError = false;
   String? _avatarUrl;
   String _initials = 'MR';
+  StreamSubscription<void>? _orderSub;
+  StreamSubscription<void>? _customerSub;
+  StreamSubscription<void>? _expenseSub;
 
   @override
   void initState() {
     super.initState();
     _loadAppBarData();
+    _orderSub = DatabaseService.orderSignal.stream.listen((_) {
+      if (mounted) _refreshSyncBadge();
+    });
+    _customerSub = DatabaseService.customerSignal.stream.listen((_) {
+      if (mounted) _refreshSyncBadge();
+    });
+    _expenseSub = DatabaseService.expenseSignal.stream.listen((_) {
+      if (mounted) _refreshSyncBadge();
+    });
+  }
+
+  @override
+  void dispose() {
+    _orderSub?.cancel();
+    _customerSub?.cancel();
+    _expenseSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshSyncBadge() async {
+    try {
+      final status = await _syncService.getSyncStatus();
+      if (!mounted) return;
+      setState(() {
+        _pendingSyncCount = (status['pendingCount'] as num?)?.toInt() ?? 0;
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadAppBarData() async {
@@ -92,10 +125,19 @@ class _CustomAppBarState extends State<CustomAppBar> {
     }
   }
 
-  Future<void> _triggerSync() async {
+  Future<void> _handleSyncPillTap() async {
+    final currentRoute = ModalRoute.of(context)?.settings.name;
+    if (currentRoute != '/sync_status') {
+      await Navigator.pushNamed(context, '/sync_status');
+      _refreshSyncBadge();
+      return;
+    }
+
+    if (_isSyncing) return;
     setState(() => _isSyncing = true);
     try {
       await _syncService.syncAll();
+      _hasSyncError = false;
       await _loadAppBarData();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -106,6 +148,7 @@ class _CustomAppBarState extends State<CustomAppBar> {
         );
       }
     } catch (e) {
+      _hasSyncError = true;
       if (mounted) {
         final errorText = e
             .toString()
@@ -157,25 +200,72 @@ class _CustomAppBarState extends State<CustomAppBar> {
               : null),
       actions: [
         if (widget.actions != null) ...widget.actions!,
-        IconButton(
-          icon: _isSyncing
-              ? SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    color: colorScheme.primary,
-                    strokeWidth: 2,
-                  ),
-                )
-              : Badge(
-                  label: Text('$_pendingSyncCount'),
-                  isLabelVisible: _pendingSyncCount > 0,
-                  child: const Icon(Icons.sync),
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: _isSyncing ? null : _handleSyncPillTap,
+            child: Tooltip(
+              message: _hasSyncError
+                  ? 'Sync issue — tap to view details'
+                  : (_pendingSyncCount > 0
+                      ? '$_pendingSyncCount pending — tap for Sync Status'
+                      : 'All synced — tap for Sync Status'),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
                 ),
-          tooltip: _pendingSyncCount > 0
-              ? '$_pendingSyncCount changes waiting to sync'
-              : 'Sync data',
-          onPressed: _isSyncing ? null : _triggerSync,
+                decoration: BoxDecoration(
+                  color: _hasSyncError
+                      ? AppTheme.alertRed.withValues(alpha: 0.14)
+                      : (_pendingSyncCount > 0
+                          ? AppTheme.warmAmber.withValues(alpha: 0.16)
+                          : AppTheme.trustGreen.withValues(alpha: 0.12)),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_isSyncing)
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          color: colorScheme.primary,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    else
+                      Icon(
+                        _hasSyncError
+                            ? Icons.cloud_off
+                            : (_pendingSyncCount > 0
+                                ? Icons.cloud_upload_outlined
+                                : Icons.cloud_done_outlined),
+                        size: 16,
+                        color: _hasSyncError
+                            ? AppTheme.alertRed
+                            : (_pendingSyncCount > 0
+                                ? AppTheme.warmAmber
+                                : AppTheme.trustGreen),
+                      ),
+                    if (_pendingSyncCount > 0) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '$_pendingSyncCount',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.warmAmber,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
         Semantics(
           label: 'Open profile',

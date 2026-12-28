@@ -32,15 +32,13 @@ class _MoreHubScreenState extends State<MoreHubScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isOwnerOrManager = _role == 'OWNER' || _role == 'MANAGER';
-    final isStaff = _role == 'STAFF';
     final sections = [
       (
         'Money & delivery',
         [
+          (context.loc.customers, Icons.people_outline, '/customers'),
           if (isOwnerOrManager)
             ('Invoices', Icons.receipt_long_outlined, '/invoices'),
-          if (isOwnerOrManager || isStaff)
-            ('Payments', Icons.payments_outlined, '/payments'),
           ('Deliveries', Icons.local_shipping_outlined, '/deliveries'),
         ],
       ),

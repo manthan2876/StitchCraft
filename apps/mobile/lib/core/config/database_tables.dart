@@ -94,6 +94,7 @@ const List<String> createTableStatements = [
     origin_phone TEXT,
     delegated_notes TEXT,
     delegated_cost REAL DEFAULT 0.0,
+    tag_no INTEGER,
     shop_id TEXT,
     version INTEGER DEFAULT 1,
     sync_status INTEGER DEFAULT 1,

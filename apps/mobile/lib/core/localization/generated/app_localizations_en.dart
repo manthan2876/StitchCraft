@@ -564,4 +564,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get no_assigned_jobs => 'No jobs assigned currently';
+
+  @override
+  String get client_settings => 'Client Settings';
+
+  @override
+  String get existing_client => 'Existing Client';
+
+  @override
+  String get new_profile => 'New Profile';
+
+  @override
+  String get garments_in_order => 'Garments in Order';
+
+  @override
+  String get delivery_and_payment => 'Delivery & Payment';
+
+  @override
+  String get remaining_dues => 'REMAINING DUES';
+
+  @override
+  String get create_order_lock_ledger => 'Create Order & Lock to Ledger';
+
+  @override
+  String get order_placed => 'Order Placed!';
+
+  @override
+  String get saved_offline => 'Saved Offline!';
+
+  @override
+  String get send_whatsapp_confirmation => 'Send WhatsApp Confirmation';
+
+  @override
+  String get start_stitching => 'Start Stitching';
+
+  @override
+  String get deliver => 'Deliver';
 }

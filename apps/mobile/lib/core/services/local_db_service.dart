@@ -340,6 +340,7 @@ class LocalDatabaseService {
         'delegated_cost',
         'REAL DEFAULT 0.0',
       );
+      await _ensureColumnExists(db, 'orders', 'tag_no', 'INTEGER');
       await _ensureColumnExists(db, 'orders', 'fabric_photo_url', 'TEXT');
       await _ensureColumnExists(
         db,

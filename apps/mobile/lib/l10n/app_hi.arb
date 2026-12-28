@@ -182,5 +182,18 @@
   "my_jobs": "मेरे काम",
   "assigned_to_me": "मुझे सौंपे गए",
   "mark_ready": "तैयार चिह्नित करें",
-  "no_assigned_jobs": "वर्तमान में कोई काम नहीं सौंपा गया है"
+  "no_assigned_jobs": "वर्तमान में कोई काम नहीं सौंपा गया है",
+  "client_settings": "ग्राहक सेटिंग्स",
+  "existing_client": "मौजूदा ग्राहक",
+  "new_profile": "नई प्रोफ़ाइल",
+  "garments_in_order": "ऑर्डर में कपड़े",
+  "add_garment": "कपड़ा जोड़ें",
+  "delivery_and_payment": "डिलीवरी और भुगतान",
+  "remaining_dues": "बकाया राशि",
+  "create_order_lock_ledger": "ऑर्डर बनाएं और खाते में जोड़ें",
+  "order_placed": "ऑर्डर दर्ज हो गया!",
+  "saved_offline": "ऑफ़लाइन सहेजा गया!",
+  "send_whatsapp_confirmation": "WhatsApp पुष्टि भेजें",
+  "start_stitching": "सिलाई शुरू करें",
+  "deliver": "डिलीवर करें"
 }
