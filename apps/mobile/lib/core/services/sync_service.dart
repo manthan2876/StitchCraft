@@ -220,7 +220,133 @@ class SyncService {
       await _localDb.markMutationProcessing(mutationId);
 
       try {
-        if (action == 'payment') {
+        if (action == 'upload_photo') {
+          final localPath = (payload['localPath'] ?? '').toString();
+          final bucketName =
+              (payload['bucketName'] ?? 'maap-images').toString();
+          final fileName = (payload['fileName'] ?? 'photo.jpg').toString();
+          final garmentId = (payload['garmentId'] ?? '').toString();
+          final kind = (payload['kind'] ?? 'sample').toString();
+          final file = File(localPath);
+          if (localPath.isEmpty || !await file.exists()) {
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Local photo file not found',
+              terminal: true,
+            );
+            continue;
+          }
+          final bytes = await file.readAsBytes();
+          if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Photo size invalid (${bytes.length} bytes)',
+              terminal: true,
+            );
+            continue;
+          }
+
+          final urlRes = await http
+              .post(
+                Uri.parse('$baseUrl/uploads'),
+                headers: headers,
+                body: json.encode({
+                  'bucketName': bucketName,
+                  'fileName': fileName,
+                  'mimeType': 'image/jpeg',
+                  'fileSize': bytes.length,
+                  'entityType': 'orders',
+                }),
+              )
+              .timeout(const Duration(seconds: 20));
+
+          if (urlRes.statusCode != 200 && urlRes.statusCode != 201) {
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Upload URL failed: ${urlRes.statusCode}',
+              terminal: urlRes.statusCode >= 400 && urlRes.statusCode < 500,
+            );
+            continue;
+          }
+
+          final urlData = json.decode(urlRes.body) as Map<String, dynamic>;
+          final signedUrl = urlData['signedUrl'] as String?;
+          final storagePath =
+              (urlData['path'] ?? urlData['storagePath'] ?? fileName)
+                  .toString();
+          if (signedUrl == null || signedUrl.isEmpty) {
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Missing signedUrl in upload response',
+            );
+            continue;
+          }
+
+          final putRes = await http
+              .put(
+                Uri.parse(signedUrl),
+                headers: {'Content-Type': 'image/jpeg'},
+                body: bytes,
+              )
+              .timeout(const Duration(seconds: 30));
+
+          if (putRes.statusCode != 200 && putRes.statusCode != 201) {
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Storage upload failed: ${putRes.statusCode}',
+            );
+            continue;
+          }
+
+          if (garmentId.isNotEmpty) {
+            await http
+                .post(
+                  Uri.parse('$baseUrl/garments/$garmentId/photos'),
+                  headers: headers,
+                  body: json.encode({'path': storagePath, 'kind': kind}),
+                )
+                .timeout(const Duration(seconds: 15));
+          }
+
+          await _localDb.markMutationSuccess(mutationId);
+          try {
+            if (localPath.contains('offline_photos')) {
+              await file.delete();
+            }
+          } catch (_) {}
+          continue;
+        } else if (table == 'shop' && action == 'update') {
+          final res = await http
+              .patch(
+                Uri.parse('$baseUrl/me'),
+                headers: headers,
+                body: json.encode({
+                  if (payload['name'] != null) 'name': payload['name'],
+                  if (payload['phone'] != null) 'phone': payload['phone'],
+                  if (payload['address'] != null) 'address': payload['address'],
+                  if (payload['upiId'] != null) 'upiId': payload['upiId'],
+                  if (payload['dailyCapacity'] != null)
+                    'dailyCapacity': payload['dailyCapacity'],
+                }),
+              )
+              .timeout(const Duration(seconds: 15));
+
+          if (res.statusCode == 200) {
+            await _localDb.markMutationSuccess(mutationId);
+          } else if (res.statusCode >= 400 && res.statusCode < 500) {
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Shop update rejected: ${res.body}',
+              terminal: true,
+            );
+          } else {
+            await _localDb.markMutationFailure(
+              mutationId,
+              'Server error: ${res.statusCode}',
+            );
+          }
+          continue;
+        } else if (action == 'payment') {
           final res = await http
               .post(
                 Uri.parse('$baseUrl/orders/$recordId/payments'),
@@ -719,9 +845,22 @@ class SyncService {
     }
 
     // 2. PULL remote changes from Server
-    String getEndpoint = table;
-    if (table == 'expenses') {
-      getEndpoint = 'ledger/expenses';
+    // Only pull tables that have a /v1 list endpoint.
+    // inventory/expenses/inventory_movements do not exist in stitchcraft_v2 schema
+    // and remain local-only on mobile.
+    const pullEndpointMap = {
+      'customers': 'customers',
+      'measurements': 'measurements',
+      'orders': 'orders',
+      'order_payments': 'payments',
+    };
+    final String? getEndpoint = pullEndpointMap[table];
+    if (getEndpoint == null) {
+      developer.log(
+        'Pull skipped for $table: no /v1 list endpoint available.',
+        name: 'SyncService',
+      );
+      return;
     }
 
     try {
@@ -744,6 +883,14 @@ class SyncService {
         throw StateError('Session expired. Please sign in again.');
       }
 
+      if (response.statusCode == 404) {
+        developer.log(
+          'Pull endpoint /$getEndpoint not found (404); skipping $table.',
+          name: 'SyncService',
+        );
+        return;
+      }
+
       if (response.statusCode == 200) {
         final dynamic decoded = json.decode(response.body);
         final List<dynamic> remoteData;
@@ -751,6 +898,15 @@ class SyncService {
           remoteData = decoded;
         } else if (decoded is Map && decoded['data'] is List) {
           remoteData = decoded['data'] as List;
+        } else if (decoded is Map && decoded['data'] is Map) {
+          final dataMap = decoded['data'] as Map;
+          if (dataMap[getEndpoint] is List) {
+            remoteData = dataMap[getEndpoint] as List;
+          } else if (dataMap[table] is List) {
+            remoteData = dataMap[table] as List;
+          } else {
+            remoteData = [];
+          }
         } else if (decoded is Map && decoded[table] is List) {
           remoteData = decoded[table] as List;
         } else {
@@ -809,13 +965,19 @@ class SyncService {
           } else if (table == 'orders') {
             sqliteRecord['customer_id'] = remoteRecord['customer'] is Map
                 ? (remoteRecord['customer']['_id'] ?? '')
-                : (remoteRecord['customer'] ?? '');
+                : (remoteRecord['customer_id'] ??
+                      remoteRecord['customer'] ??
+                      '');
             sqliteRecord['customer_name'] =
-                remoteRecord['customerName'] ?? 'Walk-in Customer';
+                remoteRecord['customerName'] ??
+                remoteRecord['customer_name'] ??
+                'Walk-in Customer';
 
             final dynamic rawDate =
                 remoteRecord['date'] ??
+                remoteRecord['ordered_on'] ??
                 remoteRecord['createdAt'] ??
+                remoteRecord['created_at'] ??
                 remoteRecord['order_date'] ??
                 (remoteRecord['payment'] is Map
                     ? remoteRecord['payment']['createdAt']
@@ -839,7 +1001,10 @@ class SyncService {
 
             sqliteRecord['status'] = remoteRecord['status'] ?? 'Incoming';
             sqliteRecord['total_amount'] =
-                (remoteRecord['price'] as num?)?.toDouble() ?? 0.0;
+                (remoteRecord['price'] as num?)?.toDouble() ??
+                (remoteRecord['total_paise'] is num
+                    ? (remoteRecord['total_paise'] as num).toDouble() / 100.0
+                    : 0.0);
 
             final bool isPartnerJob =
                 remoteRecord['isPartnerJob'] == true ||
@@ -928,6 +1093,73 @@ class SyncService {
                 (remoteRecord['costPerUnit'] as num?)?.toDouble() ?? 0.0;
             sqliteRecord['low_stock_threshold'] =
                 (remoteRecord['minQuantity'] as num?)?.toDouble() ?? 5.0;
+            sqliteRecord['shop_id'] =
+                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
+            sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
+          } else if (table == 'order_payments') {
+            final orderId =
+                (remoteRecord['order_id'] ?? remoteRecord['orderId'] ?? '')
+                    .toString();
+            if (orderId.isEmpty) continue;
+            final localOrder = await _localDb.getRecordById('orders', orderId);
+            if (localOrder == null) continue;
+
+            sqliteRecord['order_id'] = orderId;
+            sqliteRecord['amount'] =
+                (remoteRecord['amount'] as num?)?.toDouble() ??
+                (remoteRecord['amount_paise'] is num
+                    ? (remoteRecord['amount_paise'] as num).toDouble() / 100.0
+                    : 0.0);
+            sqliteRecord['payment_method'] =
+                remoteRecord['method'] ?? remoteRecord['payment_method'] ?? 'Cash';
+            final rawDate =
+                remoteRecord['paid_at'] ??
+                remoteRecord['date'] ??
+                remoteRecord['created_at'];
+            sqliteRecord['date'] = rawDate is int
+                ? rawDate
+                : (rawDate != null
+                      ? (DateTime.tryParse(
+                              rawDate.toString(),
+                            )?.millisecondsSinceEpoch ??
+                            DateTime.now().millisecondsSinceEpoch)
+                      : DateTime.now().millisecondsSinceEpoch);
+            sqliteRecord['shop_id'] =
+                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
+            sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
+          } else if (table == 'measurements') {
+            final customerId =
+                (remoteRecord['customer_id'] ??
+                        remoteRecord['customerId'] ??
+                        '')
+                    .toString();
+            if (customerId.isEmpty) continue;
+            // Local measurements table does not have a `version` column
+            sqliteRecord.remove('version');
+            final garmentType =
+                (remoteRecord['garment_type'] ??
+                        remoteRecord['garmentType'] ??
+                        'profile')
+                    .toString();
+            final values = remoteRecord['values'];
+            sqliteRecord['customer_id'] = customerId;
+            sqliteRecord['item_type'] = garmentType;
+            sqliteRecord['garment_type'] = garmentType;
+            sqliteRecord['measurements_json'] = values is String
+                ? values
+                : json.encode(values ?? {});
+            final rawDate =
+                remoteRecord['taken_on'] ??
+                remoteRecord['updated_at'] ??
+                remoteRecord['created_at'];
+            sqliteRecord['measurement_date'] = rawDate is int
+                ? rawDate
+                : (rawDate != null
+                      ? (DateTime.tryParse(
+                              rawDate.toString(),
+                            )?.millisecondsSinceEpoch ??
+                            DateTime.now().millisecondsSinceEpoch)
+                      : DateTime.now().millisecondsSinceEpoch);
             sqliteRecord['shop_id'] =
                 remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
             sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;

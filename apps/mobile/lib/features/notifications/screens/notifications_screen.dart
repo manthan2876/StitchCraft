@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
@@ -29,23 +29,47 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Future<void> _fetchNotifications() async {
     setState(() => _isLoading = true);
+    final prefs = await SharedPreferences.getInstance();
+
+    // Load cached notifications immediately for offline-first display
+    final cachedStr = prefs.getString('cached_notifications');
+    if (cachedStr != null && cachedStr.isNotEmpty) {
+      try {
+        final cached = json.decode(cachedStr);
+        if (cached is List && mounted) {
+          setState(() => _notifications = cached);
+        }
+      } catch (_) {}
+    }
+
     try {
       final token = await _authService.getToken();
-      final response = await http.get(
-        Uri.parse('${AuthService.baseUrl}/notifications'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse('${AuthService.baseUrl}/notifications'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
-        final list = json.decode(response.body) as List;
-        setState(() {
-          _notifications = list;
-        });
+        final rawDecoded = json.decode(response.body);
+        final list = rawDecoded is List
+            ? rawDecoded
+            : (rawDecoded is Map && rawDecoded['data'] is Map && rawDecoded['data']['notifications'] is List
+                ? rawDecoded['data']['notifications'] as List
+                : (rawDecoded is Map && rawDecoded['notifications'] is List
+                    ? rawDecoded['notifications'] as List
+                    : const []));
+        if (mounted) {
+          setState(() {
+            _notifications = list;
+          });
+        }
+        await prefs.setString('cached_notifications', json.encode(list));
 
-        final prefs = await SharedPreferences.getInstance();
         final alertedIds =
             prefs.getStringList('alerted_notification_ids') ?? [];
         final List<String> newAlertedIds = List.from(alertedIds);
@@ -73,25 +97,39 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         }
       }
     } catch (e) {
-      debugPrint("Error fetching notifications: $e");
+      debugPrint("Notifications fetch offline fallback: $e");
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _markAllAsRead() async {
+    // Optimistically mark read locally for instant offline UX
+    final updatedList = _notifications.map((n) {
+      if (n is Map) {
+        return {...Map<String, dynamic>.from(n), 'read': true};
+      }
+      return n;
+    }).toList();
+    setState(() => _notifications = updatedList);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('cached_notifications', json.encode(updatedList));
+    } catch (_) {}
+
     try {
       final token = await _authService.getToken();
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/notifications/mark-read'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
+      final response = await http
+          .put(
+            Uri.parse('${AuthService.baseUrl}/notifications/mark-read'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
-        _fetchNotifications();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -102,26 +140,36 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         }
       }
     } catch (e) {
-      debugPrint("Error marking all notifications as read: $e");
+      debugPrint("Error marking all notifications as read (saved locally): $e");
     }
   }
 
   Future<void> _markAsRead(String notificationId) async {
+    final updatedList = _notifications.map((n) {
+      if (n is Map && (n['_id'] == notificationId || n['id'] == notificationId)) {
+        return {...Map<String, dynamic>.from(n), 'read': true};
+      }
+      return n;
+    }).toList();
+    setState(() => _notifications = updatedList);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('cached_notifications', json.encode(updatedList));
+    } catch (_) {}
+
     try {
       final token = await _authService.getToken();
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/notifications/$notificationId/read'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-
-      if (response.statusCode == 200) {
-        _fetchNotifications();
-      }
+      await http
+          .put(
+            Uri.parse('${AuthService.baseUrl}/notifications/$notificationId/read'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 8));
     } catch (e) {
-      debugPrint("Error marking notification as read: $e");
+      debugPrint("Error marking notification as read (saved locally): $e");
     }
   }
 

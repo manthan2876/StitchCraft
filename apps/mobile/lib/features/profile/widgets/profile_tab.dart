@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 
 class ProfileTab extends StatelessWidget {

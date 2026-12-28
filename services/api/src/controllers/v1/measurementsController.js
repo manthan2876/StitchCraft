@@ -2,6 +2,33 @@ import { getClient, getShop } from './_common.js';
 
 const normalizeText = (value) => String(value ?? '').trim();
 
+export const listMeasurements = async (req, res) => {
+  const client = getClient(req);
+  const shop = await getShop(client);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+
+  let query = client
+    .from('measurements')
+    .select('*')
+    .eq('shop_id', shop.id)
+    .is('deleted_at', null)
+    .order('updated_at', { ascending: false })
+    .range(offset, offset + limit - 1);
+
+  if (req.query.customerId) {
+    query = query.eq('customer_id', String(req.query.customerId));
+  }
+  if (req.query.garmentType) {
+    query = query.eq('garment_type', normalizeText(req.query.garmentType).toLowerCase());
+  }
+
+  const { data, error } = await query;
+  if (error) throw error;
+
+  return res.json({ data: { measurements: data || [] }, requestId: req.requestId });
+};
+
 export const listCustomerMeasurements = async (req, res) => {
   const client = getClient(req);
   const shop = await getShop(client);
@@ -163,6 +190,7 @@ export const deleteMeasurement = async (req, res) => {
 };
 
 export default {
+  listMeasurements,
   listCustomerMeasurements,
   createCustomerMeasurement,
   patchMeasurement,

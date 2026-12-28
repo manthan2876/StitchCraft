@@ -65,6 +65,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   share_plus: ^13.3.1
   flutter_contacts: ^2.6.0
+  material_ui: ^1.14.0
 
 dev_dependencies:
   flutter_test:

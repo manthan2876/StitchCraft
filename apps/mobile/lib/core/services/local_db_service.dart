@@ -644,7 +644,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'customers',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
       );
     }
@@ -795,7 +795,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'expenses',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
         orderBy: 'date DESC',
       );
@@ -818,7 +818,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'repair_jobs',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
         orderBy: 'created_date DESC',
       );
@@ -844,7 +844,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'gallery_items',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
         orderBy: 'updated_at DESC',
       );
@@ -860,7 +860,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'inventory',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
       );
     }
@@ -894,7 +894,7 @@ class LocalDatabaseService {
         return await db!.query(
           'order_payments',
           where:
-              'sync_status != 2 AND (shop_id IS NULL OR shop_id = "" OR shop_id = ?)',
+              'sync_status != 2 AND (shop_id IS NULL OR shop_id = \'\' OR shop_id = ?)',
           whereArgs: [shopId],
           orderBy: 'date DESC',
         );

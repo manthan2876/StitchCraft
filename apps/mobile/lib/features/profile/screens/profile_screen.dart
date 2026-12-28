@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -104,10 +104,12 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (!mounted) return;
       if (profile != null) {
         final prefs = await SharedPreferences.getInstance();
-        if (profile['name'] != null)
+        if (profile['name'] != null) {
           await prefs.setString('userName', profile['name']);
-        if (profile['role'] != null)
+        }
+        if (profile['role'] != null) {
           await prefs.setString('userRole', profile['role']);
+        }
         if (profile['avatar'] != null) {
           await prefs.setString('userAvatar', profile['avatar']);
         } else {
@@ -121,12 +123,15 @@ class _ProfileScreenState extends State<ProfileScreen>
             orElse: () => null,
           );
           if (activeShop != null) {
-            if (activeShop['shopName'] != null)
+            if (activeShop['shopName'] != null) {
               await prefs.setString('shopName', activeShop['shopName']);
-            if (activeShop['upiId'] != null)
+            }
+            if (activeShop['upiId'] != null) {
               await prefs.setString('shopUpi', activeShop['upiId']);
-            if (activeShop['gstin'] != null)
+            }
+            if (activeShop['gstin'] != null) {
               await prefs.setString('shopGstin', activeShop['gstin']);
+            }
           }
         }
 
@@ -774,12 +779,13 @@ content: Text(
                         shops: _shops,
                         activeShopId: _userProfile?['shopId'] as String?,
                         onSwitchShop: (shopId) async {
+                          final messenger = ScaffoldMessenger.of(context);
                           try {
                             await _profileService.switchShop(shopId);
                             await _loadProfile();
                           } catch (e) {
                             if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            messenger.showSnackBar(
                               SnackBar(
                                 content: Text('Could not switch shops: $e'),
                                 backgroundColor: AppTheme.alertRed,

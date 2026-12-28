@@ -8,7 +8,7 @@ import 'package:stitchcraft/core/config/app_env.dart';
 import 'package:stitchcraft/core/services/theme_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 double _contrastRatio(Color foreground, Color background) {

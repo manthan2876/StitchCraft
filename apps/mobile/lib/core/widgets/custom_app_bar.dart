@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/services/sync_service.dart';
@@ -19,7 +19,7 @@ class CustomAppBar extends StatefulWidget implements PreferredSizeWidget {
     super.key,
     required this.title,
     this.showDrawerButton = false,
-    this.showNotificationBell = true,
+    this.showNotificationBell = false,
     this.bottom,
     this.actions,
     this.automaticallyImplyLeading = true,
@@ -157,17 +157,6 @@ class _CustomAppBarState extends State<CustomAppBar> {
               : null),
       actions: [
         if (widget.actions != null) ...widget.actions!,
-        if (widget.showNotificationBell &&
-            ModalRoute.of(context)?.settings.name != '/notifications')
-          IconButton(
-            icon: const Icon(Icons.notifications_none_rounded),
-            tooltip: 'Notifications',
-            onPressed: () {
-              final currentRoute = ModalRoute.of(context)?.settings.name;
-              if (currentRoute == '/notifications') return;
-              Navigator.pushNamed(context, '/notifications');
-            },
-          ),
         IconButton(
           icon: _isSyncing
               ? SizedBox(

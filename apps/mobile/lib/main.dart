@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:stitchcraft/core/localization/generated/app_localizations.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
@@ -20,36 +20,26 @@ import 'package:stitchcraft/features/dashboard/screens/main_navigation_container
 import 'package:stitchcraft/features/dashboard/screens/more_hub_screen.dart';
 
 // Orders
-import 'package:stitchcraft/features/orders/screens/create_order/step1_garment.dart';
-import 'package:stitchcraft/features/orders/screens/create_order/step2_customer.dart';
-import 'package:stitchcraft/features/orders/screens/create_order/step3_measurements.dart';
-import 'package:stitchcraft/features/orders/screens/create_order/step4_material.dart';
-import 'package:stitchcraft/features/orders/screens/create_order/step5_details.dart';
+import 'package:stitchcraft/features/orders/screens/new_order_screen.dart';
 import 'package:stitchcraft/features/orders/screens/order_list_screen.dart';
 import 'package:stitchcraft/features/orders/screens/deliveries_screen.dart';
 
 import 'package:stitchcraft/core/services/notification_service.dart';
 
-// Modules
-import 'package:stitchcraft/features/repairs/screens/repair_dashboard.dart';
+// Modules (/v1 only)
 import 'package:stitchcraft/features/khata/screens/khata_screen.dart';
-import 'package:stitchcraft/features/shop/screens/inventory_screen.dart';
-import 'package:stitchcraft/features/shop/screens/karigars_screen.dart';
 import 'package:stitchcraft/features/profile/screens/profile_screen.dart';
-import 'package:stitchcraft/features/shop/screens/shop_hub_screen.dart';
-import 'package:stitchcraft/features/notifications/screens/notifications_screen.dart';
 import 'package:stitchcraft/features/orders/screens/customer_list_screen.dart';
 import 'package:stitchcraft/features/orders/screens/invoice_screen.dart';
 import 'package:stitchcraft/features/orders/screens/order_details_screen.dart';
 import 'package:stitchcraft/features/orders/screens/customer_details_screen.dart';
-import 'package:stitchcraft/features/shop/screens/inventory_details_screen.dart';
 import 'package:stitchcraft/features/orders/screens/invoice_details_screen.dart';
-import 'package:stitchcraft/features/shop/screens/karigar_details_screen.dart';
 import 'package:stitchcraft/features/shop/screens/shop_settings_screen.dart';
 import 'package:stitchcraft/features/profile/screens/sync_status_screen.dart';
-import 'package:stitchcraft/features/karigar/screens/my_jobs_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:stitchcraft/core/config/app_env.dart';
+import 'package:stitchcraft/core/services/auth_service.dart';
+import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/services/sync_worker.dart';
 import 'dart:developer' as developer;
 
@@ -112,8 +102,55 @@ void main() async {
   runApp(const StitchCraftApp());
 }
 
-class StitchCraftApp extends StatelessWidget {
+class StitchCraftApp extends StatefulWidget {
   const StitchCraftApp({super.key});
+
+  @override
+  State<StitchCraftApp> createState() => _StitchCraftAppState();
+}
+
+class _StitchCraftAppState extends State<StitchCraftApp>
+    with WidgetsBindingObserver {
+  bool _isBackgroundSyncRunning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _triggerForegroundSync();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _triggerForegroundSync();
+    }
+  }
+
+  Future<void> _triggerForegroundSync() async {
+    if (_isBackgroundSyncRunning) return;
+    _isBackgroundSyncRunning = true;
+    try {
+      final token = await AuthService().getToken();
+      if (token == null || token.isEmpty) return;
+      await SyncService().syncAll();
+    } catch (e) {
+      developer.log(
+        'Foreground sync skipped/deferred: $e',
+        name: 'OfflineFirst',
+      );
+    } finally {
+      _isBackgroundSyncRunning = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -147,37 +184,16 @@ class StitchCraftApp extends StatelessWidget {
                 '/home': (context) => const MainNavigationContainer(),
                 '/more': (context) => const MoreHubScreen(),
 
-                // Order Wizard
-                '/create_order': (context) =>
-                    const GarmentSelectionScreen(),
-                '/create_order_step1': (context) =>
-                    const GarmentSelectionScreen(),
-                '/create_order_customer': (context) =>
-                    const CustomerSelectionScreen(),
-                '/create_order_step2': (context) =>
-                    const CustomerSelectionScreen(),
-                '/create_order_step3': (context) =>
-                    const MeasurementInputScreen(),
-                '/create_order_step4': (context) =>
-                    const MaterialSelectionScreen(),
-                '/create_order_step5': (context) =>
-                    const OrderConfirmationScreen(),
+                // Unified Order Creation (matches web NewOrder.jsx)
+                '/create_order': (context) => const NewOrderScreen(),
 
-                // Modules
-                '/repairs': (context) => const RepairDashboard(),
+                // Modules (/v1 only)
                 '/khata': (context) => const KhataScreen(initialTabIndex: 0),
-                '/inventory': (context) => const InventoryScreen(),
-                '/karigars': (context) => const KarigarsScreen(),
                 '/profile': (context) => const ProfileScreen(),
-                '/shop_hub': (context) => const ShopHubScreen(),
-                '/notifications': (context) => const NotificationsScreen(),
                 '/customers': (context) => const CustomerListScreen(),
                 '/order_details': (context) => const OrderDetailsScreen(),
                 '/customer_details': (context) => const CustomerDetailsScreen(),
-                '/inventory_details': (context) =>
-                    const InventoryDetailsScreen(),
                 '/invoice_details': (context) => const InvoiceDetailsScreen(),
-                '/karigar_details': (context) => const KarigarDetailsScreen(),
                 '/orders_pending': (context) => const OrderListScreen(
                   title: 'Pending Orders',
                   statusFilter: 'pending',
@@ -187,7 +203,6 @@ class StitchCraftApp extends StatelessWidget {
                 '/payments': (context) => const KhataScreen(initialTabIndex: 1),
                 '/shop_settings': (context) => const ShopSettingsScreen(),
                 '/sync_status': (context) => const SyncStatusScreen(),
-                '/my_jobs': (context) => const MyJobsScreen(),
               },
             );
           },

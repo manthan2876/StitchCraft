@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:stitchcraft/core/config/app_env.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
+import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/repositories/order_repository.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
@@ -12,7 +13,6 @@ import 'package:stitchcraft/core/widgets/state_views.dart';
 import 'package:stitchcraft/core/widgets/record_payment_sheet.dart';
 import 'package:stitchcraft/core/services/notification_service.dart';
 import 'package:stitchcraft/core/services/whatsapp_service.dart';
-import 'package:stitchcraft/features/orders/widgets/outsource_order_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'dart:developer' as developer;
 import 'package:intl/intl.dart';
@@ -105,13 +105,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
-  // Status options matching backend Order stages
+  // Status options matching /v1 Order/Garment stages
   final List<String> _statuses = [
-    'Incoming',
-    'Measuring',
-    'Cutting',
+    'Pending',
     'Stitching',
-    'Checking',
     'Ready',
     'Delivered',
     'Cancelled',
@@ -159,13 +156,167 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
         },
-      );
+      ).timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200) {
-        setState(() {
-          _order = json.decode(response.body);
-        });
-        await _resolveUrls();
+        final decoded = json.decode(response.body);
+        final payload = decoded is Map<String, dynamic>
+            ? (decoded['data'] is Map<String, dynamic>
+                ? decoded['data'] as Map<String, dynamic>
+                : decoded)
+            : <String, dynamic>{};
+        if (payload['order'] is Map<String, dynamic>) {
+          final orderObj = Map<String, dynamic>.from(payload['order'] as Map);
+          final garments = (payload['garments'] is List)
+              ? (payload['garments'] as List)
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList()
+              : <Map<String, dynamic>>[];
+          final payments = (payload['payments'] is List)
+              ? (payload['payments'] as List)
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList()
+              : <Map<String, dynamic>>[];
+          final photos = (payload['photos'] is List)
+              ? (payload['photos'] as List)
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList()
+              : <Map<String, dynamic>>[];
+          final primary = garments.isNotEmpty ? garments.first : null;
+          final rawStatus = (primary?['status'] ?? orderObj['status'] ?? 'pending').toString();
+          final displayStatus = rawStatus.isNotEmpty
+              ? '${rawStatus[0].toUpperCase()}${rawStatus.substring(1).toLowerCase()}'
+              : 'Pending';
+          final totalPaise = (orderObj['total_paise'] as num?)?.toDouble() ?? 0.0;
+          final balancePaise = (payload['balancePaise'] as num?)?.toDouble() ?? totalPaise;
+          final paidPaise = (totalPaise - balancePaise).clamp(0.0, totalPaise);
+          final resolvedTag = orderObj['tag_no'] ?? orderObj['tagNo'] ?? primary?['tag_no'];
+          final orderIdStr = (orderObj['id'] ?? orderId).toString();
+          final primaryPhoto = photos.firstWhere(
+            (p) => (p['signedUrl'] ?? p['storage_path'] ?? '').toString().isNotEmpty,
+            orElse: () => <String, dynamic>{},
+          );
+          final hasSample = primary?['has_sample'] == true || primaryPhoto.isNotEmpty;
+          final measurementsSnapshot = orderObj['measurements_snapshot'] ?? orderObj['measurementsSnapshot'];
+          final rawNotesVal = orderObj['notes'];
+          final List<Map<String, dynamic>> normalizedNotes = rawNotesVal is List
+              ? rawNotesVal
+                  .map((n) => n is Map
+                      ? Map<String, dynamic>.from(n)
+                      : <String, dynamic>{'text': n.toString()})
+                  .toList()
+              : (rawNotesVal is String && rawNotesVal.trim().isNotEmpty
+                  ? rawNotesVal
+                      .split('\n')
+                      .where((line) => line.trim().isNotEmpty)
+                      .map((line) => <String, dynamic>{
+                            'text': line.trim(),
+                            'date': (orderObj['updated_at'] ?? orderObj['created_at'])?.toString(),
+                          })
+                      .toList()
+                  : <Map<String, dynamic>>[]);
+
+          final resolvedGarmentType = garments.length > 1
+              ? garments.map((g) => (g['garment_type'] ?? 'Garment').toString()).join(', ')
+              : (primary?['garment_type'] ?? 'Garment').toString();
+          final totalLiningPaise = garments.fold<double>(
+            0.0,
+            (sum, g) => sum + ((g['lining_paise'] as num?)?.toDouble() ?? 0.0),
+          );
+
+          // Fetch customer name/phone if not already included in /v1/orders/:id
+          String resolvedCustName = 'Customer';
+          String resolvedCustPhone = '';
+          final custId = (orderObj['customer_id'] ?? '').toString();
+          if (custId.isNotEmpty) {
+            try {
+              final cRes = await http.get(
+                Uri.parse('${AuthService.baseUrl}/customers/$custId'),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+              ).timeout(const Duration(seconds: 6));
+              if (cRes.statusCode == 200) {
+                final cDec = json.decode(cRes.body);
+                final cObj = (cDec is Map && cDec['data'] is Map && cDec['data']['customer'] is Map)
+                    ? cDec['data']['customer'] as Map
+                    : null;
+                if (cObj != null) {
+                  resolvedCustName = (cObj['name'] ?? 'Customer').toString();
+                  resolvedCustPhone = (cObj['phone'] ?? '').toString();
+                }
+              }
+            } catch (_) {}
+          }
+
+          setState(() {
+            _order = {
+              ...orderObj,
+              'notes': normalizedNotes,
+              '_id': orderIdStr,
+              'id': orderIdStr,
+              'tagNo': resolvedTag,
+              'orderId': resolvedTag != null ? '#$resolvedTag' : 'ORD-${orderIdStr.substring(0, orderIdStr.length < 6 ? orderIdStr.length : 6).toUpperCase()}',
+              'customerName': resolvedCustName,
+              'customerPhone': resolvedCustPhone,
+              'status': displayStatus,
+              'apparelType': resolvedGarmentType,
+              'garmentType': resolvedGarmentType,
+              'fabric': (primary?['notes'] ?? '').toString(),
+              'needsAster': totalLiningPaise > 0,
+              'liningAmount': totalLiningPaise / 100.0,
+              'deliveryDate': (primary?['due_date'] ?? orderObj['ordered_on'])?.toString(),
+              'price': totalPaise / 100.0,
+              'totalPaise': totalPaise.round(),
+              'balancePaise': balancePaise.round(),
+              'hasActiveShareLink': payload['hasActiveShareLink'] == true,
+              'measurementType': hasSample ? 'Maap' : 'Measurements',
+              'measurements': measurementsSnapshot is Map
+                  ? (measurementsSnapshot['values'] is Map
+                      ? Map<String, dynamic>.from(measurementsSnapshot['values'] as Map)
+                      : Map<String, dynamic>.from(measurementsSnapshot))
+                  : null,
+              'measurementsSnapshot': measurementsSnapshot,
+              'maapImageUrl': primaryPhoto['storage_path']?.toString(),
+              'garments': garments,
+              'items': garments.map((g) => {
+                'id': g['id'],
+                'name': (g['garment_type'] ?? 'Garment').toString(),
+                'status': (g['status'] ?? 'pending').toString(),
+                'notes': (g['notes'] ?? '').toString(),
+                'price': ((g['price_paise'] as num?)?.toDouble() ?? 0.0) / 100.0,
+                'liningAmount': ((g['lining_paise'] as num?)?.toDouble() ?? 0.0) / 100.0,
+              }).toList(),
+              'photos': photos,
+              'payment': {
+                'totalAmount': totalPaise / 100.0,
+                'paidAmount': paidPaise / 100.0,
+                'balanceAmount': balancePaise / 100.0,
+              },
+              'transactions': payments.map((p) => {
+                '_id': p['id'],
+                'amount': ((p['amount_paise'] as num?)?.toDouble() ?? 0.0) / 100.0,
+                'paymentType': (p['method'] ?? 'cash').toString(),
+                'type': p['kind'] == 'refund' ? 'Refund' : 'Payment',
+                'date': (p['paid_at'] ?? p['created_at'])?.toString(),
+              }).toList(),
+            };
+          });
+          if (primaryPhoto['signedUrl'] != null && primaryPhoto['signedUrl'].toString().isNotEmpty) {
+            setState(() => _resolvedMaapUrl = primaryPhoto['signedUrl'].toString());
+          } else {
+            await _resolveUrls();
+          }
+        } else {
+          setState(() {
+            _order = payload;
+          });
+          await _resolveUrls();
+        }
       } else {
         if (_order == null) {
           throw Exception(
@@ -272,57 +423,31 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     setState(() => _isLoading = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final token = await _authService.getToken();
-      final Map<String, dynamic> updatePayload = {'status': newStatus};
-      if (newStatus == 'Delivered' && creditReason != null) {
-        updatePayload['allowCredit'] = true;
-        updatePayload['creditReason'] = creditReason;
-      }
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: json.encode(updatePayload),
+      await OrderRepository().updateOrderStatus(
+        orderId.toString(),
+        newStatus,
+        allowCredit: creditReason != null,
+        creditReason: creditReason,
       );
 
-      if (response.statusCode == 200) {
-        // Also update local SQLite database status via OrderRepository
-        try {
-          await OrderRepository().updateOrderStatus(
-            orderId,
-            newStatus,
-            allowCredit: creditReason != null,
-            creditReason: creditReason,
-          );
-        } catch (localDbErr) {
-          developer.log('Local status update sync note: $localDbErr');
-        }
-
-        if (newStatus == 'Delivered' || newStatus == 'Cancelled') {
-          NotificationService().cancelOrderDueReminders(orderId.toString());
-        }
-
-        final isJobFromOtherShop = _isPartnerJobFromOtherShop;
-        final notificationMsg =
-            (isJobFromOtherShop &&
-                (newStatus == 'Ready' || newStatus == 'Delivered'))
-            ? 'Status updated to $newStatus! Main tailor notified via push notification.'
-            : 'Status updated to $newStatus';
-
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(notificationMsg),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadOrderDetails(orderId);
-      } else {
-        throw Exception(
-          json.decode(response.body)['message'] ?? 'Failed to update status',
-        );
+      if (newStatus == 'Delivered' || newStatus == 'Cancelled') {
+        NotificationService().cancelOrderDueReminders(orderId.toString());
       }
+
+      final isJobFromOtherShop = _isPartnerJobFromOtherShop;
+      final notificationMsg =
+          (isJobFromOtherShop &&
+              (newStatus == 'Ready' || newStatus == 'Delivered'))
+          ? 'Status updated to $newStatus! Main tailor notified via push notification.'
+          : 'Status updated to $newStatus';
+
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(notificationMsg),
+          backgroundColor: AppTheme.trustGreen,
+        ),
+      );
+      _loadOrderDetails(orderId.toString());
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(
@@ -344,14 +469,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final token = await _authService.getToken();
-      final response = await http.post(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId/notes'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: json.encode({'text': noteText}),
-      );
+      final response = await http
+          .post(
+            Uri.parse('${AuthService.baseUrl}/orders/$orderId/notes'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: json.encode({'text': noteText}),
+          )
+          .timeout(const Duration(seconds: 8));
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         _noteController.clear();
@@ -362,14 +489,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         );
       }
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error adding note: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
+      // Save note locally when offline
+      try {
+        final existing = await _localDb.getRecordById('orders', orderId.toString());
+        final currentDesc = (existing?['description'] ?? '').toString();
+        final updatedDesc = currentDesc.isEmpty ? noteText : '$currentDesc\n$noteText';
+        await OrderRepository().updateOrder(orderId.toString(), {
+          'description': updatedDesc,
+          'notes': updatedDesc,
+        });
+        _noteController.clear();
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Offline: Note saved locally and queued for sync'),
+            backgroundColor: AppTheme.warmAmber,
+          ),
+        );
+        _loadOrderDetails(orderId.toString());
+      } catch (localErr) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Error adding note: $localErr'),
+            backgroundColor: AppTheme.alertRed,
+          ),
+        );
+        if (mounted) {
+          setState(() => _isLoading = false);
+        }
       }
     }
   }
@@ -494,32 +640,41 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _isLoading = true);
     try {
+      await OrderRepository().updateOrderDueDate(orderId.toString(), dueDate);
+      await OrderRepository().updateOrder(orderId.toString(), {
+        'total_amount': price,
+        'totalPaise': (price * 100).round(),
+      });
       final token = await _authService.getToken();
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: json.encode({
-          'price': price,
-          'deliveryDate': dueDate.toIso8601String(),
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Order updated successfully'),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadOrderDetails(orderId);
-      } else {
-        throw Exception(
-          json.decode(response.body)['message'] ?? 'Failed to update order',
+      final version = (_order?['version'] as num?)?.toInt() ?? 1;
+      try {
+        await http
+            .patch(
+              Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: json.encode({
+                'totalPaise': (price * 100).round(),
+                'version': version,
+              }),
+            )
+            .timeout(const Duration(seconds: 8));
+      } catch (netErr) {
+        developer.log(
+          'Offline order update queued locally: $netErr',
+          name: 'OrderDetailsScreen',
         );
       }
+
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Order updated successfully'),
+          backgroundColor: AppTheme.trustGreen,
+        ),
+      );
+      _loadOrderDetails(orderId.toString());
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(
@@ -576,28 +731,50 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     setState(() => _isLoading = true);
     try {
       final token = await _authService.getToken();
-      final response = await http.delete(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
+      bool deletedRemotely = false;
+      try {
+        final response = await http
+            .delete(
+              Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 8));
+        deletedRemotely =
+            response.statusCode == 200 || response.statusCode == 204 || response.statusCode == 404;
+      } catch (netErr) {
+        developer.log(
+          'Offline delete queued locally: $netErr',
+          name: 'OrderDetailsScreen',
+        );
+      }
 
-      if (response.statusCode == 200) {
-        await _localDb.deleteOrder(orderId);
+      if (deletedRemotely) {
+        await _localDb.deleteOrder(orderId.toString());
         messenger.showSnackBar(
           const SnackBar(
             content: Text('Order deleted successfully'),
             backgroundColor: AppTheme.trustGreen,
           ),
         );
-        nav.pop(); // Go back to orders list
       } else {
-        throw Exception(
-          json.decode(response.body)['message'] ?? 'Failed to delete order',
+        await _localDb.updateRecord(
+          'orders',
+          orderId.toString(),
+          {'sync_status': 2, 'updated_at': DateTime.now().millisecondsSinceEpoch},
+          fromRepository: true,
+        );
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Offline: Order marked for deletion and will sync later'),
+            backgroundColor: AppTheme.warmAmber,
+          ),
         );
       }
+      DatabaseService.orderSignal.add(null);
+      nav.pop(); // Go back to orders list
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(
@@ -664,7 +841,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             },
             body: '{}',
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(const Duration(seconds: 12));
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final decoded = json.decode(response.body);
@@ -710,7 +887,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final String customerPhone =
         _order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '';
     final String orderId = (_order!['_id'] ?? _order!['id'] ?? '').toString();
-    final String status = (_order!['status'] ?? 'Incoming').toString();
+    final String status = (_order!['status'] ?? 'Pending').toString();
     final String languageCode = Localizations.localeOf(context).languageCode;
 
     if (customerPhone.trim().isEmpty) {
@@ -881,16 +1058,41 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Expanded(
-                              child: Text(
-                                _isPartnerJobFromOtherShop
-                                    ? 'Partner Tailor: ${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Other Tailor'}'
-                                    : (_order!['customerName'] ??
-                                          'Walk-in Customer'),
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              child: Row(
+                                children: [
+                                  if (_order!['orderId'] != null &&
+                                      _order!['orderId'].toString().isNotEmpty) ...[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.brandPurple.withValues(alpha: 0.15),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        _order!['orderId'].toString(),
+                                        style: const TextStyle(
+                                          color: AppTheme.brandPurple,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Expanded(
+                                    child: Text(
+                                      (_order!['customerName'] ?? 'Customer').toString(),
+                                      style: theme.textTheme.titleMedium?.copyWith(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -906,7 +1108,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Text(
-                                (_order!['status'] ?? 'Incoming').toUpperCase(),
+                                (_order!['status'] ?? 'Pending').toUpperCase(),
                                 style: TextStyle(
                                   color: _getStatusColor(
                                     _order!['status'] ?? 'pending',
@@ -921,43 +1123,147 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         const Divider(color: Colors.white10, height: 24),
                         _infoRow(
                           'Garment Category',
-                          _order!['garmentType'] ?? 'Custom Order',
+                          (_order!['garmentType'] ??
+                                  _order!['apparelType'] ??
+                                  'Garment')
+                              .toString(),
                         ),
-                        _infoRow(
-                          'Fabric details',
-                          _order!['fabric'] ?? 'Customer Provided',
-                        ),
+                        if ((_order!['fabric'] ?? '').toString().trim().isNotEmpty)
+                          _infoRow(
+                            'Fabric / Note',
+                            _order!['fabric'].toString(),
+                          ),
                         if (_order!['needsAster'] == true)
                           _infoRow(
-                            'Lining / Aster Material',
-                            '${_order!['asterQuantity'] ?? 0}m (${_order!['asterItemName'] ?? 'Aster'})',
+                            'Lining / Aster',
+                            _order!['liningAmount'] != null
+                                ? CurrencyUtils.formatINR(
+                                    (_order!['liningAmount'] as num).toDouble(),
+                                  )
+                                : 'Yes',
                           ),
                         _infoRow(
                           'Due Date',
-                          _order!['deliveryDate'] != null
-                              ? '${DateFormat('dd MMM yyyy').format(DateTime.parse(_order!['deliveryDate']))}${_isPartnerJobFromOtherShop ? ' (Buffer: 1 Day Before Main Order)' : ''}'
-                              : 'N/A',
+                          (() {
+                            final raw = _order!['deliveryDate']?.toString();
+                            final dt = raw != null ? DateTime.tryParse(raw) : null;
+                            return dt != null
+                                ? DateFormat('dd MMM yyyy').format(dt)
+                                : 'N/A';
+                          })(),
                         ),
-                        if (_isOutsourcedToPartner)
-                          _infoRow(
-                            'Outsourced To',
-                            '${_order!['delegatedToShopName'] ?? _order!['delegated_to_shop_name'] ?? 'Partner'} (${(_order!['delegationStatus'] ?? _order!['delegation_status'] ?? 'assigned').toString().toUpperCase()})',
-                          ),
-                        if (_isPartnerJobFromOtherShop)
-                          _infoRow(
-                            'Originating Tailor',
-                            '${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'External Shop'}',
-                          ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 16),
 
-                  // Outsource / Partner Tailor Action & Status Card
-                  if (!_isOrderCompleted ||
-                      _isOutsourcedToPartner ||
-                      _isPartnerJobFromOtherShop) ...[
-                    _buildOutsourcingSection(theme),
+                  // Booked Garments Breakdown (multi-garment + per-garment notes)
+                  if (_order!['items'] is List &&
+                      (_order!['items'] as List).isNotEmpty) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Booked Garments',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: theme.colorScheme.onSurface,
+                            fontSize: 16,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.brandPurple.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${(_order!['items'] as List).length} ${(_order!['items'] as List).length == 1 ? 'Garment' : 'Garments'}',
+                            style: const TextStyle(
+                              color: AppTheme.brandPurple,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    NeoCard(
+                      child: Column(
+                        children: (_order!['items'] as List)
+                            .whereType<Map>()
+                            .toList()
+                            .asMap()
+                            .entries
+                            .map((entry) {
+                          final idx = entry.key;
+                          final it = entry.value;
+                          final gName = (it['name'] ?? 'Garment').toString();
+                          final gNote = (it['notes'] ?? '').toString().trim();
+                          final gPrice = (it['price'] as num?)?.toDouble() ?? 0.0;
+                          final gLining = (it['liningAmount'] as num?)?.toDouble() ?? 0.0;
+                          return Column(
+                            children: [
+                              if (idx > 0)
+                                const Divider(color: Colors.white10, height: 16),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '${idx + 1}. ${gName[0].toUpperCase()}${gName.substring(1)}',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: theme.colorScheme.onSurface,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        if (gNote.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Note: $gNote',
+                                            style: const TextStyle(
+                                              color: AppTheme.darkGrey,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
+                                        if (gLining > 0) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Lining: ${CurrencyUtils.formatINR(gLining)}',
+                                            style: const TextStyle(
+                                              color: AppTheme.brandPurple,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    CurrencyUtils.formatINR(gPrice + gLining),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: theme.colorScheme.onSurface,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+                    ),
                     const SizedBox(height: 16),
                   ],
 
@@ -1380,30 +1686,47 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
                   const SizedBox(height: 8),
                   NeoCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_order!['notes'] == null ||
-                            (_order!['notes'] as List).isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Text(
-                              'No notes or timeline events recorded.',
-                              style: TextStyle(color: AppTheme.darkGrey),
-                            ),
-                          )
-                        else
-                          ListView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: (_order!['notes'] as List).length,
-                            itemBuilder: (context, index) {
-                              final note = _order!['notes'][index];
-                              final dateStr = note['date'] != null
-                                  ? DateFormat(
-                                      'dd MMM, hh:mm a',
-                                    ).format(DateTime.parse(note['date']))
-                                  : '';
+                    child: Builder(
+                      builder: (context) {
+                        final rawNotes = _order!['notes'];
+                        final List<Map<String, dynamic>> notesList = rawNotes is List
+                            ? rawNotes
+                                .map((n) => n is Map
+                                    ? Map<String, dynamic>.from(n)
+                                    : <String, dynamic>{'text': n.toString()})
+                                .toList()
+                            : (rawNotes is String && rawNotes.trim().isNotEmpty
+                                ? rawNotes
+                                    .split('\n')
+                                    .where((line) => line.trim().isNotEmpty)
+                                    .map((line) => <String, dynamic>{'text': line.trim()})
+                                    .toList()
+                                : <Map<String, dynamic>>[]);
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (notesList.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 8),
+                                child: Text(
+                                  'No notes or timeline events recorded.',
+                                  style: TextStyle(color: AppTheme.darkGrey),
+                                ),
+                              )
+                            else
+                              ListView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: notesList.length,
+                                itemBuilder: (context, index) {
+                                  final note = notesList[index];
+                                  final parsedDate = note['date'] != null
+                                      ? DateTime.tryParse(note['date'].toString())
+                                      : null;
+                                  final dateStr = parsedDate != null
+                                      ? DateFormat('dd MMM, hh:mm a').format(parsedDate)
+                                      : '';
                               return Padding(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 8.0,
@@ -1474,6 +1797,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ],
                         ),
                       ],
+                    );
+                      },
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -1492,13 +1817,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Widget _buildPrimaryNextStageButton(ThemeData theme) {
-    final currentStatus = (_order!['status'] ?? 'Incoming').toString();
+    final currentStatus = (_order!['status'] ?? 'Pending').toString();
     final stages = [
-      'Incoming',
-      'Measuring',
-      'Cutting',
+      'Pending',
       'Stitching',
-      'Checking',
       'Ready',
       'Delivered',
     ];
@@ -1565,13 +1887,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Widget _buildProductionStepper(ThemeData theme) {
-    final currentStatus = (_order!['status'] ?? 'Incoming').toString();
+    final currentStatus = (_order!['status'] ?? 'Pending').toString();
     final stages = [
-      'Incoming',
-      'Measuring',
-      'Cutting',
+      'Pending',
       'Stitching',
-      'Checking',
       'Ready',
       'Delivered',
     ];
@@ -1714,23 +2033,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         ],
       ),
     );
-  }
-
-  bool get _isOrderCompleted {
-    final status = (_order?['status'] ?? '').toString().toLowerCase();
-    return status == 'completed' ||
-        status == 'delivered' ||
-        status == 'ready' ||
-        status == 'cancelled';
-  }
-
-  bool get _isOutsourcedToPartner {
-    final name =
-        _order?['delegatedToShopName'] ?? _order?['delegated_to_shop_name'];
-    final status = _order?['delegationStatus'] ?? _order?['delegation_status'];
-    return name != null &&
-        name.toString().trim().isNotEmpty &&
-        status != 'revoked';
   }
 
   bool get _isPartnerJobFromOtherShop {
@@ -1881,423 +2183,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   double get _balanceAmount {
     return (_effectiveBillTotal - _paidAmount).clamp(0.0, double.infinity);
-  }
-
-  void _openOutsourceSheet() {
-    if (_order == null || _isOrderCompleted) return;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => OutsourceOrderSheet(
-        order: _order!,
-        onUpdated: (updatedOrder) {
-          setState(() {
-            _order = {..._order!, ...updatedOrder};
-          });
-          final id = _order!['_id'] ?? _order!['id'];
-          if (id != null) {
-            _loadOrderDetails(id.toString());
-          }
-        },
-      ),
-    );
-  }
-
-  Widget _buildOutsourcingSection(ThemeData theme) {
-    if (_isPartnerJobFromOtherShop) {
-      final originShop =
-          _order!['originShopName'] ??
-          _order!['origin_shop_name'] ??
-          'Another Tailor';
-      final originPhone =
-          _order!['originPhone'] ?? _order!['origin_phone'] ?? '';
-      final notes =
-          _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
-
-      return NeoCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.brandPurple.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.storefront_outlined,
-                    color: AppTheme.brandPurple,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Job from Another Shop',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      Text(
-                        originShop.toString(),
-                        style: const TextStyle(
-                          color: AppTheme.brandPurple,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (originPhone.toString().isNotEmpty)
-                  IconButton(
-                    icon: const Icon(
-                      Icons.phone,
-                      color: AppTheme.trustGreen,
-                      size: 20,
-                    ),
-                    tooltip: 'Call Originating Tailor',
-                    onPressed: () async {
-                      final uri = Uri.parse('tel:$originPhone');
-                      if (await canLaunchUrl(uri)) await launchUrl(uri);
-                    },
-                  ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-            if (notes.toString().isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Instructions: $notes',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.darkGrey,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(
-                  Icons.info_outline,
-                  size: 14,
-                  color: AppTheme.trustGreen,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Marking this order Ready will automatically notify $originShop via push notification.',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.trustGreen,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    if (_isOutsourcedToPartner) {
-      final partnerName =
-          _order!['delegatedToShopName'] ??
-          _order!['delegated_to_shop_name'] ??
-          'Partner Tailor';
-      final partnerPhone =
-          _order!['delegatedToPhone'] ?? _order!['delegated_to_phone'] ?? '';
-      final delStatus =
-          (_order!['delegationStatus'] ??
-                  _order!['delegation_status'] ??
-                  'assigned')
-              .toString()
-              .toUpperCase();
-      final notes =
-          _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
-
-      return NeoCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.brandPurple.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.handshake_outlined,
-                    color: AppTheme.brandPurple,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Outsourced to Partner Tailor',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      Text(
-                        partnerName.toString(),
-                        style: const TextStyle(
-                          color: AppTheme.brandPurple,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color:
-                        (delStatus == 'COMPLETED'
-                                ? AppTheme.trustGreen
-                                : AppTheme.brandPurple)
-                            .withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    delStatus,
-                    style: TextStyle(
-                      color: delStatus == 'COMPLETED'
-                          ? AppTheme.trustGreen
-                          : AppTheme.brandPurple,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-            if (notes.toString().isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Instructions: $notes',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.darkGrey,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                if (partnerPhone.toString().isNotEmpty)
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      icon: const Icon(Icons.phone, size: 16),
-                      label: const Text(
-                        'Call Partner',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      onPressed: () async {
-                        final uri = Uri.parse('tel:$partnerPhone');
-                        if (await canLaunchUrl(uri)) await launchUrl(uri);
-                      },
-                    ),
-                  ),
-                if (partnerPhone.toString().isNotEmpty && !_isOrderCompleted)
-                  const SizedBox(width: 10),
-                if (!_isOrderCompleted)
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.brandPurple,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      icon: const Icon(Icons.settings, size: 16),
-                      label: const Text(
-                        'Manage / Recall',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      onPressed: _openOutsourceSheet,
-                    ),
-                  ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    // Default: Not outsourced yet. If order is completed/delivered/ready/cancelled, do not show option to outsource
-    if (_isOrderCompleted) {
-      return const SizedBox.shrink();
-    }
-
-    return NeoCard(
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppTheme.brandPurple.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.handshake_outlined,
-              color: AppTheme.brandPurple,
-              size: 24,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Outsource Order',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                Text(
-                  'Assign this order as a job to another tailor',
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                    fontSize: 11,
-                  ),
-                ),
-                if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                        null &&
-                    ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                            as num) >
-                        0) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                    style: const TextStyle(
-                      color: AppTheme.trustGreen,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.brandPurple,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: _openOutsourceSheet,
-            child: const Text(
-              'Outsource',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   Widget _buildQuickActionBar(ThemeData theme) {

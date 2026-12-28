@@ -1,6 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
-import 'package:uuid/uuid.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
@@ -46,81 +45,100 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   Future<void> _loadCustomers() async {
-    setState(() => _isLoading = true);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final shopId = prefs.getString('shopId');
-      var list = await _localDb.getAllCustomers(shopId: shopId);
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = prefs.getString('shopId');
 
-      // Fallback: If local database is empty, fetch from remote API to populate
-      if (list.isEmpty) {
-        final token = await AuthService().getToken();
-        if (token != null) {
-          final response = await http.get(
+    // 1. Render cached SQLite customers immediately (offline-first)
+    try {
+      final localList = await _localDb.getAllCustomers(shopId: shopId);
+      if (mounted) {
+        setState(() {
+          _customers = _dedupeCustomers(localList);
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint("Error loading local customers: $e");
+      if (mounted) setState(() => _isLoading = false);
+    }
+
+    // 2. Opportunistically refresh from /v1/customers in background
+    try {
+      final token = await AuthService().getToken();
+      if (token == null || token.isEmpty) return;
+
+      final response = await http
+          .get(
             Uri.parse('${AuthService.baseUrl}/customers'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
             },
-          );
-          if (response.statusCode == 200) {
-            final List<dynamic> remoteData = json.decode(response.body);
-            for (final rawRecord in remoteData) {
-              final Map<String, dynamic> remoteRecord =
-                  Map<String, dynamic>.from(rawRecord);
-              final String id = remoteRecord['_id'] ?? remoteRecord['id'] ?? '';
-              if (id.isEmpty) continue;
+          )
+          .timeout(const Duration(seconds: 8));
 
-              final Map<String, dynamic> sqliteRecord = {
-                'id': id,
-                'name': remoteRecord['name'] ?? 'Unknown',
-                'phone': remoteRecord['phone'] ?? '',
-                'email': remoteRecord['email'] ?? '',
-                'shop_id': shopId,
-                'sync_status': 0,
-                'updated_at': DateTime.now().millisecondsSinceEpoch,
-              };
-              final hasPending = await _localDb.hasPendingMutation('customers', id);
-              if (!hasPending) {
-                await _localDb.insertRecord('customers', sqliteRecord, fromRepository: true);
-              }
-            }
-            list = await _localDb.getAllCustomers(shopId: shopId);
-          }
+      if (response.statusCode == 200) {
+        final decoded = json.decode(response.body);
+        final dataMap = decoded is Map<String, dynamic>
+            ? decoded['data'] as Map<String, dynamic>?
+            : null;
+        final remoteData = dataMap != null
+            ? (dataMap['customers'] is List
+                ? dataMap['customers'] as List
+                : const [])
+            : (decoded is List ? decoded : const []);
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        for (final rawRecord in remoteData) {
+          if (rawRecord is! Map) continue;
+          final Map<String, dynamic> remoteRecord =
+              Map<String, dynamic>.from(rawRecord);
+          final String id =
+              (remoteRecord['_id'] ?? remoteRecord['id'] ?? '').toString();
+          if (id.isEmpty) continue;
+
+          if (await _localDb.hasPendingMutation('customers', id)) continue;
+          await _localDb.insertRecord('customers', {
+            'id': id,
+            'name': (remoteRecord['name'] ?? 'Unknown').toString(),
+            'phone': (remoteRecord['phone'] ?? '').toString(),
+            'email': (remoteRecord['email'] ?? '').toString(),
+            'shop_id': shopId,
+            'sync_status': 0,
+            'updated_at': nowMs,
+          }, fromRepository: true);
+        }
+
+        final refreshed = await _localDb.getAllCustomers(shopId: shopId);
+        if (mounted) {
+          setState(() {
+            _customers = _dedupeCustomers(refreshed);
+          });
         }
       }
-
-      final seenPhones = <String>{};
-      final uniqueCustomers = <Map<String, dynamic>>[];
-      for (final c in list) {
-        final phone = PhoneUtils.sanitizePhoneNumber((c['phone'] ?? '').toString());
-        if (phone.isNotEmpty) {
-          if (seenPhones.add(phone)) {
-            uniqueCustomers.add(c);
-          }
-        } else {
-          uniqueCustomers.add(c);
-        }
-      }
-
-      setState(() {
-        _customers = uniqueCustomers;
-      });
     } catch (e) {
-      debugPrint("Error loading customers: $e");
-    } finally {
-      setState(() => _isLoading = false);
+      debugPrint("Customers remote refresh note (using local cache): $e");
     }
   }
 
-  void _showAddCustomerBottomSheet(BuildContext context) {
-    final nameController = TextEditingController();
-    final phoneController = TextEditingController();
-    final emailController = TextEditingController();
-    bool saveToDeviceContacts = true;
-    bool isContactAlreadySaved = false;
-    bool isSubmitting = false;
+  List<Map<String, dynamic>> _dedupeCustomers(List<Map<String, dynamic>> list) {
+    final seenPhones = <String>{};
+    final uniqueCustomers = <Map<String, dynamic>>[];
+    for (final c in list) {
+      final phone = PhoneUtils.sanitizePhoneNumber(
+        (c['phone'] ?? '').toString(),
+      );
+      if (phone.isNotEmpty) {
+        if (seenPhones.add(phone)) {
+          uniqueCustomers.add(c);
+        }
+      } else {
+        uniqueCustomers.add(c);
+      }
+    }
+    return uniqueCustomers;
+  }
 
+  void _showAddCustomerBottomSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -128,260 +146,20 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (bottomSheetContext) {
-        final theme = Theme.of(bottomSheetContext);
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                top: 20,
-                left: 20,
-                right: 20,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          ctx.loc.add_customer,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppTheme.brandPurple,
-                          side: const BorderSide(
-                            color: AppTheme.brandPurple,
-                            width: 1.5,
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 12,
-                            horizontal: 16,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(Icons.contacts_outlined, size: 20),
-                        label: Text(
-                          ctx.loc.import_contacts,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                        ),
-                        onPressed: () async {
-                          final picked = await DeviceContactsService()
-                              .pickContact(ctx);
-                          if (picked != null) {
-                            setSheetState(() {
-                              nameController.text = picked.fullName;
-                              phoneController.text = picked.phoneNumber;
-                              isContactAlreadySaved = picked.phoneNumber.isNotEmpty;
-                            });
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: nameController,
-                      style: TextStyle(color: theme.colorScheme.onSurface),
-                      onChanged: (_) {
-                        if (isContactAlreadySaved) {
-                          setSheetState(() => isContactAlreadySaved = false);
-                        }
-                      },
-                      decoration: const InputDecoration(
-                        labelText: 'Customer Full Name',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: phoneController,
-                      keyboardType: TextInputType.phone,
-                      style: TextStyle(color: theme.colorScheme.onSurface),
-                      onChanged: (_) {
-                        if (isContactAlreadySaved) {
-                          setSheetState(() => isContactAlreadySaved = false);
-                        }
-                      },
-                      decoration: const InputDecoration(
-                        labelText: 'Mobile Phone Number',
-                        prefixIcon: Icon(Icons.phone_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      style: TextStyle(color: theme.colorScheme.onSurface),
-                      decoration: const InputDecoration(
-                        labelText: 'Email Address (Optional)',
-                        prefixIcon: Icon(Icons.email_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    NeoCard(
-                      child: CheckboxListTile(
-                        value: saveToDeviceContacts,
-                        onChanged: null,
-                        title: Text(
-                          ctx.loc.save_contact_to_phone,
-                          style: TextStyle(
-                            color: AppTheme.darkGrey,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: const Text(
-                          'Saving to the phone is disabled',
-                          style: TextStyle(
-                            color: AppTheme.darkGrey,
-                            fontSize: 12,
-                          ),
-                        ),
-                        controlAffinity: ListTileControlAffinity.leading,
-                        contentPadding: EdgeInsets.zero,
-                        activeColor: AppTheme.brandPurple,
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    PrimaryButton(
-                      text: isSubmitting ? 'Saving...' : ctx.loc.add_customer,
-                      isLoading: isSubmitting,
-                      onPressed: () async {
-                        final name = nameController.text.trim();
-                        final phone = phoneController.text.trim();
-                        final email = emailController.text.trim();
-
-                        if (name.isEmpty || phone.isEmpty) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Please enter customer name and phone number',
-                              ),
-                              backgroundColor: AppTheme.alertRed,
-                            ),
-                          );
-                          return;
-                        }
-
-                        setSheetState(() => isSubmitting = true);
-                        try {
-                          String customerId = Uuid().v4();
-                          final token = await AuthService().getToken();
-
-                          if (token != null) {
-                            try {
-                              final response = await http.post(
-                                Uri.parse('${AuthService.baseUrl}/customers'),
-                                headers: {
-                                  'Content-Type': 'application/json',
-                                  'Authorization': 'Bearer $token',
-                                },
-                                body: json.encode({
-                                  'name': name,
-                                  'phone': phone,
-                                  'email': email,
-                                }),
-                              );
-                              if (response.statusCode == 200 ||
-                                  response.statusCode == 201) {
-                                final remoteData = json.decode(response.body);
-                                customerId =
-                                    remoteData['_id'] ??
-                                    remoteData['id'] ??
-                                    customerId;
-                              }
-                            } catch (apiErr) {
-                              debugPrint(
-                                'Error syncing customer with server: $apiErr',
-                              );
-                            }
-                          }
-
-                          // Save or update in local database
-                          final prefs = await SharedPreferences.getInstance();
-                          final shopId = prefs.getString('shopId');
-                          final existingList = await _localDb.getAllCustomers(shopId: shopId);
-                          final cleanPhone = PhoneUtils.sanitizePhoneNumber(phone);
-                          final existing = existingList.firstWhere(
-                            (c) => PhoneUtils.sanitizePhoneNumber(c['phone']?.toString() ?? '') == cleanPhone,
-                            orElse: () => {},
-                          );
-                          if (existing.isNotEmpty && existing['id'] != null) {
-                            customerId = existing['id'].toString();
-                            await CustomerRepository().updateCustomer(customerId, {
-                              'name': name,
-                              'email': email,
-                            });
-                          } else {
-                            final created = await CustomerRepository().createCustomer(
-                              name: name,
-                              phone: phone,
-                              email: email,
-                              customerId: customerId,
-                            );
-                            customerId = created['id']?.toString() ?? customerId;
-                          }
-
-                          if (ctx.mounted) {
-                            Navigator.pop(ctx);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  context.loc.customer_added_successfully,
-                                ),
-                                backgroundColor: AppTheme.trustGreen,
-                              ),
-                            );
-                          }
-                          _loadCustomers();
-                        } catch (e) {
-                          debugPrint('Error creating customer: $e');
-                          if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(
-                                content: Text('Failed to add customer: $e'),
-                                backgroundColor: AppTheme.alertRed,
-                              ),
-                            );
-                          }
-                        } finally {
-                          if (ctx.mounted) {
-                            setSheetState(() => isSubmitting = false);
-                          }
-                        }
-                      },
-                    ),
-                  ],
-                ),
+      builder: (_) => _AddCustomerSheet(
+        onSaved: () {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(context.loc.customer_added_successfully),
+                backgroundColor: AppTheme.trustGreen,
               ),
             );
-          },
-        );
-      },
+            _loadCustomers();
+          }
+        },
+      ),
     );
-    nameController.dispose();
-    phoneController.dispose();
-    emailController.dispose();
   }
 
   @override
@@ -550,6 +328,200 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
               ),
               onPressed: () => _showAddCustomerBottomSheet(context),
             ),
+    );
+  }
+}
+
+class _AddCustomerSheet extends StatefulWidget {
+  final VoidCallback onSaved;
+  const _AddCustomerSheet({required this.onSaved});
+
+  @override
+  State<_AddCustomerSheet> createState() => _AddCustomerSheetState();
+}
+
+class _AddCustomerSheetState extends State<_AddCustomerSheet> {
+  final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _emailController = TextEditingController();
+  bool _isSubmitting = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = _nameController.text.trim();
+    final phone = _phoneController.text.trim();
+    final email = _emailController.text.trim();
+
+    if (name.isEmpty || phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter customer name and phone number'),
+          backgroundColor: AppTheme.alertRed,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSubmitting = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final shopId = prefs.getString('shopId');
+      final existingList = await LocalDatabaseService().getAllCustomers(
+        shopId: shopId,
+      );
+      final cleanPhone = PhoneUtils.sanitizePhoneNumber(phone);
+      final existing = existingList.firstWhere(
+        (c) =>
+            PhoneUtils.sanitizePhoneNumber(c['phone']?.toString() ?? '') ==
+            cleanPhone,
+        orElse: () => {},
+      );
+
+      if (existing.isNotEmpty && existing['id'] != null) {
+        await CustomerRepository().updateCustomer(existing['id'].toString(), {
+          'name': name,
+          'email': email,
+        });
+      } else {
+        await CustomerRepository().createCustomer(
+          name: name,
+          phone: phone,
+          email: email,
+        );
+      }
+
+      if (!mounted) return;
+      Navigator.pop(context);
+      widget.onSaved();
+    } catch (e) {
+      debugPrint('Error creating customer: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to add customer: $e'),
+            backgroundColor: AppTheme.alertRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 20,
+        left: 20,
+        right: 20,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  context.loc.add_customer,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.brandPurple,
+                  side: const BorderSide(
+                    color: AppTheme.brandPurple,
+                    width: 1.5,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 12,
+                    horizontal: 16,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(Icons.contacts_outlined, size: 20),
+                label: Text(
+                  context.loc.import_contacts,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+                onPressed: () async {
+                  final picked = await DeviceContactsService().pickContact(
+                    context,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() {
+                      _nameController.text = picked.fullName;
+                      _phoneController.text = picked.phoneNumber;
+                    });
+                  }
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _nameController,
+              style: TextStyle(color: theme.colorScheme.onSurface),
+              decoration: const InputDecoration(
+                labelText: 'Customer Full Name',
+                prefixIcon: Icon(Icons.person_outline),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _phoneController,
+              keyboardType: TextInputType.phone,
+              style: TextStyle(color: theme.colorScheme.onSurface),
+              decoration: const InputDecoration(
+                labelText: 'Mobile Phone Number',
+                prefixIcon: Icon(Icons.phone_outlined),
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              style: TextStyle(color: theme.colorScheme.onSurface),
+              decoration: const InputDecoration(
+                labelText: 'Email Address (Optional)',
+                prefixIcon: Icon(Icons.email_outlined),
+              ),
+            ),
+            const SizedBox(height: 20),
+            PrimaryButton(
+              text: _isSubmitting ? 'Saving...' : context.loc.add_customer,
+              isLoading: _isSubmitting,
+              onPressed: _submit,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

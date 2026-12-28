@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/services/sync_service.dart';
@@ -107,15 +108,26 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
           ),
         );
       }
-    } catch (e) {
+    } catch (e, st) {
+      developer.log(
+        'Manual sync failed: $e',
+        name: 'SyncStatusScreen',
+        error: e,
+        stackTrace: st,
+      );
+      final rawMsg = e
+          .toString()
+          .replaceFirst('Bad state: ', '')
+          .replaceFirst('StateError: ', '')
+          .trim();
+      final displayMsg = rawMsg.isNotEmpty
+          ? rawMsg
+          : 'Some changes could not be uploaded. Your local data is safe.';
       if (mounted) {
-        setState(
-          () => _syncError =
-              'Some changes could not be uploaded. Your local data is safe.',
-        );
+        setState(() => _syncError = displayMsg);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('Some changes could not be uploaded.'),
+            content: Text(displayMsg),
             backgroundColor: AppTheme.alertRed,
           ),
         );

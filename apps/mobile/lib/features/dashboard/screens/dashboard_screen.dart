@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
@@ -11,7 +11,6 @@ import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
-import 'package:stitchcraft/core/services/notification_service.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/widgets/state_views.dart';
@@ -107,9 +106,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (token != null) {
           final txResp = await http
               .get(
-                Uri.parse(
-                  '${AuthService.baseUrl}/ledger/journal?category=Payments',
-                ),
+                Uri.parse('${AuthService.baseUrl}/payments'),
                 headers: {
                   'Content-Type': 'application/json',
                   'Authorization': 'Bearer $token',
@@ -118,32 +115,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
               .timeout(const Duration(seconds: 4));
 
           if (txResp.statusCode == 200) {
-            final txData = json.decode(txResp.body);
-            if (txData is List) {
-              for (final item in txData) {
-                final refId = (item['referenceId'] ?? item['orderId'] ?? '')
-                    .toString();
-                final txId = (item['_id'] ?? item['id'] ?? '').toString();
-                final amt = (item['amount'] as num?)?.toDouble() ?? 0.0;
-                final pDate = _extractDate(item['date']);
-                if (amt > 0 &&
-                    pDate != null &&
-                    txId.isNotEmpty &&
-                    refId.isNotEmpty) {
-                  try {
-                    await _localDb.insertPayment({
-                      'id': txId,
-                      'order_id': refId,
-                      'amount': amt,
-                      'payment_method': (item['paymentMethod'] ?? 'Cash')
-                          .toString(),
-                      'date': pDate.millisecondsSinceEpoch,
-                      'shop_id': currentShopId,
-                      'sync_status': 0,
-                      'updated_at': pDate.millisecondsSinceEpoch,
-                    });
-                  } catch (_) {}
-                }
+            final decoded = json.decode(txResp.body);
+            final txData = (decoded is Map && decoded['data'] is Map && decoded['data']['payments'] is List)
+                ? decoded['data']['payments'] as List
+                : (decoded is List ? decoded : const []);
+            for (final item in txData) {
+              if (item is! Map) continue;
+              final refId = (item['order_id'] ?? item['referenceId'] ?? item['orderId'] ?? '').toString();
+              final txId = (item['_id'] ?? item['id'] ?? '').toString();
+              final kind = (item['kind'] ?? 'payment').toString().toLowerCase();
+              final rawAmt = item['amount_paise'] != null
+                  ? ((item['amount_paise'] as num).toDouble() / 100.0)
+                  : ((item['amount'] as num?)?.toDouble() ?? 0.0);
+              final amt = kind == 'refund' ? -rawAmt : rawAmt;
+              final pDate = _extractDate(item['paid_at'] ?? item['created_at'] ?? item['date']);
+              if (amt > 0 &&
+                  pDate != null &&
+                  txId.isNotEmpty &&
+                  refId.isNotEmpty) {
+                try {
+                  await _localDb.insertPayment({
+                    'id': txId,
+                    'order_id': refId,
+                    'amount': amt,
+                    'payment_method': (item['method'] ?? item['paymentMethod'] ?? 'Cash').toString(),
+                    'date': pDate.millisecondsSinceEpoch,
+                    'shop_id': currentShopId,
+                    'sync_status': 0,
+                    'updated_at': pDate.millisecondsSinceEpoch,
+                  });
+                } catch (_) {}
               }
             }
           }
@@ -398,35 +399,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
         try {
           final token = await _authService.getToken();
           if (token != null) {
-            final statsResp = await http
-                .get(
-                  Uri.parse('${AuthService.baseUrl}/dashboard/stats'),
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': 'Bearer $token',
-                  },
-                )
-                .timeout(const Duration(seconds: 4));
+            final headers = {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            };
+            final responses = await Future.wait([
+              http.get(Uri.parse('${AuthService.baseUrl}/today'), headers: headers).timeout(const Duration(seconds: 6)),
+              http.get(Uri.parse('${AuthService.baseUrl}/balances'), headers: headers).timeout(const Duration(seconds: 6)),
+            ]);
 
-            if (statsResp.statusCode == 200) {
-              final stats = json.decode(statsResp.body);
-              if (stats is Map<String, dynamic>) {
-                if (stats['todayDeliveryCount'] is num) {
-                  effectiveDueToday = (stats['todayDeliveryCount'] as num)
-                      .toInt();
-                }
-                if (stats['lateDeliveryCount'] is num) {
-                  effectiveLate = (stats['lateDeliveryCount'] as num).toInt();
-                }
-                if (stats['totalUdharAmount'] is num) {
-                  effectiveMoneyToCollect = (stats['totalUdharAmount'] as num)
-                      .toDouble();
+            if (responses[0].statusCode == 200) {
+              final decoded = json.decode(responses[0].body);
+              final todayData = decoded is Map ? (decoded['data'] ?? decoded) : null;
+              if (todayData is Map) {
+                final todayList = todayData['today'] is List ? todayData['today'] as List : const [];
+                final lateList = todayData['late'] is List ? todayData['late'] as List : const [];
+                effectiveDueToday = todayList
+                    .whereType<Map>()
+                    .map((g) => (g['order_id'] ?? g['id']).toString())
+                    .toSet()
+                    .length;
+                effectiveLate = lateList
+                    .whereType<Map>()
+                    .map((g) => (g['order_id'] ?? g['id']).toString())
+                    .toSet()
+                    .length;
+              }
+            }
+
+            if (responses[1].statusCode == 200) {
+              final decoded = json.decode(responses[1].body);
+              final bData = decoded is Map ? (decoded['data'] ?? decoded) : null;
+              final balances = bData is Map && bData['balances'] is List
+                  ? bData['balances'] as List
+                  : const [];
+              double totalBalPaise = 0;
+              for (final b in balances) {
+                if (b is Map) {
+                  totalBalPaise += (b['balance_paise'] as num?)?.toDouble() ?? 0.0;
                 }
               }
+              effectiveMoneyToCollect = totalBalPaise / 100.0;
             }
           }
         } catch (e) {
-          debugPrint("Server dashboard stats fallback: $e");
+          debugPrint("Server /v1 dashboard stats fallback: $e");
         }
       }
 
@@ -506,45 +523,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _checkNewNotifications() async {
-    try {
-      final token = await AuthService().getToken();
-      if (token == null) return;
-      final response = await http.get(
-        Uri.parse('${AuthService.baseUrl}/notifications'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-      if (response.statusCode == 200) {
-        final list = json.decode(response.body) as List;
-        final prefs = await SharedPreferences.getInstance();
-        final alertedIds =
-            prefs.getStringList('alerted_notification_ids') ?? [];
-        final List<String> newAlertedIds = List.from(alertedIds);
-        bool updated = false;
-
-        for (final n in list) {
-          final String id = n['_id'] ?? '';
-          final String message = n['message'] ?? '';
-          final bool isRead = n['read'] ?? false;
-          if (!isRead && !alertedIds.contains(id)) {
-            await NotificationService().showInstantNotification(
-              "StitchCraft Alert",
-              message,
-              id: id.hashCode,
-            );
-            newAlertedIds.add(id);
-            updated = true;
-          }
-        }
-        if (updated) {
-          await prefs.setStringList('alerted_notification_ids', newAlertedIds);
-        }
-      }
-    } catch (e) {
-      debugPrint("Error checking new notifications: $e");
-    }
+    // Legacy /notifications endpoint was removed in /v1; reminders are served via /today.
+    return;
   }
 
   @override

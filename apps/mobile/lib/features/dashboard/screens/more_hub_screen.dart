@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
@@ -33,37 +33,20 @@ class _MoreHubScreenState extends State<MoreHubScreen> {
     final theme = Theme.of(context);
     final isOwnerOrManager = _role == 'OWNER' || _role == 'MANAGER';
     final isStaff = _role == 'STAFF';
-    final isKarigar = _role == 'KARIGAR' || _role == 'TAILOR';
     final sections = [
-      if (isOwnerOrManager || isKarigar)
-        (
-          'Workshop & Outsourcing',
-          [
-            ('Workshop & Partner Jobs', Icons.handshake_outlined, '/my_jobs'),
-            if (isOwnerOrManager)
-              ('Inventory', Icons.inventory_2_outlined, '/inventory'),
-            if (isOwnerOrManager) ('Repairs', Icons.build_outlined, '/repairs'),
-          ],
-        ),
-      if (!isKarigar)
-        (
-          'Money & delivery',
-          [
-            if (isOwnerOrManager)
-              ('Invoices', Icons.receipt_long_outlined, '/invoices'),
-            if (isOwnerOrManager || isStaff)
-              ('Payments', Icons.payments_outlined, '/payments'),
-            ('Deliveries', Icons.local_shipping_outlined, '/deliveries'),
-          ],
-        ),
+      (
+        'Money & delivery',
+        [
+          if (isOwnerOrManager)
+            ('Invoices', Icons.receipt_long_outlined, '/invoices'),
+          if (isOwnerOrManager || isStaff)
+            ('Payments', Icons.payments_outlined, '/payments'),
+          ('Deliveries', Icons.local_shipping_outlined, '/deliveries'),
+        ],
+      ),
       (
         'Account',
         [
-          (
-            context.loc.notifications,
-            Icons.notifications_none,
-            '/notifications',
-          ),
           if (isOwnerOrManager)
             (context.loc.profile, Icons.person_outline, '/profile'),
           if (isOwnerOrManager)
@@ -72,6 +55,7 @@ class _MoreHubScreenState extends State<MoreHubScreen> {
               Icons.settings_outlined,
               '/shop_settings',
             ),
+          (context.loc.change_language, Icons.language, '/language'),
           (context.loc.sync_status_title, Icons.sync, '/sync_status'),
         ],
       ),

@@ -64,6 +64,7 @@ router.patch('/customers/:id', customersController.patchCustomer);
 router.delete('/customers/:id', customersController.deleteCustomer);
 
 // Written measurements
+router.get('/measurements', measurementsController.listMeasurements);
 router.get('/customers/:id/measurements', measurementsController.listCustomerMeasurements);
 router.post('/customers/:id/measurements', measurementsController.createCustomerMeasurement);
 router.patch('/measurements/:id', measurementsController.patchMeasurement);

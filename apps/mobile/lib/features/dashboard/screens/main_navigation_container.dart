@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
@@ -215,7 +215,7 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
           color: colorScheme.onPrimary,
           size: AppSizes.iconMedium,
         ),
-        onPressed: () => Navigator.pushNamed(context, '/create_order_customer'),
+        onPressed: () => Navigator.pushNamed(context, '/create_order'),
       ),
     );
   }

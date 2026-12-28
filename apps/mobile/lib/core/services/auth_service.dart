@@ -314,7 +314,7 @@ class AuthService {
         }
         await prefs.setString('userName', userName);
         await prefs.setString('userRole', role);
-        final String? avatar = profile['avatar'] ?? null;
+        final String? avatar = profile['avatar'] as String?;
         if (avatar != null && avatar.isNotEmpty) {
           await prefs.setString('userAvatar', avatar);
         } else {
@@ -436,15 +436,18 @@ class AuthService {
               : secureToken != null && session.accessToken == secureToken);
       if (session != null && isMatchingSession) {
         if (session.isExpired) {
-          developer.log(
-            'Supabase token expired. Refreshing session...',
-            name: 'AuthService',
-          );
-          final response = await Supabase.instance.client.auth.refreshSession();
-          final newToken = response.session?.accessToken;
-          if (newToken != null && newToken.isNotEmpty) {
-            await _secureStorage.write(key: _tokenKey, value: newToken);
-            return newToken;
+          final refreshTok = session.refreshToken;
+          if (refreshTok != null && refreshTok.isNotEmpty) {
+            developer.log(
+              'Supabase token expired. Refreshing session...',
+              name: 'AuthService',
+            );
+            final response = await Supabase.instance.client.auth.refreshSession();
+            final newToken = response.session?.accessToken;
+            if (newToken != null && newToken.isNotEmpty) {
+              await _secureStorage.write(key: _tokenKey, value: newToken);
+              return newToken;
+            }
           }
         } else {
           final token = session.accessToken;
@@ -469,6 +472,11 @@ class AuthService {
   // Force refresh active session token
   Future<String?> refreshToken() async {
     try {
+      final session = Supabase.instance.client.auth.currentSession;
+      final refreshTok = session?.refreshToken;
+      if (refreshTok == null || refreshTok.isEmpty) {
+        return null;
+      }
       final response = await Supabase.instance.client.auth.refreshSession();
       final newToken = response.session?.accessToken;
       if (newToken != null && newToken.isNotEmpty) {

@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:developer' as developer;
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
+import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/models/user_model.dart';
 import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
 
@@ -52,53 +53,82 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen> {
       final prefs = await SharedPreferences.getInstance();
       final shopId = prefs.getString('shopId');
 
+      // Populate immediately from local cache for offline-first UX
+      final cachedName = prefs.getString('shopName') ?? '';
+      final cachedPhone = prefs.getString('shopPhone') ?? '';
+      final cachedAddress = prefs.getString('shopAddress') ?? '';
       if (mounted) {
         setState(() {
           _userRole = role;
           _shopId = shopId;
+          _nameController.text = cachedName;
+          _phoneController.text = cachedPhone;
+          _addressController.text = cachedAddress;
+          if (cachedName.isNotEmpty) {
+            _shopData = {
+              'name': cachedName,
+              'shopName': cachedName,
+              'phone': cachedPhone,
+              'address': cachedAddress,
+            };
+          }
         });
-      }
-
-      if (shopId == null || shopId.isEmpty) {
-        throw StateError('No active shop is associated with this account.');
       }
 
       final token = await _authService.getToken();
       if (token == null || token.isEmpty) {
-        throw StateError('No saved sign-in token is available.');
+        if (_shopData == null) {
+          throw StateError('No saved sign-in token is available.');
+        }
+        return;
       }
+
       final response = await http
           .get(
-            Uri.parse('${AuthService.baseUrl}/shops/$shopId'),
+            Uri.parse('${AuthService.baseUrl}/me'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
             },
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 8));
 
-      if (response.statusCode != 200) {
-        throw Exception(
-          'Shop details request failed (HTTP ${response.statusCode}).',
-        );
-      }
-      final data = json.decode(response.body) as Map<String, dynamic>;
-      if (mounted) {
-        setState(() {
-          _shopData = data;
-          _nameController.text = data['shopName'] ?? data['name'] ?? '';
-          _phoneController.text = data['phone'] ?? '';
-          _addressController.text = data['address'] ?? '';
-        });
+      if (response.statusCode == 200) {
+        final decoded = json.decode(response.body);
+        final shop = (decoded is Map &&
+                decoded['data'] is Map &&
+                decoded['data']['shop'] is Map)
+            ? Map<String, dynamic>.from(decoded['data']['shop'] as Map)
+            : (decoded is Map<String, dynamic> ? decoded : <String, dynamic>{});
+        final name = (shop['name'] ?? shop['shopName'] ?? cachedName).toString();
+        final phone = (shop['phone'] ?? cachedPhone).toString();
+        final address = (shop['address'] ?? cachedAddress).toString();
+        await prefs.setString('shopName', name);
+        await prefs.setString('shopPhone', phone);
+        await prefs.setString('shopAddress', address);
+        final resolvedId = (shop['id'] ?? shopId ?? '').toString();
+        if (resolvedId.isNotEmpty) {
+          await prefs.setString('shopId', resolvedId);
+        }
+        if (mounted) {
+          setState(() {
+            _shopId = resolvedId.isNotEmpty ? resolvedId : shopId;
+            _shopData = shop;
+            _nameController.text = name;
+            _phoneController.text = phone;
+            _addressController.text = address;
+            _loadError = null;
+          });
+        }
       }
     } catch (e) {
       developer.log(
-        'Error loading shop settings',
+        'Shop settings loaded from local cache (offline fallback)',
         name: 'ShopSettingsScreen',
         error: e,
       );
-      if (mounted) {
-        setState(() => _loadError = 'Could not load shop details. $e');
+      if (mounted && _shopData == null) {
+        setState(() => _loadError = 'Offline: showing saved shop details.');
       }
     } finally {
       if (mounted) {
@@ -120,7 +150,10 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen> {
       return;
     }
 
-    if (_nameController.text.trim().isEmpty) {
+    final name = _nameController.text.trim();
+    final phone = _phoneController.text.trim();
+    final address = _addressController.text.trim();
+    if (name.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Shop name cannot be empty.'),
@@ -132,50 +165,75 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen> {
 
     setState(() => _isSaving = true);
     try {
-      final token = await _authService.getToken();
-      final response = await http
-          .put(
-            Uri.parse('${AuthService.baseUrl}/shops/$_shopId'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: json.encode({
-              'shopName': _nameController.text.trim(),
-              'phone': _phoneController.text.trim(),
-              'address': _addressController.text.trim(),
-            }),
-          )
-          .timeout(const Duration(seconds: 30));
+      // 1. Save immediately locally (offline-first)
+      final prefs = await SharedPreferences.getInstance();
+      final effectiveShopId = _shopId ?? prefs.getString('shopId') ?? 'local_shop';
+      await prefs.setString('shopName', name);
+      await prefs.setString('shopPhone', phone);
+      await prefs.setString('shopAddress', address);
 
-      if (response.statusCode == 200) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Shop settings updated successfully!'),
-            backgroundColor: AppTheme.trustGreen,
-          ),
+      // 2. Attempt live /v1/me PATCH
+      bool synced = false;
+      try {
+        final token = await _authService.getToken();
+        if (token != null && token.isNotEmpty) {
+          final response = await http
+              .patch(
+                Uri.parse('${AuthService.baseUrl}/me'),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': 'Bearer $token',
+                },
+                body: json.encode({
+                  'name': name,
+                  'phone': phone,
+                  'address': address,
+                }),
+              )
+              .timeout(const Duration(seconds: 8));
+          synced = response.statusCode == 200;
+        }
+      } catch (netErr) {
+        developer.log(
+          'Shop settings saved locally, queueing sync: $netErr',
+          name: 'ShopSettingsScreen',
         );
-      } else {
-        final err =
-            json.decode(response.body)['message'] ?? 'Failed to update shop';
-        throw Exception(err);
       }
+
+      if (!synced) {
+        await LocalDatabaseService().enqueueMutation(
+          shopId: effectiveShopId,
+          tableName: 'shop',
+          recordId: effectiveShopId,
+          action: 'update',
+          payload: {
+            'name': name,
+            'phone': phone,
+            'address': address,
+          },
+          idempotencyKey:
+              'shop_update_${effectiveShopId}_${DateTime.now().millisecondsSinceEpoch}',
+        );
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            synced
+                ? 'Shop settings updated successfully!'
+                : 'Offline: Shop settings saved locally and queued for sync.',
+          ),
+          backgroundColor: synced ? AppTheme.trustGreen : AppTheme.warmAmber,
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
-      final errorStr = e.toString();
-      String message = 'Failed to update shop details.';
-      if (errorStr.contains('SocketException') ||
-          errorStr.contains('Connection reset') ||
-          errorStr.contains('ClientException') ||
-          errorStr.contains('TimeoutException')) {
-        message =
-            'Server connection error. The server may be waking up from sleep. Please try again in a few moments.';
-      } else if (errorStr.contains('Exception:')) {
-        message = errorStr.split('Exception:').last.trim();
-      }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message), backgroundColor: AppTheme.alertRed),
+        SnackBar(
+          content: Text('Failed to update shop details: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
       );
     } finally {
       if (mounted) {

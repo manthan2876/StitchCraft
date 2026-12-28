@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
@@ -129,23 +129,6 @@ class _DrawerMenuState extends State<DrawerMenu> {
                     ],
                   ),
                 
-                ListTile(
-                  leading: const Icon(Icons.handshake_outlined),
-                  title: const Text('Workshop & Partner Jobs'),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, '/my_jobs');
-                  },
-                ),
-                if (_isOwnerOrManager)
-                  ListTile(
-                    leading: const Icon(Icons.inventory_2_outlined),
-                    title: Text(context.loc.inventory_stock),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.pushNamed(context, '/inventory');
-                    },
-                  ),
                 if (_isOwnerOrManager)
                   ListTile(
                     leading: const Icon(Icons.account_balance_wallet_outlined),

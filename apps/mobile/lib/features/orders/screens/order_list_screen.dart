@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
@@ -49,11 +49,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
     'Late',
     'Pending',
     'Unpaid',
-    'Incoming',
-    'Measuring',
-    'Cutting',
     'Stitching',
-    'Checking',
     'Ready',
     'Delivered',
     'Cancelled',
@@ -73,89 +69,161 @@ class _OrderListScreenState extends State<OrderListScreen> {
     if (filter.toLowerCase() == 'due_today') return 'Due Today';
     if (filter.toLowerCase() == 'late') return 'Late';
     if (filter.toLowerCase() == 'unpaid') return 'Unpaid';
-    final match =
-        [
-          'All',
-          'Due Today',
-          'Late',
-          'Pending',
-          'Unpaid',
-          'Incoming',
-          'Measuring',
-          'Cutting',
-          'Stitching',
-          'Checking',
-          'Ready',
-          'Delivered',
-          'Cancelled',
-        ].firstWhere(
-          (element) => element.toLowerCase() == filter.toLowerCase(),
-          orElse: () => 'All',
-        );
+    final match = _allStatusTabs.firstWhere(
+      (element) => element.toLowerCase() == filter.toLowerCase(),
+      orElse: () => 'All',
+    );
     return match;
   }
+
+  final Map<String, String> _tagByOrderId = {};
+  final Map<String, String> _garmentSummaryByOrderId = {};
 
   Future<void> _loadOrders() async {
     setState(() => _isLoading = true);
     try {
+      // Load local cache first for fast display
       var list = await _localDb.getAllOrders();
 
-      if (list.isEmpty) {
-        final token = await AuthService().getToken();
-        if (token != null) {
-          final response = await http.get(
-            Uri.parse('${AuthService.baseUrl}/orders'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          );
-          if (response.statusCode == 200) {
-            final List<dynamic> remoteData = json.decode(response.body);
-            for (final rawRecord in remoteData) {
-              final Map<String, dynamic> remoteRecord =
-                  Map<String, dynamic>.from(rawRecord);
-              final String id = remoteRecord['_id'] ?? remoteRecord['id'] ?? '';
+      final token = await AuthService().getToken();
+      if (token != null && token.isNotEmpty) {
+        try {
+          final headers = {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          };
+          final responses = await Future.wait([
+            http.get(Uri.parse('${AuthService.baseUrl}/orders'), headers: headers).timeout(const Duration(seconds: 10)),
+            http.get(Uri.parse('${AuthService.baseUrl}/customers'), headers: headers).timeout(const Duration(seconds: 10)),
+            http.get(Uri.parse('${AuthService.baseUrl}/garments?limit=500'), headers: headers).timeout(const Duration(seconds: 10)),
+            http.get(Uri.parse('${AuthService.baseUrl}/balances'), headers: headers).timeout(const Duration(seconds: 10)),
+          ]);
+
+          if (responses[0].statusCode == 200) {
+            final decoded = json.decode(responses[0].body);
+            final dataMap = decoded is Map<String, dynamic>
+                ? decoded['data'] as Map<String, dynamic>?
+                : null;
+            final rawList = dataMap != null
+                ? (dataMap['orders'] is List ? dataMap['orders'] as List : const [])
+                : (decoded is List ? decoded : const []);
+
+            final Map<String, String> customerNameById = {};
+            if (responses[1].statusCode == 200) {
+              final cDec = json.decode(responses[1].body);
+              final cList = (cDec is Map && cDec['data'] is Map && cDec['data']['customers'] is List)
+                  ? cDec['data']['customers'] as List
+                  : const [];
+              for (final c in cList) {
+                if (c is Map && c['id'] != null) {
+                  customerNameById[c['id'].toString()] = (c['name'] ?? 'Customer').toString();
+                }
+              }
+            }
+
+            final Map<String, List<Map<String, dynamic>>> garmentsByOrder = {};
+            if (responses[2].statusCode == 200) {
+              final gDec = json.decode(responses[2].body);
+              final gList = (gDec is Map && gDec['data'] is Map && gDec['data']['garments'] is List)
+                  ? gDec['data']['garments'] as List
+                  : const [];
+              for (final g in gList) {
+                if (g is Map && g['order_id'] != null) {
+                  final oid = g['order_id'].toString();
+                  garmentsByOrder.putIfAbsent(oid, () => []).add(Map<String, dynamic>.from(g));
+                }
+              }
+            }
+
+            final Map<String, double> balancePaiseByOrder = {};
+            if (responses[3].statusCode == 200) {
+              final bDec = json.decode(responses[3].body);
+              final bList = (bDec is Map && bDec['data'] is Map && bDec['data']['balances'] is List)
+                  ? bDec['data']['balances'] as List
+                  : const [];
+              for (final b in bList) {
+                if (b is Map && b['order_id'] != null) {
+                  balancePaiseByOrder[b['order_id'].toString()] =
+                      (b['balance_paise'] as num?)?.toDouble() ?? 0.0;
+                }
+              }
+            }
+
+            _tagByOrderId.clear();
+            _garmentSummaryByOrderId.clear();
+            final List<Map<String, dynamic>> freshOrders = [];
+
+            for (final rawRecord in rawList) {
+              if (rawRecord is! Map) continue;
+              final Map<String, dynamic> remoteRecord = Map<String, dynamic>.from(rawRecord);
+              final String id = (remoteRecord['_id'] ?? remoteRecord['id'] ?? '').toString();
               if (id.isEmpty) continue;
+
+              final gRows = garmentsByOrder[id] ?? const [];
+              final primaryGarment = gRows.isNotEmpty ? gRows.first : null;
+              final custId = (remoteRecord['customer_id'] ?? '').toString();
+              final custName = (remoteRecord['customerName'] ?? customerNameById[custId] ?? 'Customer').toString();
+              final rawOrderDate = (remoteRecord['ordered_on'] ?? remoteRecord['date'] ?? remoteRecord['created_at'])?.toString();
+              final rawDueDate = (primaryGarment?['due_date'] ?? remoteRecord['deliveryDate'] ?? remoteRecord['ordered_on'])?.toString();
+              final totalPaise = (remoteRecord['total_paise'] as num?)?.toDouble() ?? 0.0;
+              final totalAmount = totalPaise / 100.0;
+              final resolvedBalancePaise = balancePaiseByOrder.containsKey(id)
+                  ? balancePaiseByOrder[id]!.clamp(0.0, totalPaise)
+                  : totalPaise;
+              final paidAmount = (totalPaise - resolvedBalancePaise).clamp(0.0, totalPaise) / 100.0;
+              final rawStatus = (primaryGarment?['status'] ?? remoteRecord['status'] ?? 'pending').toString();
+
+              final resolvedTag = remoteRecord['tag_no'] ?? remoteRecord['tagNo'] ?? primaryGarment?['tag_no'];
+              final tagStr = resolvedTag != null ? '#$resolvedTag' : '';
+              if (tagStr.isNotEmpty) {
+                _tagByOrderId[id] = tagStr;
+              }
+              final garmentSummary = gRows.length > 1
+                  ? '${primaryGarment?['garment_type'] ?? 'Garment'} +${gRows.length - 1}'
+                  : (primaryGarment?['garment_type'] ?? '').toString();
+              if (garmentSummary.isNotEmpty) {
+                _garmentSummaryByOrderId[id] = garmentSummary;
+              }
+
+              final orderDateMs = rawOrderDate != null
+                  ? (DateTime.tryParse(rawOrderDate)?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch)
+                  : DateTime.now().millisecondsSinceEpoch;
+              final dueDateMs = rawDueDate != null
+                  ? (DateTime.tryParse(rawDueDate)?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch)
+                  : DateTime.now().millisecondsSinceEpoch;
 
               final Map<String, dynamic> sqliteRecord = {
                 'id': id,
-                'customer_id': remoteRecord['customer'] is Map
-                    ? remoteRecord['customer']['_id']
-                    : remoteRecord['customer'] ?? '',
-                'customer_name':
-                    remoteRecord['customerName'] ?? 'Walk-in Customer',
-                'order_date': remoteRecord['date'] != null
-                    ? DateTime.parse(
-                        remoteRecord['date'].toString(),
-                      ).millisecondsSinceEpoch
-                    : DateTime.now().millisecondsSinceEpoch,
-                'due_date': remoteRecord['deliveryDate'] != null
-                    ? DateTime.parse(
-                        remoteRecord['deliveryDate'].toString(),
-                      ).millisecondsSinceEpoch
-                    : DateTime.now().millisecondsSinceEpoch,
-                'status': remoteRecord['status'] ?? 'pending',
-                'total_amount':
-                    (remoteRecord['price'] as num?)?.toDouble() ?? 0.0,
-                'description': remoteRecord['fabric'] ?? '',
+                'customer_id': custId,
+                'customer_name': custName,
+                'order_date': orderDateMs,
+                'due_date': dueDateMs,
+                'status': rawStatus,
+                'total_amount': totalAmount,
+                'advance_amount': paidAmount,
+                'description': (primaryGarment?['notes'] ?? remoteRecord['notes'] ?? '').toString(),
+                'item_types': garmentSummary,
                 'sync_status': 0,
                 'updated_at': DateTime.now().millisecondsSinceEpoch,
               };
-              final hasPending = await _localDb.hasPendingMutation(
-                'orders',
-                id,
-              );
+
+              freshOrders.add({
+                ...sqliteRecord,
+                'garment_type': garmentSummary,
+                'tag_no': resolvedTag,
+                'order_tag': tagStr,
+                'balance_amount': resolvedBalancePaise / 100.0,
+              });
+
+              final hasPending = await _localDb.hasPendingMutation('orders', id);
               if (!hasPending) {
-                await _localDb.insertRecord(
-                  'orders',
-                  sqliteRecord,
-                  fromRepository: true,
-                );
+                await _localDb.insertRecord('orders', sqliteRecord, fromRepository: true);
               }
             }
-            list = await _localDb.getAllOrders();
+            list = freshOrders;
           }
+        } catch (netErr) {
+          debugPrint("Remote orders refresh note (using local cache): $netErr");
         }
       }
 
@@ -178,13 +246,15 @@ class _OrderListScreenState extends State<OrderListScreen> {
         .where((o) => _matchesStatus(o, _selectedStatusTab))
         .toList();
 
-    // 2. Search Query Filter
+    // 2. Search Query Filter (supports #tag, tag number, customer name, garment, id)
     if (_searchQuery.isNotEmpty) {
+      final q = _searchQuery.toLowerCase().trim();
       result = result.where((o) {
         final name = (o['customer_name'] ?? '').toString().toLowerCase();
         final id = (o['id'] ?? '').toString().toLowerCase();
-        return name.contains(_searchQuery.toLowerCase()) ||
-            id.contains(_searchQuery.toLowerCase());
+        final tag = (_tagByOrderId[id] ?? o['order_tag'] ?? '').toString().toLowerCase();
+        final garment = (_garmentSummaryByOrderId[id] ?? o['garment_type'] ?? o['item_types'] ?? '').toString().toLowerCase();
+        return name.contains(q) || id.contains(q) || tag.contains(q) || garment.contains(q);
       }).toList();
     }
 
@@ -575,7 +645,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
                             FilledButton.icon(
                               onPressed: () => Navigator.pushNamed(
                                 context,
-                                '/create_order_customer',
+                                '/create_order',
                               ),
                               icon: const Icon(Icons.add),
                               label: const Text('Create new order'),
@@ -610,13 +680,13 @@ class _OrderListScreenState extends State<OrderListScreen> {
                       itemCount: _filteredOrders.length,
                       itemBuilder: (context, index) {
                         final order = _filteredOrders[index];
+                        final String rawOrderId = (order['id'] ?? '').toString();
                         final String idStr =
-                            order['id']
-                                ?.toString()
-                                .split('-')
-                                .first
-                                .toUpperCase() ??
-                            '';
+                            (_tagByOrderId[rawOrderId] ??
+                                    order['order_tag'] ??
+                                    (order['tag_no'] != null ? '#${order['tag_no']}' : null) ??
+                                    rawOrderId.split('-').first.toUpperCase())
+                                .toString();
                         final String nameStr =
                             order['customer_name'] ?? 'Walk-in Customer';
                         final double amount =
@@ -624,10 +694,9 @@ class _OrderListScreenState extends State<OrderListScreen> {
                         final double paid =
                             (order['advance_amount'] as num?)?.toDouble() ??
                             0.0;
-                        final double balance = (amount - paid).clamp(
-                          0,
-                          double.infinity,
-                        );
+                        final double balance = order['balance_amount'] != null
+                            ? ((order['balance_amount'] as num).toDouble()).clamp(0, double.infinity)
+                            : (amount - paid).clamp(0, double.infinity);
                         final String status = order['status'] ?? 'pending';
                         final dueDate = _parseDate(order['due_date']);
                         final dueText = _formatOrderDate(dueDate);
@@ -641,7 +710,9 @@ class _OrderListScreenState extends State<OrderListScreen> {
                             ].contains(status.toLowerCase());
                         final isPendingSync = (order['sync_status'] ?? 0) != 0;
                         final rawGarment =
-                            (order['garment_type'] ??
+                            (_garmentSummaryByOrderId[rawOrderId] ??
+                                    order['garment_type'] ??
+                                    order['item_types'] ??
                                     order['description'] ??
                                     '')
                                 .toString();
@@ -698,10 +769,15 @@ class _OrderListScreenState extends State<OrderListScreen> {
                                 const SizedBox(height: 8),
                                 Text(
                                   '$dueText • '
-                                  'Balance ${CurrencyUtils.formatINR(balance, showDecimals: false)}'
+                                  '${balance <= 0.01 ? 'Paid' : 'Balance ${CurrencyUtils.formatINR(balance, showDecimals: false)}'}'
                                   '${isOverdue ? ' • Late' : ''}',
                                   style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
+                                    color: balance <= 0.01
+                                        ? AppTheme.trustGreen
+                                        : theme.colorScheme.onSurfaceVariant,
+                                    fontWeight: balance <= 0.01
+                                        ? FontWeight.w600
+                                        : FontWeight.normal,
                                   ),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
