@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
@@ -111,6 +112,159 @@ class SyncService {
     };
   }
 
+  /// Re-queues all local records in dependency order (preserving UUIDs) so
+  /// any missing parent household/customer/order created before the UUID fix
+  /// is pushed cleanly to Supabase.
+  Future<void> resyncAllLocalData() async {
+    final db = await _localDb.database;
+    if (db == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = prefs.getString('shopId') ?? '';
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    await db.transaction((txn) async {
+      await txn.delete('mutation_outbox', where: "status = 'failed'");
+
+      Future<void> queueTable(
+        String table,
+        Map<String, dynamic> Function(Map<String, dynamic>) toPayload,
+      ) async {
+        final rows = await txn.query(
+          table,
+          where: 'deleted_at IS NULL',
+        );
+        for (final row in rows) {
+          final id = (row['id'] ?? '').toString();
+          if (id.isEmpty) continue;
+          final existing = await txn.query(
+            'mutation_outbox',
+            where: "entity_type = ? AND entity_id = ? AND status = 'pending'",
+            whereArgs: [table, id],
+            limit: 1,
+          );
+          if (existing.isNotEmpty) continue;
+          final mutId = 'resync-$table-$id';
+          await txn.insert(
+            'mutation_outbox',
+            {
+              'id': mutId,
+              'shop_id': (row['shop_id'] ?? shopId).toString(),
+              'entity_type': table,
+              'entity_id': id,
+              'operation': 'create',
+              'payload': jsonEncode(toPayload(row)),
+              'base_version': 1,
+              'client_mutation_id': mutId,
+              'status': 'pending',
+              'retry_count': 0,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+
+      await queueTable('households', (r) => {
+            'id': r['id'],
+            'family_name': r['family_name'],
+            'phone': r['phone'],
+            'address': r['address'],
+            'area': r['area'],
+          });
+      await queueTable('customers', (r) => {
+            'id': r['id'],
+            'household_id': r['household_id'],
+            'name': r['name'],
+            'phone': r['phone'],
+            'email': r['email'],
+            'address': r['address'],
+            'notes': r['notes'],
+          });
+      await queueTable('garment_catalog', (r) => {
+            'id': r['id'],
+            'name': r['name'],
+            'default_price_paise': r['default_price_paise'] ?? 0,
+            'measurement_fields': r['measurement_fields_json'] is String
+                ? jsonDecode(r['measurement_fields_json'] as String)
+                : (r['measurement_fields_json'] ?? []),
+            'sample_image_path': r['sample_image_path'],
+          });
+      await queueTable('orders', (r) => {
+            'id': r['id'],
+            'customer_id': r['customer_id'],
+            'order_number': r['order_number'],
+            'tag_no': r['tag_no'],
+            'ordered_on': r['ordered_on'],
+            'total_paise': r['total_paise'] ?? 0,
+            'notes': r['notes'],
+          });
+      await queueTable('garments', (r) => {
+            'id': r['id'],
+            'order_id': r['order_id'],
+            'tag_no': r['tag_no'],
+            'garment_type': r['garment_type'],
+            'due_date': r['due_date'],
+            'status': r['status'],
+            'urgent': (r['urgent'] as num?)?.toInt() == 1 || r['urgent'] == true,
+            'price_paise': r['price_paise'] ?? 0,
+            'lining_paise': r['lining_paise'] ?? 0,
+            'has_sample': (r['has_sample'] as num?)?.toInt() == 1 || r['has_sample'] == true,
+            'notes': r['notes'],
+          });
+      // Only resync payments whose parent order is still present (non-deleted)
+      final activeOrders = await txn.query(
+        'orders',
+        columns: ['id'],
+        where: 'deleted_at IS NULL',
+      );
+      final activeOrderIds =
+          activeOrders.map((o) => (o['id'] ?? '').toString()).toSet();
+
+      final paymentRows = await txn.query('payments');
+      for (final row in paymentRows) {
+        final id = (row['id'] ?? '').toString();
+        final orderId = (row['order_id'] ?? '').toString();
+        if (id.isEmpty || !activeOrderIds.contains(orderId)) continue;
+        final existing = await txn.query(
+          'mutation_outbox',
+          where: "entity_type = ? AND entity_id = ? AND status = 'pending'",
+          whereArgs: ['payments', id],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) continue;
+        final mutId = 'resync-payments-$id';
+        await txn.insert(
+          'mutation_outbox',
+          {
+            'id': mutId,
+            'shop_id': (row['shop_id'] ?? shopId).toString(),
+            'entity_type': 'payments',
+            'entity_id': id,
+            'operation': 'create',
+            'payload': jsonEncode({
+              'id': row['id'],
+              'order_id': row['order_id'],
+              'kind': row['kind'],
+              'amount_paise': row['amount_paise'],
+              'method': row['method'],
+              'paid_at': row['paid_at'],
+            }),
+            'base_version': 1,
+            'client_mutation_id': mutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+
+    await syncAll();
+  }
+
   /// Pushes pending outbox mutations in dependency order, then pulls
   /// incremental changes from `/v1/sync/changes`.
   Future<void> syncAll() async {
@@ -179,9 +333,10 @@ class SyncService {
         )
         .timeout(const Duration(seconds: 20));
 
+    debugPrint('[Sync] POST $baseUrl/sync/push (${sorted.length} items) -> ${resp.statusCode}');
+
     if (resp.statusCode != 200) {
-      developer.log('sync/push failed: ${resp.statusCode} ${resp.body}',
-          name: 'SyncService');
+      debugPrint('[Sync] push failed: ${resp.statusCode} ${resp.body}');
       return;
     }
 
@@ -197,6 +352,9 @@ class SyncService {
       if (raw is! Map) continue;
       final mutId = (raw['clientMutationId'] ?? '').toString();
       final status = (raw['status'] ?? '').toString();
+      final entity = (raw['entity'] ?? '').toString();
+      final err = (raw['error'] ?? '').toString();
+      debugPrint('[Sync] result $entity -> $status ${err.isNotEmpty ? "($err)" : ""}');
       if (mutId.isEmpty) continue;
 
       if (status == 'applied' || status == 'duplicate') {
@@ -267,10 +425,23 @@ class SyncService {
       hasMore = data['hasMore'] == true && nextSeq > since;
 
       if (changes.isNotEmpty) {
+        // Protect records with active local pending/conflict edits from overwrite
+        final localProtected = <String>{};
+        final protectedRows = await db.query(
+          'mutation_outbox',
+          columns: ['entity_type', 'entity_id'],
+          where: "status IN ('pending', 'conflict')",
+        );
+        for (final pr in protectedRows) {
+          localProtected.add('${pr['entity_type']}:${pr['entity_id']}');
+        }
+
         await db.transaction((txn) async {
           for (final raw in changes) {
             if (raw is! Map) continue;
             final entity = (raw['entity'] ?? '').toString();
+            final entityId = (raw['entityId'] ?? '').toString();
+            if (localProtected.contains('$entity:$entityId')) continue;
             final row = raw['row'];
             if (row is! Map) continue;
             final map = _mapServerRow(entity, Map<String, dynamic>.from(row));

@@ -988,33 +988,108 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final db = await _localDb.database;
     if (db != null) {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      if (delete) {
-        await db.update(
-          'orders',
-          {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
-          where: 'id = ?',
-          whereArgs: [_orderId],
-        );
-        await db.update(
-          'garments',
-          {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
-          where: 'order_id = ?',
-          whereArgs: [_orderId],
-        );
-      } else {
-        await db.update(
-          'orders',
-          {'cancelled_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
-          where: 'id = ?',
-          whereArgs: [_orderId],
-        );
-        await db.update(
-          'garments',
-          {'status': 'cancelled', 'sync_status': 1, 'updated_at': nowMs},
-          where: "order_id = ? AND status IN ('pending', 'stitching', 'ready')",
-          whereArgs: [_orderId],
-        );
-      }
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final orderVersion = (_order?['version'] as num?)?.toInt() ?? 1;
+
+      await db.transaction((txn) async {
+        if (delete) {
+          await txn.update(
+            'orders',
+            {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
+            where: 'id = ?',
+            whereArgs: [_orderId],
+          );
+          await txn.update(
+            'garments',
+            {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
+            where: 'order_id = ?',
+            whereArgs: [_orderId],
+          );
+          final oMutId = _uuid.v4();
+          await txn.insert('mutation_outbox', {
+            'id': oMutId,
+            'shop_id': _shopId,
+            'entity_type': 'orders',
+            'entity_id': _orderId,
+            'operation': 'delete',
+            'payload': jsonEncode({'id': _orderId}),
+            'base_version': orderVersion,
+            'client_mutation_id': oMutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          });
+          for (final g in _garments) {
+            final gId = (g['id'] ?? '').toString();
+            if (gId.isEmpty) continue;
+            final gMutId = _uuid.v4();
+            await txn.insert('mutation_outbox', {
+              'id': gMutId,
+              'shop_id': _shopId,
+              'entity_type': 'garments',
+              'entity_id': gId,
+              'operation': 'delete',
+              'payload': jsonEncode({'id': gId}),
+              'base_version': (g['version'] as num?)?.toInt() ?? 1,
+              'client_mutation_id': gMutId,
+              'status': 'pending',
+              'retry_count': 0,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+            });
+          }
+        } else {
+          await txn.update(
+            'orders',
+            {'cancelled_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
+            where: 'id = ?',
+            whereArgs: [_orderId],
+          );
+          await txn.update(
+            'garments',
+            {'status': 'cancelled', 'sync_status': 1, 'updated_at': nowMs},
+            where: "order_id = ? AND status IN ('pending', 'stitching', 'ready')",
+            whereArgs: [_orderId],
+          );
+          final oMutId = _uuid.v4();
+          await txn.insert('mutation_outbox', {
+            'id': oMutId,
+            'shop_id': _shopId,
+            'entity_type': 'orders',
+            'entity_id': _orderId,
+            'operation': 'update',
+            'payload': jsonEncode({'cancelled_at': nowIso}),
+            'base_version': orderVersion,
+            'client_mutation_id': oMutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          });
+          for (final g in _garments) {
+            final st = (g['status'] ?? '').toString().toLowerCase();
+            if (st != 'pending' && st != 'stitching' && st != 'ready') continue;
+            final gId = (g['id'] ?? '').toString();
+            if (gId.isEmpty) continue;
+            final gMutId = _uuid.v4();
+            await txn.insert('mutation_outbox', {
+              'id': gMutId,
+              'shop_id': _shopId,
+              'entity_type': 'garments',
+              'entity_id': gId,
+              'operation': 'update',
+              'payload': jsonEncode({'status': 'cancelled'}),
+              'base_version': (g['version'] as num?)?.toInt() ?? 1,
+              'client_mutation_id': gMutId,
+              'status': 'pending',
+              'retry_count': 0,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+            });
+          }
+        }
+      });
       DatabaseService.orderSignal.add(null);
     }
     if (mounted) Navigator.pop(context, true);
@@ -1027,19 +1102,42 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final db = await _localDb.database;
     if (db == null) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final gId = (garment['id'] ?? '').toString();
     final count = ((garment['alteration_count'] as num?)?.toInt() ?? 0) + 1;
-    await db.update(
-      'garments',
-      {
+    await db.transaction((txn) async {
+      await txn.update(
+        'garments',
+        {
+          'status': 'pending',
+          'due_date': newDue,
+          'alteration_count': count,
+          'sync_status': 1,
+          'updated_at': nowMs,
+        },
+        where: 'id = ?',
+        whereArgs: [gId],
+      );
+      final mutId = _uuid.v4();
+      await txn.insert('mutation_outbox', {
+        'id': mutId,
+        'shop_id': _shopId,
+        'entity_type': 'garments',
+        'entity_id': gId,
+        'operation': 'update',
+        'payload': jsonEncode({
+          'status': 'pending',
+          'due_date': newDue,
+          'alteration_count': count,
+        }),
+        'base_version': (garment['version'] as num?)?.toInt() ?? 1,
+        'client_mutation_id': mutId,
         'status': 'pending',
-        'due_date': newDue,
-        'alteration_count': count,
-        'sync_status': 1,
-        'updated_at': nowMs,
-      },
-      where: 'id = ?',
-      whereArgs: [garment['id']],
-    );
+        'retry_count': 0,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+    });
     DatabaseService.orderSignal.add(null);
     await _loadOrder();
   }

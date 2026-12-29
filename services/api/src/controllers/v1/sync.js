@@ -92,16 +92,35 @@ export const pushMutations = async (req, res) => {
         .select('mutation_id')
         .single();
       if (recorded.error && recorded.error.message && /duplicate|unique/i.test(recorded.error.message)) {
-        results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
-        continue;
+        const { data: existingMut } = await client
+          .from('sync_mutations')
+          .select('response')
+          .eq('shop_id', shop.id)
+          .eq('mutation_id', String(mutationId))
+          .maybeSingle();
+        if (existingMut?.response?.applied === true) {
+          results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+          continue;
+        }
+        // Previous attempt did not succeed (response is null or rejected) — allow retry!
+      } else if (recorded.error) {
+        throw recorded.error;
       }
-      if (recorded.error) throw recorded.error;
     } catch (recordError) {
       if (recordError.message && /duplicate|unique/i.test(recordError.message)) {
-        results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
-        continue;
+        const { data: existingMut } = await client
+          .from('sync_mutations')
+          .select('response')
+          .eq('shop_id', shop.id)
+          .eq('mutation_id', String(mutationId))
+          .maybeSingle();
+        if (existingMut?.response?.applied === true) {
+          results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+          continue;
+        }
+      } else {
+        throw recordError;
       }
-      throw recordError;
     }
 
     try {
@@ -112,7 +131,14 @@ export const pushMutations = async (req, res) => {
           ...fieldsPayload,
         };
         const created = await client.from(entity).insert(insertPayload).select().single();
-        if (created.error) throw created.error;
+        if (created.error) {
+          if (/duplicate key value.*pkey/i.test(created.error.message || '')) {
+            await client.from('sync_mutations').update({ response: { applied: true, entityId } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+            results.push({ clientMutationId: mutationId, entity, entityId, status: 'applied' });
+            continue;
+          }
+          throw created.error;
+        }
         await client.from('sync_mutations').update({ response: { applied: true, entityId: created.data.id } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
         results.push({ clientMutationId: mutationId, entity, entityId: created.data.id, status: 'applied' });
       } else if (op === 'update') {
@@ -163,7 +189,13 @@ export const pushMutations = async (req, res) => {
         results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'INVALID_OPERATION', error: `Unsupported op ${op}` });
       }
     } catch (applyError) {
-      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'APPLY_FAILED', error: applyError.message });
+      console.error('[sync/push] apply failed:', { entity, op, entityId, message: applyError?.message, details: applyError?.details, code: applyError?.code });
+      await client
+        .from('sync_mutations')
+        .update({ response: { rejected: applyError?.message || 'APPLY_FAILED', code: applyError?.code || null } })
+        .eq('mutation_id', String(mutationId))
+        .eq('shop_id', shop.id);
+      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: applyError?.code || 'APPLY_FAILED', error: applyError.message });
     }
   }
 

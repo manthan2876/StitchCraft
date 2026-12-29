@@ -75,6 +75,19 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
     }
   }
 
+  Future<void> _resyncAll() async {
+    setState(() => _isSyncing = true);
+    try {
+      await _syncService.resyncAllLocalData();
+    } catch (_) {
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncing = false);
+        await _loadStatus();
+      }
+    }
+  }
+
   String _plainLabel(String? entityType) {
     switch ((entityType ?? '').toLowerCase()) {
       case 'households':
@@ -215,6 +228,11 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                   isLoading: _isSyncing,
                   onPressed: _isSyncing ? null : _syncNow,
                 ),
+                const SizedBox(height: AppSpacing.small),
+                OutlinedButton(
+                  onPressed: _isSyncing ? null : _resyncAll,
+                  child: const Text('Push all local data'),
+                ),
                 if (hasAttention) ...[
                   const SizedBox(height: AppSpacing.large),
                   Text(
@@ -248,6 +266,15 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                             Text(
                               'Saved online: ${_summaryText(item['conflict_server_json']?.toString())}',
                               style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                          if (item['last_error'] != null &&
+                              item['last_error'].toString().trim().isNotEmpty) ...[
+                            const SizedBox(height: AppSpacing.xSmall),
+                            Text(
+                              'Reason: ${item['last_error']}',
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: lateColor),
                             ),
                           ],
                           const SizedBox(height: AppSpacing.insideCard),
