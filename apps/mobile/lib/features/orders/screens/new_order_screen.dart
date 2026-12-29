@@ -1,60 +1,63 @@
 import 'dart:convert';
-import 'dart:developer' as developer;
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
-import 'package:stitchcraft/core/repositories/customer_repository.dart';
-import 'package:stitchcraft/core/repositories/order_repository.dart';
-import 'package:stitchcraft/core/services/auth_service.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart';
+import 'package:uuid/uuid.dart';
+import 'package:stitchcraft/core/repositories/household_repository.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
+import 'package:stitchcraft/core/services/device_contacts_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
-import 'package:stitchcraft/core/services/notification_service.dart';
-import 'package:stitchcraft/core/services/whatsapp_service.dart';
-import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
-import 'package:stitchcraft/core/utils/phone_utils.dart';
-import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
-import 'package:stitchcraft/core/widgets/neo_card.dart';
-import 'package:uuid/uuid.dart';
+import 'package:stitchcraft/core/utils/date_ist.dart';
+import 'package:stitchcraft/core/widgets/primary_button.dart';
 
-class _OrderLineItem {
-  final String id;
-  String apparelType;
-  int quantity = 1;
-  final TextEditingController priceCtrl;
-  final TextEditingController fabricCtrl;
-  bool needsAster = false;
-  final TextEditingController asterPriceCtrl;
+class _DraftGarment {
+  String type;
+  int quantity;
+  int pricePaise;
+  int liningPaise;
+  bool urgent;
+  String fabricNote;
+  String? samplePhotoPath;
 
-  _OrderLineItem({
-    required this.id,
-    this.apparelType = 'Blouse',
-    String price = '',
-    String fabric = '',
-    String asterPrice = '',
-  }) : priceCtrl = TextEditingController(text: price),
-       fabricCtrl = TextEditingController(text: fabric),
-       asterPriceCtrl = TextEditingController(text: asterPrice);
+  _DraftGarment({
+    required this.type,
+    this.quantity = 1,
+    this.pricePaise = 0,
+    this.liningPaise = 0,
+    this.urgent = false,
+    this.fabricNote = '',
+    this.samplePhotoPath,
+  });
 
-  void dispose() {
-    priceCtrl.dispose();
-    fabricCtrl.dispose();
-    asterPriceCtrl.dispose();
-  }
+  int get lineTotalPaise => quantity * (pricePaise + liningPaise);
+
+  Map<String, dynamic> toJson() => {
+        'type': type,
+        'quantity': quantity,
+        'pricePaise': pricePaise,
+        'liningPaise': liningPaise,
+        'urgent': urgent,
+        'fabricNote': fabricNote,
+        'samplePhotoPath': samplePhotoPath,
+      };
+
+  factory _DraftGarment.fromJson(Map<String, dynamic> json) => _DraftGarment(
+        type: (json['type'] ?? 'Blouse').toString(),
+        quantity: ((json['quantity'] as num?)?.toInt() ?? 1).clamp(1, 50),
+        pricePaise: (json['pricePaise'] as num?)?.toInt() ?? 0,
+        liningPaise: (json['liningPaise'] as num?)?.toInt() ?? 0,
+        urgent: json['urgent'] == true,
+        fabricNote: (json['fabricNote'] ?? '').toString(),
+        samplePhotoPath: json['samplePhotoPath']?.toString(),
+      );
 }
 
-/// Unified single-page Order Creation screen matching the web flow (`NewOrder.jsx`).
-/// Built offline-first: reads/writes encrypted SQLite & mutation_outbox first,
-/// then opportunistically syncs with the `/v1` API when online.
+/// 3-step New Order screen per docs/StitchCraft mobile app build document.md (Section 5.4):
+/// 1. Who   2. What   3. When and money
+/// Saves draft automatically and persists strictly to local SQLite + mutation_outbox.
 class NewOrderScreen extends StatefulWidget {
   const NewOrderScreen({super.key});
 
@@ -63,56 +66,58 @@ class NewOrderScreen extends StatefulWidget {
 }
 
 class _NewOrderScreenState extends State<NewOrderScreen> {
-  final _localDb = LocalDatabaseService();
-  final _authService = AuthService();
-  final _picker = ImagePicker();
-
-  static const List<String> _defaultGarmentTypes = [
-    'Blouse',
-    'Kurti',
-    'Lehenga',
-    'Suit',
-    'Shirt',
-    'Pant',
-    'Dress',
+  static const _draftKey = 'new_order_draft_v2';
+  static const _defaultTypes = [
+    ('Blouse', 50000),
+    ('Kurti', 45000),
+    ('Suit', 80000),
+    ('Lehenga', 150000),
+    ('Shirt', 40000),
+    ('Pant', 45000),
+    ('Dress', 70000),
   ];
 
-  bool _isBootstrapping = true;
-  bool _isSubmitting = false;
+  final _localDb = LocalDatabaseService();
+  final _householdRepo = HouseholdRepository();
+  final _picker = ImagePicker();
+  final _uuid = const Uuid();
+
+  bool _isLoading = true;
+  bool _isSaving = false;
   bool _didReadArgs = false;
+  int _step = 0; // 0: Who, 1: What, 2: When & money
 
-  // Client Settings
-  String _custMode = 'select'; // 'select' | 'new'
-  List<Map<String, dynamic>> _customers = [];
+  String _shopId = '';
+  int _dailyCapacity = 3;
+
+  // Step 1: Who
+  final _whoSearchCtrl = TextEditingController();
+  final _newFamilyNameCtrl = TextEditingController();
+  final _newPhoneCtrl = TextEditingController();
+  List<Map<String, dynamic>> _members = [];
   String? _selectedCustomerId;
-  final _newCustNameCtrl = TextEditingController();
-  final _newCustPhoneCtrl = TextEditingController();
+  String? _selectedCustomerName;
+  String? _selectedHouseholdId;
+  bool _showQuickAddFamily = false;
 
-  // Catalog & Garments
-  List<Map<String, dynamic>> _catalogItems = [];
-  final List<_OrderLineItem> _items = [];
+  // Step 2: What
+  List<Map<String, dynamic>> _catalog = [];
+  final List<_DraftGarment> _garments = [];
 
-  // Delivery & Payment
-  DateTime _deliveryDate = DateTime.now().add(const Duration(days: 7));
-  final _totalAmountCtrl = TextEditingController();
-  final _advancePaidCtrl = TextEditingController();
-
-  // Measurement / Maap
-  String _measurementType = 'Maap'; // 'Maap' | 'Measurements'
-  String? _maapPhotoPath;
-  String? _maapPhotoError;
-  final Map<String, TextEditingController> _measurementCtrls = {};
+  // Step 3: When & money
+  String _dueDateIso = IstDate.formatIso(
+    IstDate.nowIst().add(const Duration(days: 7)),
+  );
+  Map<String, int> _dayLoad = {};
+  final _advanceCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
-
-  // Validation
-  String? _submitError;
-  Map<String, String> _fieldErrors = {};
+  String _paymentMethod = 'cash';
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _items.add(_OrderLineItem(id: 'item_1', apparelType: 'Blouse'));
-    _loadInitialData();
+    _bootstrap();
   }
 
   @override
@@ -122,1967 +127,987 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
     _didReadArgs = true;
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is Map) {
-      final passedCust = args['customer'];
-      final passedCustId = (args['customerId'] ??
-              (passedCust is Map ? (passedCust['id'] ?? passedCust['_id']) : null))
-          ?.toString();
-      if (passedCustId != null && passedCustId.isNotEmpty) {
-        _custMode = 'select';
-        _selectedCustomerId = passedCustId;
-        _preloadCustomerMeasurements(passedCustId);
+      if (args['householdId'] != null) {
+        _selectedHouseholdId = args['householdId'].toString();
       }
-      final passedMeas = args['measurements'];
-      if (passedMeas is Map) {
-        _applyMeasurementValues(Map<String, dynamic>.from(passedMeas));
+      if (args['customerId'] != null) {
+        _selectedCustomerId = args['customerId'].toString();
       }
     }
   }
 
   @override
   void dispose() {
-    _newCustNameCtrl.dispose();
-    _newCustPhoneCtrl.dispose();
-    _totalAmountCtrl.dispose();
-    _advancePaidCtrl.dispose();
+    _whoSearchCtrl.dispose();
+    _newFamilyNameCtrl.dispose();
+    _newPhoneCtrl.dispose();
+    _advanceCtrl.dispose();
     _notesCtrl.dispose();
-    for (final it in _items) {
-      it.dispose();
-    }
-    for (final c in _measurementCtrls.values) {
-      c.dispose();
-    }
     super.dispose();
   }
 
-  Future<void> _loadInitialData() async {
+  Future<void> _bootstrap() async {
     final prefs = await SharedPreferences.getInstance();
-    final shopId = prefs.getString('shopId');
+    final shopId = prefs.getString('shopId') ?? '';
+    final capacity = (prefs.getInt('dailyCapacity') ?? 3).clamp(1, 50);
 
-    // 1. Load cached customers immediately (offline-first)
-    try {
-      final localCusts = await _localDb.getAllCustomers(shopId: shopId);
-      if (mounted) {
-        setState(() {
-          _customers = _dedupeCustomers(localCusts);
-          if (_selectedCustomerId == null && _customers.isNotEmpty) {
-            _selectedCustomerId =
-                (_customers.first['id'] ?? _customers.first['_id']).toString();
-          }
-        });
-        if (_selectedCustomerId != null) {
-          _preloadCustomerMeasurements(_selectedCustomerId!);
-        }
-      }
-    } catch (e) {
-      developer.log('Local customers load note: $e', name: 'NewOrderScreen');
-    }
+    final members = <Map<String, dynamic>>[];
+    final catalog = <Map<String, dynamic>>[];
+    final dayLoad = <String, int>{};
 
-    // 2. Load cached garment catalog immediately
-    try {
-      final cachedCatalog = prefs.getString('cached_garment_catalog');
-      if (cachedCatalog != null && cachedCatalog.isNotEmpty) {
-        final list = (json.decode(cachedCatalog) as List)
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        if (list.isNotEmpty && mounted) {
-          _applyCatalog(list);
-        }
-      }
-    } catch (_) {}
+    final db = await _localDb.database;
+    if (db != null) {
+      members.addAll(
+        await db.rawQuery('''
+          SELECT
+            c.id,
+            c.name,
+            COALESCE(c.phone, h.phone, '') AS phone,
+            c.household_id,
+            COALESCE(h.family_name, c.name) AS family_name,
+            COALESCE(h.area, '') AS area
+          FROM customers c
+          LEFT JOIN households h ON h.id = c.household_id
+          WHERE c.deleted_at IS NULL
+          ORDER BY COALESCE(h.family_name, c.name) COLLATE NOCASE ASC, c.name ASC
+        '''),
+      );
 
-    if (mounted) setState(() => _isBootstrapping = false);
+      catalog.addAll(
+        await db.query(
+          'garment_catalog',
+          where: 'deleted_at IS NULL',
+          orderBy: 'name COLLATE NOCASE ASC',
+        ),
+      );
 
-    // 3. Opportunistically refresh customers + catalog from /v1
-    try {
-      final token = await _authService.getToken();
-      if (token == null || token.isEmpty) return;
-      final headers = {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      };
-
-      final results = await Future.wait([
-        http
-            .get(Uri.parse('${AuthService.baseUrl}/customers'), headers: headers)
-            .timeout(const Duration(seconds: 8))
-            .catchError((_) => http.Response('', 0)),
-        http
-            .get(
-              Uri.parse('${AuthService.baseUrl}/garment-catalog'),
-              headers: headers,
-            )
-            .timeout(const Duration(seconds: 8))
-            .catchError((_) => http.Response('', 0)),
-      ]);
-
-      if (results[0].statusCode == 200) {
-        final decoded = json.decode(results[0].body);
-        final rawList = (decoded is Map &&
-                decoded['data'] is Map &&
-                decoded['data']['customers'] is List)
-            ? decoded['data']['customers'] as List
-            : const [];
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        final mapped = <Map<String, dynamic>>[];
-        for (final raw in rawList) {
-          if (raw is! Map) continue;
-          final id = (raw['id'] ?? raw['_id'] ?? '').toString();
-          if (id.isEmpty) continue;
-          final rec = {
-            'id': id,
-            'name': (raw['name'] ?? 'Customer').toString(),
-            'phone': (raw['phone'] ?? '').toString(),
-            'email': (raw['email'] ?? '').toString(),
-            'shop_id': shopId,
-            'sync_status': 0,
-            'updated_at': nowMs,
-          };
-          mapped.add(rec);
-          if (!await _localDb.hasPendingMutation('customers', id)) {
-            await _localDb.insertRecord('customers', rec, fromRepository: true);
-          }
-        }
-        if (mounted && mapped.isNotEmpty) {
-          final merged = await _localDb.getAllCustomers(shopId: shopId);
-          setState(() {
-            _customers = _dedupeCustomers(merged);
-            if (_selectedCustomerId == null && _customers.isNotEmpty) {
-              _selectedCustomerId =
-                  (_customers.first['id'] ?? _customers.first['_id']).toString();
-            }
-          });
+      final loadRows = await db.rawQuery('''
+        SELECT substr(due_date, 1, 10) AS d, COUNT(*) AS cnt
+        FROM garments
+        WHERE deleted_at IS NULL AND status NOT IN ('delivered', 'cancelled')
+        GROUP BY substr(due_date, 1, 10)
+      ''');
+      for (final r in loadRows) {
+        final d = (r['d'] ?? '').toString();
+        if (d.isNotEmpty) {
+          dayLoad[d] = (r['cnt'] as num?)?.toInt() ?? 0;
         }
       }
 
-      if (results[1].statusCode == 200) {
-        final decoded = json.decode(results[1].body);
-        final rawItems = (decoded is Map &&
-                decoded['data'] is Map &&
-                decoded['data']['items'] is List)
-            ? decoded['data']['items'] as List
-            : const [];
-        final list = rawItems
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        if (list.isNotEmpty) {
-          await prefs.setString('cached_garment_catalog', json.encode(list));
-          if (mounted) _applyCatalog(list);
-        }
-      }
-    } catch (e) {
-      developer.log('NewOrder remote refresh note: $e', name: 'NewOrderScreen');
-    }
-  }
-
-  void _applyCatalog(List<Map<String, dynamic>> list) {
-    setState(() {
-      _catalogItems = list;
-      if (_items.isNotEmpty && _items.first.priceCtrl.text.trim().isEmpty) {
-        final first = list.first;
-        final name = (first['name'] ?? 'Blouse').toString();
-        final defaultPaise = (first['default_price_paise'] as num?)?.toDouble();
-        _items.first.apparelType = name;
-        if (defaultPaise != null && defaultPaise > 0) {
-          final priceStr = (defaultPaise / 100).toStringAsFixed(0);
-          _items.first.priceCtrl.text = priceStr;
-          if (_totalAmountCtrl.text.trim().isEmpty) {
-            _totalAmountCtrl.text = priceStr;
-          }
-        }
-      }
-    });
-  }
-
-  List<Map<String, dynamic>> _dedupeCustomers(List<Map<String, dynamic>> list) {
-    final seenIds = <String>{};
-    final out = <Map<String, dynamic>>[];
-    for (final c in list) {
-      final id = (c['id'] ?? c['_id'] ?? '').toString();
-      if (id.isEmpty || seenIds.add(id)) {
-        out.add(c);
-      }
-    }
-    return out;
-  }
-
-  List<String> get _garmentOptions {
-    if (_catalogItems.isNotEmpty) {
-      final names = _catalogItems
-          .map((c) => (c['name'] ?? '').toString().trim())
-          .where((n) => n.isNotEmpty)
-          .toList();
-      if (names.isNotEmpty) return names;
-    }
-    return _defaultGarmentTypes;
-  }
-
-  double? _catalogPriceFor(String garmentName) {
-    for (final c in _catalogItems) {
-      if ((c['name'] ?? '').toString().toLowerCase() ==
-          garmentName.toLowerCase()) {
-        final p = (c['default_price_paise'] as num?)?.toDouble();
-        if (p != null && p > 0) return p / 100.0;
-      }
-    }
-    return null;
-  }
-
-  Future<void> _preloadCustomerMeasurements(String customerId) async {
-    // 1. Local SQLite first
-    try {
-      final localRecords = await _localDb.getMeasurementsByCustomer(customerId);
-      for (final rec in localRecords.reversed) {
-        final rawJson = rec['measurements_json']?.toString();
-        if (rawJson != null && rawJson.isNotEmpty) {
-          final decoded = json.decode(rawJson);
-          if (decoded is Map) {
-            _applyMeasurementValues(Map<String, dynamic>.from(decoded));
-          }
-        }
-      }
-    } catch (_) {}
-
-    // 2. Refresh from server if online
-    try {
-      final token = await _authService.getToken();
-      if (token == null || token.isEmpty) return;
-      final res = await http
-          .get(
-            Uri.parse(
-              '${AuthService.baseUrl}/customers/$customerId/measurements',
-            ),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          )
-          .timeout(const Duration(seconds: 6));
-      if (res.statusCode == 200) {
-        final decoded = json.decode(res.body);
-        final list = (decoded is Map &&
-                decoded['data'] is Map &&
-                decoded['data']['measurements'] is List)
-            ? decoded['data']['measurements'] as List
-            : const [];
-        for (final rec in list.reversed) {
-          if (rec is Map && rec['values'] is Map) {
-            _applyMeasurementValues(
-              Map<String, dynamic>.from(rec['values'] as Map),
-            );
-          }
-        }
-      }
-    } catch (_) {}
-  }
-
-  void _applyMeasurementValues(Map<String, dynamic> values) {
-    if (!mounted) return;
-    setState(() {
-      values.forEach((key, val) {
-        final str = val?.toString().trim() ?? '';
-        if (str.isEmpty) return;
-        if (key == 'notes') {
-          if (_notesCtrl.text.trim().isEmpty) _notesCtrl.text = str;
-          return;
-        }
-        final ctrl = _measurementCtrls.putIfAbsent(
-          key,
-          () => TextEditingController(),
+      // Restore draft if no explicit customer was passed
+      if (_selectedCustomerId == null) {
+        final draftRows = await db.query(
+          'shop_settings',
+          where: 'key = ?',
+          whereArgs: [_draftKey],
+          limit: 1,
         );
-        if (ctrl.text.trim().isEmpty) {
-          ctrl.text = str;
+        if (draftRows.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(
+              (draftRows.first['value'] ?? '{}').toString(),
+            );
+            if (decoded is Map<String, dynamic>) {
+              _selectedCustomerId = decoded['customerId']?.toString();
+              _selectedCustomerName = decoded['customerName']?.toString();
+              _dueDateIso = (decoded['dueDate'] ?? _dueDateIso).toString();
+              _notesCtrl.text = (decoded['notes'] ?? '').toString();
+              _advanceCtrl.text = (decoded['advance'] ?? '').toString();
+              _paymentMethod = (decoded['method'] ?? 'cash').toString();
+              final gList = decoded['garments'];
+              if (gList is List) {
+                _garments
+                  ..clear()
+                  ..addAll(
+                    gList.whereType<Map>().map(
+                          (e) => _DraftGarment.fromJson(
+                            Map<String, dynamic>.from(e),
+                          ),
+                        ),
+                  );
+              }
+            }
+          } catch (_) {}
         }
-      });
-    });
-  }
+      }
+    }
 
-  List<String> _defaultFieldsForType(String typeName) {
-    final lower = typeName.toLowerCase();
-    if (lower == 'blouse') {
-      return [
-        'chest',
-        'waist',
-        'hips',
-        'shoulder',
-        'sleeves',
-        'frontNeck',
-        'backNeck',
-        'length',
-      ];
-    }
-    if (lower == 'lehenga') {
-      return [
-        'chest',
-        'waist',
-        'hips',
-        'shoulder',
-        'sleeves',
-        'lehengaLength',
-        'choliLength',
-        'length',
-      ];
-    }
-    if (lower == 'pants' || lower == 'pant') {
-      return ['waist', 'hips', 'inseam', 'thigh', 'rise', 'bottom', 'length'];
-    }
-    if (lower == 'suit') {
-      return [
-        'chest',
-        'waist',
-        'hips',
-        'shoulder',
-        'sleeves',
-        'neck',
-        'inseam',
-        'length',
-      ];
-    }
-    return ['chest', 'waist', 'hips', 'shoulder', 'sleeves', 'neck', 'length'];
-  }
-
-  List<String> get _activeMeasurementFields {
-    final fields = <String>[];
-    final seen = <String>{};
-    for (final it in _items) {
-      final typeName = it.apparelType.trim();
-      if (typeName.isEmpty) continue;
-      List<String> itemFields = [];
-      for (final c in _catalogItems) {
-        if ((c['name'] ?? '').toString().toLowerCase() ==
-                typeName.toLowerCase() &&
-            c['measurement_fields'] is List) {
-          itemFields = (c['measurement_fields'] as List)
-              .map((e) => e.toString().trim())
-              .where((e) => e.isNotEmpty)
-              .toList();
+    if (_selectedCustomerId != null && _selectedCustomerName == null) {
+      for (final m in members) {
+        if (m['id'].toString() == _selectedCustomerId) {
+          _selectedCustomerName = m['name'].toString();
+          _selectedHouseholdId ??= m['household_id']?.toString();
           break;
         }
       }
-      if (itemFields.isEmpty) {
-        itemFields = _defaultFieldsForType(typeName);
-      }
-      for (final f in itemFields) {
-        if (seen.add(f)) fields.add(f);
-      }
     }
-    return fields.isEmpty ? _defaultFieldsForType('blouse') : fields;
-  }
 
-  String _formatFieldLabel(String key) {
-    final spaced = key.replaceAllMapped(
-      RegExp(r'([A-Z])'),
-      (m) => ' ${m.group(1)}',
-    );
-    return spaced.isNotEmpty
-        ? '${spaced[0].toUpperCase()}${spaced.substring(1)}'
-        : key;
-  }
-
-  void _recalculateTotal() {
-    double sum = 0;
-    for (final it in _items) {
-      final price = double.tryParse(it.priceCtrl.text.trim()) ?? 0;
-      final lining = it.needsAster
-          ? (double.tryParse(it.asterPriceCtrl.text.trim()) ?? 0)
-          : 0;
-      sum += (price * it.quantity) + lining;
-    }
-    if (sum > 0) {
-      _totalAmountCtrl.text = sum % 1 == 0
-          ? sum.toInt().toString()
-          : sum.toStringAsFixed(2);
-    }
-    setState(() {});
-  }
-
-  void _addItem() {
-    final defaultType = _garmentOptions.first;
-    final defaultPrice = _catalogPriceFor(defaultType);
+    if (!mounted) return;
     setState(() {
-      _items.add(
-        _OrderLineItem(
-          id: 'item_${DateTime.now().millisecondsSinceEpoch}_${_items.length}',
-          apparelType: defaultType,
-          price: defaultPrice != null ? defaultPrice.toStringAsFixed(0) : '',
-        ),
-      );
+      _shopId = shopId;
+      _dailyCapacity = capacity;
+      _members = members;
+      _catalog = catalog;
+      _dayLoad = dayLoad;
+      _isLoading = false;
     });
-    _recalculateTotal();
   }
 
-  void _removeItem(_OrderLineItem item) {
-    if (_items.length <= 1) return;
-    setState(() {
-      _items.remove(item);
-      item.dispose();
+  Future<void> _saveDraft() async {
+    final db = await _localDb.database;
+    if (db == null) return;
+    final payload = jsonEncode({
+      'customerId': _selectedCustomerId,
+      'customerName': _selectedCustomerName,
+      'dueDate': _dueDateIso,
+      'notes': _notesCtrl.text,
+      'advance': _advanceCtrl.text,
+      'method': _paymentMethod,
+      'garments': _garments.map((g) => g.toJson()).toList(),
     });
-    _recalculateTotal();
-  }
-
-  double get _calculatedDue {
-    final total = double.tryParse(_totalAmountCtrl.text.trim()) ?? 0;
-    final adv = double.tryParse(_advancePaidCtrl.text.trim()) ?? 0;
-    return total - adv;
-  }
-
-  Future<void> _pickPhoto(ImageSource source) async {
-    try {
-      final picked = await _picker.pickImage(
-        source: source,
-        imageQuality: 80,
-        maxWidth: 1600,
-      );
-      if (picked == null) return;
-      setState(() {
-        _maapPhotoPath = picked.path;
-        _maapPhotoError = null;
-      });
-    } catch (e) {
-      developer.log('Photo pick error: $e', name: 'NewOrderScreen');
-    }
-  }
-
-  Future<void> _selectDeliveryDate() async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _deliveryDate,
-      firstDate: DateTime(now.year, now.month, now.day),
-      lastDate: now.add(const Duration(days: 365 * 2)),
-    );
-    if (picked != null) {
-      setState(() => _deliveryDate = picked);
-    }
-  }
-
-  Future<void> _openCustomerPicker() async {
-    final searchCtrl = TextEditingController();
-    final chosen = await showModalBottomSheet<Map<String, dynamic>>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            final q = searchCtrl.text.trim().toLowerCase();
-            final filtered = q.isEmpty
-                ? _customers
-                : _customers.where((c) {
-                    final n = (c['name'] ?? '').toString().toLowerCase();
-                    final ph = (c['phone'] ?? '').toString().toLowerCase();
-                    return n.contains(q) || ph.contains(q);
-                  }).toList();
-            return DraggableScrollableSheet(
-              expand: false,
-              initialChildSize: 0.7,
-              minChildSize: 0.4,
-              maxChildSize: 0.92,
-              builder: (_, scrollCtrl) => Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  16,
-                  16,
-                  MediaQuery.of(ctx).viewInsets.bottom + 16,
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Select Customer',
-                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: searchCtrl,
-                      onChanged: (_) => setSheetState(() {}),
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search),
-                        hintText: 'Search by name or phone...',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(AppRadii.control),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: filtered.isEmpty
-                          ? const Center(
-                              child: Text('No matching customers found.'),
-                            )
-                          : ListView.separated(
-                              controller: scrollCtrl,
-                              itemCount: filtered.length,
-                              separatorBuilder: (_, _) =>
-                                  const Divider(height: 1),
-                              itemBuilder: (_, i) {
-                                final c = filtered[i];
-                                final cid =
-                                    (c['id'] ?? c['_id'] ?? '').toString();
-                                final isSelected = cid == _selectedCustomerId;
-                                return ListTile(
-                                  leading: CircleAvatar(
-                                    child: Text(
-                                      (c['name'] ?? 'C')
-                                          .toString()
-                                          .characters
-                                          .first
-                                          .toUpperCase(),
-                                    ),
-                                  ),
-                                  title: Text(
-                                    (c['name'] ?? 'Customer').toString(),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  subtitle:
-                                      Text((c['phone'] ?? '').toString()),
-                                  trailing: isSelected
-                                      ? const Icon(
-                                          Icons.check_circle,
-                                          color: AppTheme.trustGreen,
-                                        )
-                                      : null,
-                                  onTap: () => Navigator.pop(ctx, c),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
+    await db.insert(
+      'shop_settings',
+      {
+        'key': _draftKey,
+        'value': payload,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
+      conflictAlgorithm: ConflictAlgorithm.replace,
     );
-    searchCtrl.dispose();
+  }
 
-    if (chosen != null) {
-      final cid = (chosen['id'] ?? chosen['_id'] ?? '').toString();
-      setState(() {
-        _selectedCustomerId = cid;
-        _fieldErrors.remove('selectedCustomerId');
+  Future<void> _clearDraft() async {
+    final db = await _localDb.database;
+    if (db == null) return;
+    await db.delete('shop_settings', where: 'key = ?', whereArgs: [_draftKey]);
+  }
+
+  int get _totalPaise =>
+      _garments.fold<int>(0, (sum, g) => sum + g.lineTotalPaise);
+
+  int get _advancePaise {
+    final rupees = double.tryParse(_advanceCtrl.text.trim()) ?? 0;
+    return (rupees * 100).round();
+  }
+
+  Future<void> _createQuickFamilyAndMember() async {
+    final name = _newFamilyNameCtrl.text.trim();
+    if (name.length < 2) {
+      setState(() => _error = 'Enter a family/customer name');
+      return;
+    }
+    final phone = _newPhoneCtrl.text.trim();
+    final household = await _householdRepo.createHousehold(
+      shopId: _shopId,
+      familyName: name,
+      phone: phone,
+    );
+
+    final db = await _localDb.database;
+    final custId = _uuid.v4();
+    if (db != null) {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      await db.transaction((txn) async {
+        await txn.insert('customers', {
+          'id': custId,
+          'shop_id': _shopId,
+          'household_id': household.id,
+          'name': name,
+          'phone': phone.isEmpty ? null : phone,
+          'version': 1,
+          'seq': 0,
+          'sync_status': 1,
+          'created_at': now,
+          'updated_at': now,
+        });
+        final mutId = _uuid.v4();
+        await txn.insert('mutation_outbox', {
+          'id': mutId,
+          'shop_id': _shopId,
+          'entity_type': 'customers',
+          'entity_id': custId,
+          'operation': 'create',
+          'payload': jsonEncode({
+            'id': custId,
+            'household_id': household.id,
+            'name': name,
+            'phone': phone.isEmpty ? null : phone,
+          }),
+          'base_version': 1,
+          'client_mutation_id': mutId,
+          'status': 'pending',
+          'retry_count': 0,
+          'created_at': nowIso,
+          'updated_at': nowIso,
+        });
       });
-      _preloadCustomerMeasurements(cid);
+      DatabaseService.customerSignal.add(null);
     }
+
+    setState(() {
+      _members.insert(0, {
+        'id': custId,
+        'name': name,
+        'phone': phone,
+        'household_id': household.id,
+        'family_name': name,
+      });
+      _selectedCustomerId = custId;
+      _selectedCustomerName = name;
+      _selectedHouseholdId = household.id;
+      _showQuickAddFamily = false;
+      _error = null;
+      _step = 1;
+    });
+    await _saveDraft();
   }
 
-  Future<String?> _uploadPhotoOnline(String localPath) async {
-    try {
-      final token = await _authService.getToken();
-      if (token == null || token.isEmpty) return null;
-      final Uint8List bytes;
-      if (kIsWeb) {
-        final r = await http.get(Uri.parse(localPath));
-        bytes = r.bodyBytes;
-      } else {
-        final f = File(localPath);
-        if (!await f.exists()) return null;
-        bytes = await f.readAsBytes();
-      }
-      if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024) return null;
-
-      final fileName =
-          '${DateTime.now().millisecondsSinceEpoch}_${p.basename(localPath)}';
-      final urlRes = await http
-          .post(
-            Uri.parse('${AuthService.baseUrl}/uploads'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: json.encode({
-              'bucketName': 'maap-images',
-              'fileName': fileName,
-              'mimeType': 'image/jpeg',
-              'fileSize': bytes.length,
-              'entityType': 'orders',
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
-
-      if (urlRes.statusCode != 200 && urlRes.statusCode != 201) return null;
-      final urlData = json.decode(urlRes.body) as Map<String, dynamic>;
-      final signedUrl = urlData['signedUrl'] as String?;
-      final storagePath =
-          (urlData['path'] ?? urlData['storagePath'] ?? fileName).toString();
-      if (signedUrl == null || signedUrl.isEmpty) return null;
-
-      final putRes = await http
-          .put(
-            Uri.parse(signedUrl),
-            headers: {'Content-Type': 'image/jpeg'},
-            body: bytes,
-          )
-          .timeout(const Duration(seconds: 20));
-      if (putRes.statusCode == 200 || putRes.statusCode == 201) {
-        return storagePath;
-      }
-      return null;
-    } catch (e) {
-      developer.log('Photo upload deferred offline: $e', name: 'NewOrderScreen');
-      return null;
-    }
-  }
-
-  Future<void> _queueOfflinePhoto({
-    required String originalPath,
-    required String orderId,
-    String? garmentId,
-  }) async {
-    if (kIsWeb || originalPath.isEmpty) return;
-    try {
-      final src = File(originalPath);
-      if (!await src.exists()) return;
-      final docsDir = await getApplicationDocumentsDirectory();
-      final photosDir = Directory(p.join(docsDir.path, 'offline_photos'));
-      if (!await photosDir.exists()) {
-        await photosDir.create(recursive: true);
-      }
-      final fileName =
-          '${DateTime.now().millisecondsSinceEpoch}_${p.basename(originalPath)}';
-      final destPath = p.join(photosDir.path, fileName);
-      await src.copy(destPath);
-
-      final prefs = await SharedPreferences.getInstance();
-      final shopId = prefs.getString('shopId') ?? '';
-      await _localDb.enqueueMutation(
-        shopId: shopId,
-        tableName: 'garment_photos',
-        recordId: orderId,
-        action: 'upload_photo',
-        payload: {
-          'localPath': destPath,
-          'bucketName': 'maap-images',
-          'fileName': fileName,
-          'orderId': orderId,
-          if (garmentId != null && garmentId.isNotEmpty) 'garmentId': garmentId,
-          'kind': 'sample',
-        },
-        idempotencyKey: 'photo_${orderId}_sample_${const Uuid().v4()}',
-      );
-    } catch (e) {
-      developer.log('Queue offline photo note: $e', name: 'NewOrderScreen');
-    }
-  }
-
-  Future<void> _handleSubmit() async {
-    if (_isSubmitting) return;
-    final errs = <String, String>{};
-
-    String customerName = 'Customer';
-    String customerPhone = '';
-    String customerId = _selectedCustomerId ?? '';
-
-    if (_custMode == 'new') {
-      final name = _newCustNameCtrl.text.trim();
-      final phone = PhoneUtils.sanitizePhoneNumber(_newCustPhoneCtrl.text);
-      if (name.length < 2) {
-        errs['newCustName'] = 'Customer name must be at least 2 characters.';
-      }
-      if (_newCustPhoneCtrl.text.trim().isNotEmpty && phone.length < 10) {
-        errs['newCustPhone'] = 'Enter a valid 10-digit phone number.';
-      }
-      customerName = name;
-      customerPhone = phone;
-    } else {
-      if (customerId.isEmpty) {
-        errs['selectedCustomerId'] = 'Please select a customer.';
-      } else {
-        final match = _customers.firstWhere(
-          (c) => (c['id'] ?? c['_id']).toString() == customerId,
-          orElse: () => <String, dynamic>{},
+  Future<void> _repeatLastOrder() async {
+    if (_selectedCustomerId == null) return;
+    final db = await _localDb.database;
+    if (db == null) return;
+    final lastOrders = await db.query(
+      'orders',
+      where: 'customer_id = ? AND deleted_at IS NULL',
+      whereArgs: [_selectedCustomerId],
+      orderBy: 'created_at DESC',
+      limit: 1,
+    );
+    if (lastOrders.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No previous order found')),
         );
-        customerName = (match['name'] ?? 'Customer').toString();
-        customerPhone = (match['phone'] ?? '').toString();
       }
+      return;
     }
+    final lastGarments = await db.query(
+      'garments',
+      where: 'order_id = ? AND deleted_at IS NULL',
+      whereArgs: [lastOrders.first['id']],
+    );
+    if (lastGarments.isEmpty) return;
 
-    final total = double.tryParse(_totalAmountCtrl.text.trim()) ?? 0;
-    if (total <= 0) {
-      errs['totalAmount'] = 'Total order value must be greater than ₹0.';
-    }
+    setState(() {
+      _garments
+        ..clear()
+        ..addAll(lastGarments.map((g) => _DraftGarment(
+              type: (g['garment_type'] ?? 'Blouse').toString(),
+              quantity: 1,
+              pricePaise: (g['price_paise'] as num?)?.toInt() ?? 0,
+              liningPaise: (g['lining_paise'] as num?)?.toInt() ?? 0,
+              urgent: (g['urgent'] as num?)?.toInt() == 1,
+              fabricNote: (g['notes'] ?? '').toString(),
+            )));
+    });
+    await _saveDraft();
+  }
 
-    final advance = double.tryParse(_advancePaidCtrl.text.trim()) ?? 0;
-    if (advance < 0 || advance > total) {
-      errs['advancePaid'] = 'Advance must be between ₹0 and ₹${total.toStringAsFixed(0)}.';
-    }
+  Future<void> _pickSamplePhoto(_DraftGarment garment) async {
+    final file = await _picker.pickImage(
+      source: ImageSource.camera,
+      imageQuality: 75,
+    );
+    if (file == null) return;
+    setState(() => garment.samplePhotoPath = file.path);
+    await _saveDraft();
+  }
 
-    if (_measurementType == 'Maap' && (_maapPhotoPath == null || _maapPhotoPath!.isEmpty)) {
-      errs['maapPhoto'] = 'Please take or upload a Maap photo.';
-      _maapPhotoError = errs['maapPhoto'];
-    }
-
-    if (errs.isNotEmpty) {
+  Future<void> _saveOrder() async {
+    if (_selectedCustomerId == null) {
       setState(() {
-        _fieldErrors = errs;
-        _submitError = 'Please fix the highlighted fields.';
+        _step = 0;
+        _error = 'Pick a customer first';
       });
+      return;
+    }
+    if (_garments.isEmpty) {
+      setState(() {
+        _step = 1;
+        _error = 'Add at least one garment';
+      });
+      return;
+    }
+    final total = _totalPaise;
+    final advance = _advancePaise;
+    if (advance < 0 || advance > total) {
+      setState(() => _error = 'Advance cannot be more than the total');
       return;
     }
 
     setState(() {
-      _isSubmitting = true;
-      _submitError = null;
-      _fieldErrors = {};
+      _isSaving = true;
+      _error = null;
     });
 
-    final messenger = ScaffoldMessenger.of(context);
-    final nav = Navigator.of(context);
-
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final shopId = prefs.getString('shopId') ?? '';
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final localOrderId = const Uuid().v4();
+      final db = await _localDb.database;
+      if (db != null) {
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        final todayIso = IstDate.todayIso();
+        final orderId = _uuid.v4();
 
-      // 1. If new customer, create locally first (offline-first)
-      if (_custMode == 'new') {
-        customerId = 'cust_$nowMs';
-        final cleanPhone = customerPhone.isNotEmpty ? customerPhone : '0000000000';
-        try {
-          await CustomerRepository().createCustomer(
-            name: customerName,
-            phone: cleanPhone,
-            customerId: customerId,
+        await db.transaction((txn) async {
+          // Next sequential order number per shop
+          final cntRows = await txn.rawQuery(
+            'SELECT COUNT(*) AS cnt FROM orders WHERE shop_id = ?',
+            [_shopId],
           );
-        } catch (_) {
-          await _localDb.insertRecord('customers', {
-            'id': customerId,
-            'name': customerName,
-            'phone': customerPhone,
-            'shop_id': shopId,
+          final nextSeq = ((cntRows.first['cnt'] as num?)?.toInt() ?? 0) + 1;
+          final orderNumber = 'ORD-${nextSeq.toString().padLeft(4, '0')}';
+
+          // Next free tag base number
+          final tagRows = await txn.rawQuery(
+            "SELECT COALESCE(MAX(tag_no), 0) AS max_tag FROM garments WHERE status NOT IN ('delivered', 'cancelled') AND deleted_at IS NULL",
+          );
+          var nextTag = ((tagRows.first['max_tag'] as num?)?.toInt() ?? 0) + 1;
+
+          await txn.insert('orders', {
+            'id': orderId,
+            'shop_id': _shopId,
+            'customer_id': _selectedCustomerId,
+            'order_number': orderNumber,
+            'tag_no': nextTag,
+            'ordered_on': todayIso,
+            'total_paise': total,
+            'notes': _notesCtrl.text.trim().isEmpty
+                ? null
+                : _notesCtrl.text.trim(),
+            'version': 1,
+            'seq': 0,
             'sync_status': 1,
+            'created_at': nowMs,
             'updated_at': nowMs,
-          }, fromRepository: true);
-        }
-      }
+          });
 
-      // Collect measurements
-      final measurementValues = <String, dynamic>{};
-      if (_measurementType == 'Measurements') {
-        for (final f in _activeMeasurementFields) {
-          final v = _measurementCtrls[f]?.text.trim() ?? '';
-          if (v.isNotEmpty) measurementValues[f] = v;
-        }
-      }
-      final notes = _notesCtrl.text.trim();
-      if (notes.isNotEmpty) measurementValues['notes'] = notes;
-
-      final distinctTypes = _items
-          .map((e) => e.apparelType.trim())
-          .where((e) => e.isNotEmpty)
-          .toSet()
-          .toList();
-      final itemTypesStr = distinctTypes.join(', ');
-      final anyLining = _items.any((e) => e.needsAster);
-      final totalLining = _items.fold<double>(
-        0,
-        (sum, e) =>
-            sum +
-            (e.needsAster
-                ? (double.tryParse(e.asterPriceCtrl.text.trim()) ?? 0)
-                : 0),
-      );
-
-      // 2. Write Order atomically to local SQLite first
-      await _localDb.insertRecord('orders', {
-        'id': localOrderId,
-        'customer_id': customerId,
-        'customer_name': customerName,
-        'order_date': nowMs,
-        'due_date': _deliveryDate.millisecondsSinceEpoch,
-        'status': 'pending',
-        'total_amount': total,
-        'advance_amount': advance,
-        'description': notes,
-        'item_types': itemTypesStr,
-        'fabric_photo_url': _maapPhotoPath ?? '',
-        'astar_required': anyLining ? 1 : 0,
-        'astar_cost': totalLining,
-        'shop_id': shopId,
-        'sync_status': 1,
-        'updated_at': nowMs,
-      }, fromRepository: true);
-
-      if (advance > 0) {
-        await _localDb.insertRecord('order_payments', {
-          'id': const Uuid().v4(),
-          'order_id': localOrderId,
-          'amount': advance,
-          'payment_method': 'cash',
-          'date': nowMs,
-          'shop_id': shopId,
-          'sync_status': 1,
-          'updated_at': nowMs,
-        }, fromRepository: true);
-      }
-
-      if (_measurementType == 'Measurements' && measurementValues.isNotEmpty) {
-        await _localDb.insertMeasurement({
-          'id': '${customerId}_profile',
-          'customer_id': customerId,
-          'order_id': localOrderId,
-          'item_type': 'profile',
-          'garment_type': 'profile',
-          'measurements_json': json.encode(measurementValues),
-          'measurement_date': nowMs,
-          'shop_id': shopId,
-          'sync_status': 1,
-          'updated_at': nowMs,
-        });
-      }
-
-      DatabaseService.orderSignal.add(null);
-
-      // Schedule local due reminder
-      try {
-        await NotificationService().scheduleOrderDueReminders(
-          orderId: localOrderId,
-          customerName: customerName,
-          garmentType: distinctTypes.isNotEmpty ? distinctTypes.first : 'Garment',
-          dueDate: _deliveryDate,
-        );
-      } catch (_) {}
-
-      // 3. Opportunistically sync with /v1 API
-      bool synced = false;
-      String? primaryGarmentId;
-      String? uploadedPath;
-      String? confirmedTag;
-
-      try {
-        final token = await _authService.getToken();
-        if (token != null && token.isNotEmpty) {
-          final headers = {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          };
-
-          if (_measurementType == 'Maap' && _maapPhotoPath != null) {
-            uploadedPath = await _uploadPhotoOnline(_maapPhotoPath!);
-          }
-
-          final dueDateStr = DateFormat('yyyy-MM-dd').format(_deliveryDate);
-          final orderPayload = {
-            'idempotencyKey': 'order_$localOrderId',
-            'customerId': _custMode == 'select' ? customerId : null,
-            'newCustomer': _custMode == 'new'
-                ? {
-                    'name': customerName,
-                    'phone': customerPhone.isNotEmpty ? customerPhone : null,
-                  }
-                : null,
-            'advancePaise': (advance * 100).round(),
-            'method': 'cash',
-            'notes': notes.isNotEmpty ? notes : null,
-            'measurementsSnapshot':
-                _measurementType == 'Measurements' &&
-                        measurementValues.isNotEmpty
-                    ? {
-                        'garmentType':
-                            distinctTypes.map((e) => e.toLowerCase()).join(', '),
-                        'garmentTypes':
-                            distinctTypes.map((e) => e.toLowerCase()).toList(),
-                        'values': measurementValues,
-                      }
-                    : null,
-            'garments': _items.map((it) {
-              final unitPrice = double.tryParse(it.priceCtrl.text.trim()) ??
-                  (_items.length == 1 ? total : 0);
-              final liningPrice = it.needsAster
-                  ? (double.tryParse(it.asterPriceCtrl.text.trim()) ?? 0)
-                  : 0;
-              return {
-                'type': it.apparelType.trim().toLowerCase(),
-                'dueDate': dueDateStr,
+          // Each physical piece gets its own garment record and unique tag
+          for (final g in _garments) {
+            for (var q = 0; q < g.quantity; q++) {
+              final gId = _uuid.v4();
+              final tagNo = nextTag++;
+              await txn.insert('garments', {
+                'id': gId,
+                'shop_id': _shopId,
+                'order_id': orderId,
+                'tag_no': tagNo,
+                'garment_type': g.type,
+                'due_date': _dueDateIso,
                 'status': 'pending',
-                'urgent': false,
-                'pricePaise': (unitPrice * it.quantity * 100).round(),
-                'liningPaise': (liningPrice * 100).round(),
-                'hasSample': _measurementType == 'Maap',
-                'notes': it.fabricCtrl.text.trim().isNotEmpty
-                    ? it.fabricCtrl.text.trim()
-                    : null,
-              };
-            }).toList(),
-          };
+                'urgent': g.urgent ? 1 : 0,
+                'price_paise': g.pricePaise,
+                'lining_paise': g.liningPaise,
+                'alteration_count': 0,
+                'has_sample': g.samplePhotoPath != null ? 1 : 0,
+                'notes': g.fabricNote.trim().isEmpty
+                    ? null
+                    : g.fabricNote.trim(),
+                'version': 1,
+                'seq': 0,
+                'sync_status': 1,
+                'created_at': nowMs,
+                'updated_at': nowMs,
+              });
 
-          final orderRes = await http
-              .post(
-                Uri.parse('${AuthService.baseUrl}/orders'),
-                headers: {...headers, 'Idempotency-Key': 'order_$localOrderId'},
-                body: json.encode(orderPayload),
-              )
-              .timeout(const Duration(seconds: 10));
-
-          if (orderRes.statusCode == 200 || orderRes.statusCode == 201) {
-            synced = true;
-            final decoded = json.decode(orderRes.body);
-            final data = decoded is Map ? (decoded['data'] ?? decoded) : null;
-            final orderObj = data is Map && data['order'] is Map
-                ? data['order'] as Map
-                : (data is Map ? data : null);
-            final remoteId = (orderObj?['id'] ?? orderObj?['_id'])?.toString();
-            final garments = data is Map && data['garments'] is List
-                ? data['garments'] as List
-                : const [];
-            primaryGarmentId = garments.isNotEmpty && garments.first is Map
-                ? garments.first['id']?.toString()
-                : null;
-
-            final effectiveId = remoteId ?? localOrderId;
-            if (remoteId != null && remoteId != localOrderId) {
-              await _localDb.updateRecordId('orders', localOrderId, remoteId);
-            }
-            final remoteTagNo = orderObj?['tag_no'] ?? orderObj?['tagNo'];
-            if (remoteTagNo != null) {
-              confirmedTag = '#$remoteTagNo';
-              await _localDb.updateRecord(
-                'orders',
-                effectiveId,
-                {
-                  'tag_no': remoteTagNo is int
-                      ? remoteTagNo
-                      : int.tryParse(remoteTagNo.toString()),
-                  'sync_status': 0,
-                  'updated_at': DateTime.now().millisecondsSinceEpoch,
-                },
-                fromRepository: true,
-              );
-            } else {
-              await _localDb.updateSyncStatus('orders', effectiveId, 0);
-            }
-
-            if (uploadedPath != null && primaryGarmentId != null) {
-              try {
-                await http
-                    .post(
-                      Uri.parse(
-                        '${AuthService.baseUrl}/garments/$primaryGarmentId/photos',
-                      ),
-                      headers: headers,
-                      body: json.encode({
-                        'path': uploadedPath,
-                        'kind': 'sample',
-                      }),
-                    )
-                    .timeout(const Duration(seconds: 8));
-              } catch (_) {}
-            }
-
-            if (_measurementType == 'Measurements' &&
-                measurementValues.isNotEmpty) {
-              final targetCustId =
-                  orderObj?['customer_id']?.toString() ?? customerId;
-              if (targetCustId.isNotEmpty) {
-                try {
-                  await OrderRepository().upsertCustomerProfileMeasurement(
-                    targetCustId,
-                    measurementValues,
-                  );
-                } catch (_) {}
+              if (g.samplePhotoPath != null) {
+                await txn.insert('garment_photos', {
+                  'id': _uuid.v4(),
+                  'shop_id': _shopId,
+                  'garment_id': gId,
+                  'kind': 'sample',
+                  'storage_path': g.samplePhotoPath!,
+                  'local_path': g.samplePhotoPath!,
+                  'version': 1,
+                  'seq': 0,
+                  'sync_status': 1,
+                  'created_at': nowMs,
+                  'updated_at': nowMs,
+                });
               }
             }
           }
-        }
-      } catch (netErr) {
-        developer.log(
-          'Order saved offline (will sync later): $netErr',
-          name: 'NewOrderScreen',
-        );
+
+          if (advance > 0) {
+            final payId = _uuid.v4();
+            await txn.insert('payments', {
+              'id': payId,
+              'shop_id': _shopId,
+              'order_id': orderId,
+              'kind': 'advance',
+              'amount_paise': advance,
+              'method': _paymentMethod,
+              'paid_at': '${todayIso}T${nowIso.substring(11)}',
+              'version': 1,
+              'seq': 0,
+              'sync_status': 1,
+              'created_at': nowMs,
+              'updated_at': nowMs,
+            });
+          }
+
+          final mutId = _uuid.v4();
+          await txn.insert('mutation_outbox', {
+            'id': mutId,
+            'shop_id': _shopId,
+            'entity_type': 'orders',
+            'entity_id': orderId,
+            'operation': 'create',
+            'payload': jsonEncode({
+              'id': orderId,
+              'order_number': orderNumber,
+              'customer_id': _selectedCustomerId,
+              'ordered_on': todayIso,
+              'total_paise': total,
+              'notes': _notesCtrl.text.trim(),
+            }),
+            'base_version': 1,
+            'client_mutation_id': mutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          });
+        });
+
+        await _clearDraft();
+        DatabaseService.orderSignal.add(null);
       }
 
-      // Queue Maap photo if it wasn't uploaded online
-      if (_measurementType == 'Maap' &&
-          _maapPhotoPath != null &&
-          uploadedPath == null) {
-        await _queueOfflinePhoto(
-          originalPath: _maapPhotoPath!,
-          orderId: localOrderId,
-          garmentId: primaryGarmentId,
-        );
-      }
-
-      if (mounted) {
-        await showModalBottomSheet<void>(
-          context: context,
-          isDismissible: false,
-          enableDrag: false,
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          builder: (sheetCtx) {
-            final theme = Theme.of(sheetCtx);
-            final due = (total - advance).clamp(0.0, double.infinity);
-            final tagLabel = confirmedTag ?? 'Pending sync';
-            return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      synced ? Icons.check_circle : Icons.cloud_upload_outlined,
-                      size: 52,
-                      color: synced ? AppTheme.trustGreen : AppTheme.warmAmber,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      synced
-                          ? context.loc.order_placed
-                          : context.loc.saved_offline,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '$customerName • $tagLabel\n'
-                      'Total: ${CurrencyUtils.formatINR(total, showDecimals: false)}'
-                      '${due > 0 ? ' • Due: ${CurrencyUtils.formatINR(due, showDecimals: false)}' : ' • Paid'}',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    if (customerPhone.trim().isNotEmpty) ...[
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          icon: const Icon(Icons.chat_outlined),
-                          label: Text(context.loc.send_whatsapp_confirmation),
-                          onPressed: () {
-                            WhatsAppService().sendOrderUpdate(
-                              customerPhone,
-                              tagLabel,
-                              'Confirmed',
-                              customerName: customerName,
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        onPressed: () => Navigator.pop(sheetCtx),
-                        child: const Text('Done'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      } else {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              synced
-                  ? 'Order placed and synced successfully!'
-                  : 'Offline: Order saved locally and will sync automatically.',
-            ),
-            backgroundColor: synced ? AppTheme.trustGreen : AppTheme.warmAmber,
-          ),
-        );
-      }
-      nav.popUntil(ModalRoute.withName('/home'));
+      if (!mounted) return;
+      Navigator.pop(context, true);
     } catch (e) {
-      developer.log('Create order failed: $e', name: 'NewOrderScreen');
       if (mounted) {
-        setState(() => _submitError = 'Could not save order: $e');
+        setState(() {
+          _error = e.toString();
+          _isSaving = false;
+        });
       }
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final selectedCust = _customers.firstWhere(
-      (c) => (c['id'] ?? c['_id']).toString() == _selectedCustomerId,
-      orElse: () => <String, dynamic>{},
-    );
+    final isDark = theme.brightness == Brightness.dark;
+    final lateColor = isDark ? AppColors.darkLate : AppColors.late;
+    final pendingColor = isDark ? AppColors.darkPending : AppColors.pending;
 
     return Scaffold(
-      appBar: const CustomAppBar(title: 'New Order'),
-      body: _isBootstrapping
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // ── 1. Client Settings ──
-                  NeoCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.loc.client_settings,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Select existing or create a new client profile',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _ModeTab(
-                                label: context.loc.existing_client,
-                                selected: _custMode == 'select',
-                                onTap: () =>
-                                    setState(() => _custMode = 'select'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: _ModeTab(
-                                label: context.loc.new_profile,
-                                selected: _custMode == 'new',
-                                onTap: () => setState(() => _custMode = 'new'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        if (_custMode == 'select') ...[
-                          InkWell(
-                            borderRadius: BorderRadius.circular(
-                              AppRadii.control,
-                            ),
-                            onTap: _openCustomerPicker,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 14,
-                              ),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(
-                                  AppRadii.control,
-                                ),
-                                border: Border.all(
-                                  color: _fieldErrors
-                                          .containsKey('selectedCustomerId')
-                                      ? AppTheme.alertRed
-                                      : theme.dividerColor,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.person_outline, size: 20),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      selectedCust.isNotEmpty
-                                          ? '${selectedCust['name']}${(selectedCust['phone'] ?? '').toString().isNotEmpty ? ' • ${selectedCust['phone']}' : ''}'
-                                          : 'Select customer...',
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            fontWeight: selectedCust.isNotEmpty
-                                                ? FontWeight.w600
-                                                : FontWeight.normal,
-                                          ),
-                                    ),
-                                  ),
-                                  const Icon(Icons.keyboard_arrow_down),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (_fieldErrors['selectedCustomerId'] != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Text(
-                                _fieldErrors['selectedCustomerId']!,
-                                style: const TextStyle(
-                                  color: AppTheme.alertRed,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                        ] else ...[
-                          TextField(
-                            controller: _newCustNameCtrl,
-                            textCapitalization: TextCapitalization.words,
-                            decoration: InputDecoration(
-                              labelText: 'Customer Name *',
-                              hintText: 'e.g. Anand Sharma',
-                              errorText: _fieldErrors['newCustName'],
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(
-                                  AppRadii.control,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: _newCustPhoneCtrl,
-                            keyboardType: TextInputType.phone,
-                            decoration: InputDecoration(
-                              labelText: 'Contact Phone',
-                              hintText: 'e.g. 9876543210',
-                              errorText: _fieldErrors['newCustPhone'],
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(
-                                  AppRadii.control,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 14),
-
-                  // ── 2. Garments in Order ──
-                  NeoCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              context.loc.garments_in_order,
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            TextButton.icon(
-                              onPressed: _addItem,
-                              icon: const Icon(Icons.add, size: 18),
-                              label: Text(context.loc.add_garment),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        ..._items.asMap().entries.map((entry) {
-                          final idx = entry.key;
-                          final item = entry.value;
-                          final options = _garmentOptions;
-                          final safeValue = options.contains(item.apparelType)
-                              ? item.apparelType
-                              : options.first;
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerLowest,
-                              borderRadius: BorderRadius.circular(
-                                AppRadii.control,
-                              ),
-                              border: Border.all(color: theme.dividerColor),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      'ITEM #${idx + 1}',
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.bold,
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
-                                    ),
-                                    if (_items.length > 1)
-                                      IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        onPressed: () => _removeItem(item),
-                                        icon: const Icon(
-                                          Icons.close,
-                                          size: 18,
-                                          color: AppTheme.alertRed,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                DropdownButtonFormField<String>(
-                                  initialValue: safeValue,
-                                  decoration: InputDecoration(
-                                    labelText: 'Garment Type',
-                                    isDense: true,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                        AppRadii.control,
-                                      ),
-                                    ),
-                                  ),
-                                  items: options
-                                      .map(
-                                        (g) => DropdownMenuItem(
-                                          value: g,
-                                          child: Text(g),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (val) {
-                                    if (val == null) return;
-                                    setState(() {
-                                      item.apparelType = val;
-                                      final catPrice = _catalogPriceFor(val);
-                                      if (catPrice != null) {
-                                        item.priceCtrl.text =
-                                            catPrice.toStringAsFixed(0);
-                                      }
-                                    });
-                                    _recalculateTotal();
-                                  },
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 84,
-                                      child: DropdownButtonFormField<int>(
-                                        initialValue: item.quantity,
-                                        decoration: InputDecoration(
-                                          labelText: 'Qty',
-                                          isDense: true,
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              AppRadii.control,
-                                            ),
-                                          ),
-                                        ),
-                                        items: List.generate(10, (i) => i + 1)
-                                            .map(
-                                              (q) => DropdownMenuItem(
-                                                value: q,
-                                                child: Text('$q'),
-                                              ),
-                                            )
-                                            .toList(),
-                                        onChanged: (q) {
-                                          if (q == null) return;
-                                          item.quantity = q;
-                                          _recalculateTotal();
-                                        },
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: TextField(
-                                        controller: item.priceCtrl,
-                                        keyboardType:
-                                            const TextInputType.numberWithOptions(
-                                              decimal: true,
-                                            ),
-                                        onChanged: (_) => _recalculateTotal(),
-                                        decoration: InputDecoration(
-                                          labelText: 'Price (₹)',
-                                          isDense: true,
-                                          border: OutlineInputBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              AppRadii.control,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                TextField(
-                                  controller: item.fabricCtrl,
-                                  decoration: InputDecoration(
-                                    labelText: 'Fabric details (optional)',
-                                    isDense: true,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                        AppRadii.control,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text(
-                                      'Lining Needed (Astar)',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    Switch(
-                                      value: item.needsAster,
-                                      onChanged: (val) {
-                                        setState(() {
-                                          item.needsAster = val;
-                                          if (!val) {
-                                            item.asterPriceCtrl.clear();
-                                          }
-                                        });
-                                        _recalculateTotal();
-                                      },
-                                    ),
-                                  ],
-                                ),
-                                if (item.needsAster)
-                                  TextField(
-                                    controller: item.asterPriceCtrl,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                    onChanged: (_) => _recalculateTotal(),
-                                    decoration: InputDecoration(
-                                      labelText: 'Lining Charge (₹)',
-                                      hintText: 'e.g. 150',
-                                      isDense: true,
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(
-                                          AppRadii.control,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 14),
-
-                  // ── 3. Delivery & Payment ──
-                  NeoCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.loc.delivery_and_payment,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          children: [3, 7, 14].map((days) {
-                            final candidate = DateTime.now().add(
-                              Duration(days: days),
-                            );
-                            final isSelected =
-                                _deliveryDate.year == candidate.year &&
-                                _deliveryDate.month == candidate.month &&
-                                _deliveryDate.day == candidate.day;
-                            return ChoiceChip(
-                              label: Text('+$days days'),
-                              selected: isSelected,
-                              onSelected: (_) {
-                                setState(() => _deliveryDate = candidate);
-                              },
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 10),
-                        InkWell(
-                          onTap: _selectDeliveryDate,
-                          borderRadius: BorderRadius.circular(AppRadii.control),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 14,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(
-                                AppRadii.control,
-                              ),
-                              border: Border.all(color: theme.dividerColor),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.calendar_today, size: 18),
-                                const SizedBox(width: 10),
-                                Text(
-                                  'Delivery: ${DateFormat('dd MMM yyyy').format(_deliveryDate)}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const Spacer(),
-                                const Text(
-                                  'Change',
-                                  style: TextStyle(
-                                    color: AppTheme.brandPurple,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _totalAmountCtrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                onChanged: (_) => setState(() {}),
-                                decoration: InputDecoration(
-                                  labelText: 'Total Value (₹) *',
-                                  errorText: _fieldErrors['totalAmount'],
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadii.control,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextField(
-                                controller: _advancePaidCtrl,
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                onChanged: (_) => setState(() {}),
-                                decoration: InputDecoration(
-                                  labelText: 'Advance Paid (₹)',
-                                  errorText: _fieldErrors['advancePaid'],
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadii.control,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 12,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerLowest,
-                            borderRadius: BorderRadius.circular(
-                              AppRadii.control,
-                            ),
-                            border: Border.all(color: theme.dividerColor),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                context.loc.remaining_dues,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Text(
-                                CurrencyUtils.formatINR(
-                                  _calculatedDue.clamp(0, double.infinity),
-                                  showDecimals: false,
-                                ),
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w900,
-                                  color: _calculatedDue > 0
-                                      ? AppTheme.alertRed
-                                      : AppTheme.trustGreen,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 14),
-
-                  // ── 4. Measurement / Maap ──
-                  NeoCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Measurement / Maap',
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Choose how measurements are handled for this order',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _ModeCard(
-                                title: 'Maap',
-                                subtitle: 'Photo of sample cloth',
-                                icon: Icons.camera_alt_outlined,
-                                selected: _measurementType == 'Maap',
-                                onTap: () => setState(() {
-                                  _measurementType = 'Maap';
-                                  _maapPhotoError = null;
-                                }),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _ModeCard(
-                                title: 'Measurements',
-                                subtitle: 'Standard body numbers',
-                                icon: Icons.straighten,
-                                selected: _measurementType == 'Measurements',
-                                onTap: () => setState(() {
-                                  _measurementType = 'Measurements';
-                                  _maapPhotoError = null;
-                                }),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        if (_measurementType == 'Maap') ...[
-                          if (_maapPhotoPath != null)
-                            Stack(
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: kIsWeb
-                                      ? Image.network(
-                                          _maapPhotoPath!,
-                                          height: 200,
-                                          width: double.infinity,
-                                          fit: BoxFit.cover,
-                                        )
-                                      : Image.file(
-                                          File(_maapPhotoPath!),
-                                          height: 200,
-                                          width: double.infinity,
-                                          fit: BoxFit.cover,
-                                        ),
-                                ),
-                                Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: CircleAvatar(
-                                    backgroundColor: Colors.black54,
-                                    child: IconButton(
-                                      icon: const Icon(
-                                        Icons.close,
-                                        color: Colors.white,
-                                      ),
-                                      onPressed: () => setState(
-                                        () => _maapPhotoPath = null,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            )
-                          else
-                            Container(
-                              padding: const EdgeInsets.all(20),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: _maapPhotoError != null
-                                      ? AppTheme.alertRed
-                                      : theme.dividerColor,
-                                ),
-                              ),
-                              child: Column(
-                                children: [
-                                  const Icon(
-                                    Icons.camera_alt_outlined,
-                                    size: 36,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  const Text(
-                                    'Maap Photo Required *',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: FilledButton.icon(
-                                          onPressed: () =>
-                                              _pickPhoto(ImageSource.camera),
-                                          icon: const Icon(Icons.camera_alt),
-                                          label: const Text('Take Photo'),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: OutlinedButton.icon(
-                                          onPressed: () =>
-                                              _pickPhoto(ImageSource.gallery),
-                                          icon: const Icon(Icons.photo_library),
-                                          label: const Text('Gallery'),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          if (_maapPhotoError != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Text(
-                                _maapPhotoError!,
-                                style: const TextStyle(
-                                  color: AppTheme.alertRed,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                        ] else ...[
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: _activeMeasurementFields.map((field) {
-                              final ctrl = _measurementCtrls.putIfAbsent(
-                                field,
-                                () => TextEditingController(),
-                              );
-                              return SizedBox(
-                                width:
-                                    (MediaQuery.of(context).size.width - 74) /
-                                    2,
-                                child: TextField(
-                                  controller: ctrl,
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                  decoration: InputDecoration(
-                                    labelText: _formatFieldLabel(field),
-                                    isDense: true,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(
-                                        AppRadii.control,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _notesCtrl,
-                          maxLines: 2,
-                          decoration: InputDecoration(
-                            labelText: 'Notes / Special Instructions',
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(
-                                AppRadii.control,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 18),
-
-                  if (_submitError != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        _submitError!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: AppTheme.alertRed,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-
-                  SizedBox(
-                    height: 52,
-                    child: FilledButton.icon(
-                      onPressed: _isSubmitting ? null : _handleSubmit,
-                      icon: _isSubmitting
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.check_circle_outline),
-                      label: Text(
-                        _isSubmitting
-                            ? 'Saving...'
-                            : context.loc.create_order_lock_ledger,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-    );
-  }
-}
-
-class _ModeTab extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _ModeTab({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.primary
-              : theme.colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(10),
+      backgroundColor: theme.scaffoldBackgroundColor,
+      appBar: AppBar(
+        title: Text(
+          _step == 0
+              ? 'New order (1/3) Who'
+              : _step == 1
+                  ? 'New order (2/3) What'
+                  : 'New order (3/3) When & money',
         ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            color: selected
-                ? theme.colorScheme.onPrimary
-                : theme.colorScheme.onSurfaceVariant,
-          ),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () {
+            if (_step > 0) {
+              setState(() => _step--);
+            } else {
+              Navigator.pop(context);
+            }
+          },
         ),
       ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppSpacing.medium),
+                    child: _step == 0
+                        ? _buildStepWho(theme)
+                        : _step == 1
+                            ? _buildStepWhat(theme, pendingColor)
+                            : _buildStepWhenMoney(theme, lateColor),
+                  ),
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.medium,
+                      vertical: AppSpacing.xSmall,
+                    ),
+                    child: Text(
+                      _error!,
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: lateColor),
+                    ),
+                  ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.medium),
+                    child: PrimaryButton(
+                      text: _step == 0
+                          ? 'Next: What'
+                          : _step == 1
+                              ? 'Next: When & money'
+                              : 'Save order',
+                      isLoading: _isSaving,
+                      onPressed: _isSaving
+                          ? null
+                          : () {
+                              if (_step == 0) {
+                                if (_selectedCustomerId == null) {
+                                  setState(
+                                      () => _error = 'Pick a person first');
+                                  return;
+                                }
+                                setState(() {
+                                  _error = null;
+                                  _step = 1;
+                                });
+                              } else if (_step == 1) {
+                                if (_garments.isEmpty) {
+                                  setState(() =>
+                                      _error = 'Tap a garment to add it');
+                                  return;
+                                }
+                                setState(() {
+                                  _error = null;
+                                  _step = 2;
+                                });
+                              } else {
+                                _saveOrder();
+                              }
+                            },
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
-}
 
-class _ModeCard extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
+  Widget _buildStepWho(ThemeData theme) {
+    final q = _whoSearchCtrl.text.trim().toLowerCase();
+    final filtered = _members.where((m) {
+      if (q.isEmpty) return true;
+      return (m['name'] ?? '').toString().toLowerCase().contains(q) ||
+          (m['family_name'] ?? '').toString().toLowerCase().contains(q) ||
+          (m['phone'] ?? '').toString().contains(q);
+    }).toList();
 
-  const _ModeCard({
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.primary.withValues(alpha: 0.1)
-              : theme.colorScheme.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: selected ? theme.colorScheme.primary : theme.dividerColor,
-            width: selected ? 2 : 1,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _whoSearchCtrl,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            hintText: 'Search family, person or phone',
+            prefixIcon: Icon(Icons.search),
           ),
         ),
-        child: Column(
+        const SizedBox(height: AppSpacing.small),
+        Row(
           children: [
-            Icon(
-              icon,
-              color: selected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              title,
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: selected
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurface,
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => setState(
+                    () => _showQuickAddFamily = !_showQuickAddFamily),
+                icon: const Icon(Icons.person_add_outlined),
+                label: const Text('New family'),
               ),
             ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            const SizedBox(width: AppSpacing.small),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await DeviceContactsService().pickContact(context);
+                  if (picked != null) {
+                    setState(() {
+                      _showQuickAddFamily = true;
+                      _newFamilyNameCtrl.text = picked.fullName;
+                      _newPhoneCtrl.text = picked.phoneNumber;
+                    });
+                  }
+                },
+                icon: const Icon(Icons.contacts_outlined),
+                label: const Text('Import contact'),
               ),
             ),
           ],
         ),
+        if (_showQuickAddFamily) ...[
+          const SizedBox(height: AppSpacing.insideCard),
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.insideCard),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              border: Border.all(color: theme.colorScheme.outline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _newFamilyNameCtrl,
+                  decoration: const InputDecoration(labelText: 'Name *'),
+                ),
+                const SizedBox(height: AppSpacing.small),
+                TextField(
+                  controller: _newPhoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: 'Phone'),
+                ),
+                const SizedBox(height: AppSpacing.small),
+                ElevatedButton(
+                  onPressed: _createQuickFamilyAndMember,
+                  child: const Text('Add & continue'),
+                ),
+              ],
+            ),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.medium),
+        for (final m in filtered) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: AppSpacing.small),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              border: Border.all(
+                color: _selectedCustomerId == m['id'].toString()
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outline,
+                width: _selectedCustomerId == m['id'].toString() ? 2 : 1,
+              ),
+            ),
+            child: ListTile(
+              title: Text((m['name'] ?? '').toString()),
+              subtitle: Text(
+                '${m['family_name'] ?? ''} ${m['phone'] != null && m['phone'].toString().isNotEmpty ? '• ${m['phone']}' : ''}',
+              ),
+              trailing: _selectedCustomerId == m['id'].toString()
+                  ? Icon(Icons.check_circle, color: theme.colorScheme.primary)
+                  : null,
+              onTap: () {
+                setState(() {
+                  _selectedCustomerId = m['id'].toString();
+                  _selectedCustomerName = m['name'].toString();
+                  _selectedHouseholdId = m['household_id']?.toString();
+                  _error = null;
+                });
+                _saveDraft();
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildStepWhat(ThemeData theme, Color pendingColor) {
+    final chips = _catalog.isNotEmpty
+        ? _catalog
+            .map((c) => (
+                  (c['name'] ?? '').toString(),
+                  (c['default_price_paise'] as num?)?.toInt() ?? 0,
+                ))
+            .toList()
+        : _defaultTypes;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                'For ${_selectedCustomerName ?? 'Customer'}',
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _repeatLastOrder,
+              icon: const Icon(Icons.replay),
+              label: const Text('Repeat last order'),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.small),
+        Wrap(
+          spacing: AppSpacing.small,
+          runSpacing: AppSpacing.small,
+          children: [
+            for (final item in chips)
+              ActionChip(
+                label: Text(
+                  '${item.$1} • ${CurrencyUtils.formatINR(item.$2 / 100.0)}',
+                ),
+                onPressed: () {
+                  setState(() {
+                    _garments.add(_DraftGarment(
+                      type: item.$1,
+                      pricePaise: item.$2,
+                    ));
+                  });
+                  _saveDraft();
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.medium),
+        if (_garments.isEmpty)
+          Text(
+            'Tap any garment above to add it to this order.',
+            style: theme.textTheme.bodySmall,
+          )
+        else
+          for (var i = 0; i < _garments.length; i++) ...[
+            _buildGarmentEditor(theme, _garments[i], i, pendingColor),
+            const SizedBox(height: AppSpacing.small),
+          ],
+      ],
+    );
+  }
+
+  Widget _buildGarmentEditor(
+    ThemeData theme,
+    _DraftGarment g,
+    int index,
+    Color pendingColor,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.insideCard),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        border: Border.all(color: theme.colorScheme.outline),
       ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  g.type,
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () {
+                  setState(() => _garments.removeAt(index));
+                  _saveDraft();
+                },
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              const Text('Qty: '),
+              IconButton(
+                icon: const Icon(Icons.remove_circle_outline),
+                onPressed: g.quantity > 1
+                    ? () {
+                        setState(() => g.quantity--);
+                        _saveDraft();
+                      }
+                    : null,
+              ),
+              Text('${g.quantity}', style: theme.textTheme.titleMedium),
+              IconButton(
+                icon: const Icon(Icons.add_circle_outline),
+                onPressed: () {
+                  setState(() => g.quantity++);
+                  _saveDraft();
+                },
+              ),
+              const Spacer(),
+              Text(
+                CurrencyUtils.formatINR(g.lineTotalPaise / 100.0),
+                style: AppTypography.financialFigures,
+              ),
+            ],
+          ),
+          Row(
+            children: [
+              FilterChip(
+                label: const Text('Urgent'),
+                selected: g.urgent,
+                onSelected: (v) {
+                  setState(() => g.urgent = v);
+                  _saveDraft();
+                },
+              ),
+              const SizedBox(width: AppSpacing.small),
+              OutlinedButton.icon(
+                onPressed: () => _pickSamplePhoto(g),
+                icon: const Icon(Icons.camera_alt_outlined),
+                label: Text(
+                  g.samplePhotoPath == null ? 'Sample photo' : 'Photo added',
+                ),
+              ),
+            ],
+          ),
+          if (g.samplePhotoPath == null) ...[
+            const SizedBox(height: AppSpacing.xSmall),
+            Text(
+              'Photo missing (you can add it later)',
+              style: theme.textTheme.bodySmall?.copyWith(color: pendingColor),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepWhenMoney(ThemeData theme, Color lateColor) {
+    final todayIst = IstDate.nowIst();
+    final dayOptions = List.generate(14, (i) {
+      final dt = todayIst.add(Duration(days: i));
+      final iso = IstDate.formatIso(dt);
+      final count = _dayLoad[iso] ?? 0;
+      return (iso, '${dt.day}/${dt.month}', count, count >= _dailyCapacity);
+    });
+    final selectedLoad = _dayLoad[_dueDateIso] ?? 0;
+    final selectedIsFull = selectedLoad >= _dailyCapacity;
+    final remainingPaise = (_totalPaise - _advancePaise).clamp(0, _totalPaise);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Pick due date', style: theme.textTheme.titleMedium),
+        const SizedBox(height: AppSpacing.small),
+        SizedBox(
+          height: 76,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: dayOptions.length,
+            separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.small),
+            itemBuilder: (_, idx) {
+              final opt = dayOptions[idx];
+              final isSelected = opt.$1 == _dueDateIso;
+              return InkWell(
+                borderRadius: BorderRadius.circular(AppRadii.card),
+                onTap: () {
+                  setState(() => _dueDateIso = opt.$1);
+                  _saveDraft();
+                },
+                child: Container(
+                  width: 72,
+                  padding: const EdgeInsets.all(AppSpacing.small),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surface,
+                    borderRadius: BorderRadius.circular(AppRadii.card),
+                    border: Border.all(
+                      color: isSelected
+                          ? theme.colorScheme.primary
+                          : opt.$4
+                              ? lateColor
+                              : theme.colorScheme.outline,
+                      width: isSelected ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(opt.$2, style: theme.textTheme.bodySmall),
+                      Text(
+                        opt.$4 ? 'Full' : '${opt.$3}/$_dailyCapacity',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: opt.$4 ? lateColor : null,
+                          fontWeight: opt.$4 ? FontWeight.w600 : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        if (selectedIsFull) ...[
+          const SizedBox(height: AppSpacing.small),
+          Text(
+            'This day is full ($_dailyCapacity garments). You can still save.',
+            style: theme.textTheme.bodySmall?.copyWith(color: lateColor),
+          ),
+        ],
+        const SizedBox(height: AppSpacing.large),
+        Container(
+          padding: const EdgeInsets.all(AppSpacing.insideCard),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            borderRadius: BorderRadius.circular(AppRadii.card),
+            border: Border.all(color: theme.colorScheme.outline),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Total', style: theme.textTheme.titleMedium),
+              Text(
+                CurrencyUtils.formatINR(_totalPaise / 100.0),
+                style: AppTypography.financialFigures.copyWith(fontSize: 20),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.medium),
+        TextField(
+          controller: _advanceCtrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          onChanged: (_) {
+            setState(() {});
+            _saveDraft();
+          },
+          decoration: const InputDecoration(
+            labelText: 'Advance paid (₹)',
+            hintText: '0',
+          ),
+        ),
+        const SizedBox(height: AppSpacing.small),
+        Row(
+          children: [
+            Expanded(
+              child: ChoiceChip(
+                label: const Text('Cash'),
+                selected: _paymentMethod == 'cash',
+                onSelected: (_) {
+                  setState(() => _paymentMethod = 'cash');
+                  _saveDraft();
+                },
+              ),
+            ),
+            const SizedBox(width: AppSpacing.small),
+            Expanded(
+              child: ChoiceChip(
+                label: const Text('UPI'),
+                selected: _paymentMethod == 'upi',
+                onSelected: (_) {
+                  setState(() => _paymentMethod = 'upi');
+                  _saveDraft();
+                },
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.insideCard),
+        Text(
+          'Balance after advance: ${CurrencyUtils.formatINR(remainingPaise / 100.0)}',
+          style: theme.textTheme.bodyMedium,
+        ),
+        const SizedBox(height: AppSpacing.medium),
+        TextField(
+          controller: _notesCtrl,
+          maxLines: 2,
+          onChanged: (_) => _saveDraft(),
+          decoration: const InputDecoration(
+            labelText: 'Order notes (optional)',
+          ),
+        ),
+      ],
     );
   }
 }

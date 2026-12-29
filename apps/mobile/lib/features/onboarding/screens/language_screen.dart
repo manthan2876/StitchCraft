@@ -15,7 +15,7 @@ class LanguageSelectionScreen extends StatefulWidget {
 
 class _LanguageSelectionScreenState extends State<LanguageSelectionScreen> {
   final _loc = LocalizationService();
-  String _selectedLang = 'en';
+  String _selectedLang = 'gu';
   bool _isChanging = false;
 
   @override

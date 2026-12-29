@@ -3,12 +3,9 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:http/http.dart' as http;
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
-import 'package:stitchcraft/core/services/auth_service.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -19,15 +16,6 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _localNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
-
-  String? _currentToken;
-
-  FirebaseMessaging? get _firebaseMessaging {
-    if (isMobile) {
-      return FirebaseMessaging.instance;
-    }
-    return null;
-  }
 
   bool get isMobile =>
       !kIsWeb &&
@@ -86,35 +74,6 @@ class NotificationService {
 
     // 4. Request Permissions
     await requestPermissions();
-
-    // 5. FCM Setup & Listeners
-    FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
-    FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationClick);
-
-    // 6. Handle Terminated App Launch from Notification
-    try {
-      final initialMessage = await _firebaseMessaging?.getInitialMessage();
-      if (initialMessage != null) {
-        developer.log("App launched from terminated state via FCM: ${initialMessage.data}");
-        Future.delayed(const Duration(milliseconds: 1500), () {
-          _handleNotificationClick(initialMessage);
-        });
-      }
-    } catch (e) {
-      developer.log("Error checking initial FCM message: $e");
-    }
-
-    // 7. Get and Register Device Token with Backend
-    try {
-      _firebaseMessaging?.onRegistered.listen((token) {
-        developer.log("FCM Token registered: $token");
-        _currentToken = token;
-        registerDeviceTokenWithBackend(token);
-      });
-      await _firebaseMessaging?.register();
-    } catch (e) {
-      developer.log("Error getting/registering FCM Token: $e");
-    }
   }
 
   Future<void> requestPermissions() async {
@@ -124,49 +83,10 @@ class NotificationService {
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
         ?.requestNotificationsPermission();
-
-    await _firebaseMessaging?.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
   }
 
-  /// Register FCM device token with backend REST service
-  Future<void> registerDeviceTokenWithBackend([String? directToken]) async {
-    try {
-      String? token = directToken ?? _currentToken;
-      if (token == null || token.isEmpty) {
-        try {
-          final registrationFuture = _firebaseMessaging?.onRegistered.first.timeout(
-            const Duration(seconds: 5),
-          );
-          await _firebaseMessaging?.register();
-          token = await registrationFuture;
-          _currentToken = token;
-        } catch (_) {}
-      }
-      if (token == null || token.isEmpty) return;
-
-      final authToken = await AuthService().getToken();
-      if (authToken == null || authToken.isEmpty) return;
-
-      final response = await http.post(
-        Uri.parse('${AuthService.baseUrl}/notifications/register-device'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $authToken',
-        },
-        body: json.encode({'token': token}),
-      ).timeout(const Duration(seconds: 8));
-
-      if (response.statusCode == 200) {
-        developer.log('FCM token registered with backend successfully.', name: 'NotificationService');
-      }
-    } catch (e) {
-      developer.log('Failed to register FCM token with backend: $e', name: 'NotificationService');
-    }
-  }
+  /// No-op stub: push notifications are deferred to a later release.
+  Future<void> registerDeviceTokenWithBackend([String? directToken]) async {}
 
   // Show Instant Notification
   Future<void> showInstantNotification(
@@ -300,20 +220,6 @@ class NotificationService {
     } catch (_) {}
   }
 
-  // Handle Foreground FCM Messages - only show instant banners for allowed device push types
-  void _handleForegroundMessage(RemoteMessage message) {
-    final type = (message.data['type'] ?? '').toString();
-    final isAllowedPush = type == 'low_stock' || type == 'order_due_reminder';
-
-    if (isAllowedPush && message.notification != null) {
-      showInstantNotification(
-        message.notification!.title ?? "StitchCraft Alert",
-        message.notification!.body ?? "Alert",
-        payloadData: message.data,
-      );
-    }
-  }
-
   // Handle Notification Taps (Local)
   void _onNotificationTapped(NotificationResponse response) {
     developer.log("Notification Tapped: ${response.payload}", name: 'NotificationService');
@@ -331,12 +237,6 @@ class NotificationService {
     } catch (_) {}
 
     _navigateTo('/notifications');
-  }
-
-  // Handle Notification Clicks (FCM Background/Terminated)
-  void _handleNotificationClick(RemoteMessage message) {
-    developer.log("FCM Message Clicked: ${message.data}", name: 'NotificationService');
-    _navigateFromPayload(message.data);
   }
 
   void _navigateFromPayload(Map<String, dynamic> data) {

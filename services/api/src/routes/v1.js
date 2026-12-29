@@ -10,6 +10,7 @@ import * as paymentsController from '../controllers/v1/paymentsController.js';
 import * as photosController from '../controllers/v1/photosController.js';
 import * as syncController from '../controllers/v1/sync.js';
 import * as customersController from '../controllers/v1/customersController.js';
+import * as householdsController from '../controllers/v1/householdsController.js';
 import * as measurementsController from '../controllers/v1/measurementsController.js';
 import * as calendarController from '../controllers/v1/calendarController.js';
 import * as shareLinksController from '../controllers/v1/shareLinksController.js';
@@ -55,6 +56,13 @@ router.post('/garments', garmentsController.createGarment);
 router.get('/garments/:id/conflict', garmentsController.getGarmentConflict);
 router.patch('/garments/:id', garmentsController.patchGarment);
 router.post('/garments/:id/alteration', garmentsController.alterGarment);
+
+// Households (families)
+router.get('/households', householdsController.listHouseholds);
+router.post('/households', householdsController.createHousehold);
+router.get('/households/:id', householdsController.getHousehold);
+router.patch('/households/:id', householdsController.patchHousehold);
+router.delete('/households/:id', householdsController.deleteHousehold);
 
 // Customers
 router.get('/customers', customersController.listCustomers);

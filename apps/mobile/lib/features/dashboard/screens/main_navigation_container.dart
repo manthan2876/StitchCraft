@@ -5,8 +5,8 @@ import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/features/dashboard/screens/dashboard_screen.dart';
 import 'package:stitchcraft/features/orders/screens/order_list_screen.dart';
+import 'package:stitchcraft/features/orders/screens/customer_list_screen.dart';
 import 'package:stitchcraft/features/khata/screens/khata_screen.dart';
-import 'package:stitchcraft/features/dashboard/screens/more_hub_screen.dart';
 
 class MainNavigationContainer extends StatefulWidget {
   const MainNavigationContainer({super.key});
@@ -28,8 +28,8 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
     _screens = [
       const DashboardScreen(isTab: true),
       const OrderListScreen(title: 'Orders', statusFilter: 'all', isTab: true),
+      const CustomerListScreen(isTab: true),
       const KhataScreen(initialTabIndex: 0, isTab: true),
-      const MoreHubScreen(),
     ];
   }
 
@@ -123,16 +123,16 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
               Expanded(
                 child: _buildNavItem(
                   2,
-                  Icons.account_balance_wallet_outlined,
-                  context.loc.payments,
+                  Icons.groups_outlined,
+                  context.loc.customers,
                   theme,
                 ),
               ),
               Expanded(
                 child: _buildNavItem(
                   3,
-                  Icons.more_horiz,
-                  context.loc.more,
+                  Icons.account_balance_wallet_outlined,
+                  context.loc.payments,
                   theme,
                 ),
               ),

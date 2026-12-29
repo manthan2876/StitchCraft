@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:stitchcraft/core/localization/generated/app_localizations.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/services/localization_service.dart';
@@ -63,17 +62,6 @@ void main() async {
           defaultTargetPlatform == TargetPlatform.iOS);
 
   if (isMobile) {
-    try {
-      await Firebase.initializeApp();
-    } catch (error, stackTrace) {
-      developer.log(
-        'Firebase initialization failed; push notifications are unavailable',
-        name: 'Startup',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
-
     try {
       final notificationService = NotificationService();
       await notificationService.init();

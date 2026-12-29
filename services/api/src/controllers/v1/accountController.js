@@ -2,6 +2,8 @@ import { getClient, getShop } from './_common.js';
 import { supabase as supabaseAdmin } from '../../config/supabase.js';
 
 const TABLES = [
+  'households',
+  'garment_catalog',
   'customers',
   'orders',
   'garments',

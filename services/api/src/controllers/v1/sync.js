@@ -3,14 +3,27 @@ import { sanitizeSyncPayload, isShopUpdateAllowed } from '../../config/syncPolic
 import { apiError } from '../../config/validation.js';
 import { sendJsonError } from '../../config/apiError.js';
 
-const ENTITY_TABLES = new Set(['garments', 'orders', 'customers', 'measurements', 'payments']);
+const ENTITY_TABLES = new Set([
+  'households',
+  'garment_catalog',
+  'garments',
+  'garment_photos',
+  'orders',
+  'customers',
+  'measurements',
+  'payments',
+]);
 const ALLOWED_FIELDS = {
+  households: ['family_name', 'phone', 'address', 'area'],
+  garment_catalog: ['name', 'default_price_paise', 'measurement_fields', 'sample_image_path'],
   garments: [
     'order_id', 'tag_no', 'garment_type', 'due_date', 'status', 'urgent',
     'price_paise', 'lining_paise', 'has_sample', 'sample_returned_at', 'delivered_at',
+    'alteration_count', 'notes',
   ],
-  orders: ['customer_id', 'total_paise', 'notes', 'ordered_on', 'cancelled_at'],
-  customers: ['name', 'phone', 'email', 'notes'],
+  garment_photos: ['garment_id', 'kind', 'storage_path'],
+  orders: ['customer_id', 'total_paise', 'notes', 'ordered_on', 'cancelled_at', 'order_number', 'tag_no', 'measurements_snapshot'],
+  customers: ['household_id', 'name', 'phone', 'email', 'address', 'notes'],
   measurements: ['customer_id', 'garment_type', 'values', 'taken_on'],
   payments: ['order_id', 'kind', 'amount_paise', 'method', 'paid_at'],
 };
@@ -158,7 +171,16 @@ export const listChanges = async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 1000);
   const shop = await getShop(client);
 
-  const tables = ['garments', 'orders', 'customers', 'measurements', 'payments'];
+  const tables = [
+    'households',
+    'garment_catalog',
+    'garments',
+    'garment_photos',
+    'orders',
+    'customers',
+    'measurements',
+    'payments',
+  ];
   const changes = [];
   for (const table of tables) {
     const { data, error } = await client

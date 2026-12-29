@@ -92,8 +92,7 @@ class LocalDatabaseService {
       final db = await openDatabase(
         path,
         password: secureKey,
-            version:
-            10, // Incremented to 10 for garment tables and photo sync (P1)
+        version: 11, // v11: households, garment_catalog, payments, paise-only v2 schema
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onConfigure: (db) async {

@@ -43,6 +43,7 @@ export const createCustomer = async (req, res) => {
   const shop = await getShop(client);
   const { data, error } = await client.from('customers').insert({
     shop_id: shop.id,
+    household_id: body.householdId || body.household_id || null,
     name,
     phone: phone || null,
     email: body.email || null,
@@ -97,6 +98,9 @@ export const patchCustomer = async (req, res) => {
       return res.status(400).json({ error: { code: 'INVALID_NAME', message: 'Name must be at least 2 characters', details: [], requestId: req.requestId } });
     }
     update.name = name;
+  }
+  if (body.householdId !== undefined || body.household_id !== undefined) {
+    update.household_id = body.householdId ?? body.household_id ?? null;
   }
   if (body.phone !== undefined) update.phone = String(body.phone).trim();
   if (body.email !== undefined) update.email = body.email || null;

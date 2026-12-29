@@ -1,22 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
-import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
-import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/services/whatsapp_service.dart';
-import 'package:stitchcraft/core/theme/app_theme.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
-import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
-import 'package:stitchcraft/core/widgets/neo_card.dart';
-import 'package:stitchcraft/core/widgets/record_payment_sheet.dart';
-import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
+import 'package:stitchcraft/core/utils/date_ist.dart';
+import 'package:stitchcraft/core/widgets/primary_button.dart';
 
+/// Money screen per docs/StitchCraft mobile app build document.md (Section 5.7):
+/// - To collect: families/orders with a balance, with Collect and Remind buttons.
+/// - History: every payment and refund grouped by day with a daily total.
+/// - Summary: collected today, this week, and this month.
+/// - Reads and writes exclusively through local encrypted SQLite.
 class KhataScreen extends StatefulWidget {
   final int initialTabIndex;
   final bool isTab;
@@ -28,34 +27,34 @@ class KhataScreen extends StatefulWidget {
 
 class _KhataScreenState extends State<KhataScreen>
     with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+  late final TabController _tabController;
   final _localDb = LocalDatabaseService();
-  final _searchController = TextEditingController();
+  final _uuid = const Uuid();
 
   bool _isLoading = true;
-  bool _isOffline = false;
-  String _searchQuery = '';
+  String _shopId = '';
 
-  double _totalBilled = 0;
-  double _totalCollected = 0;
-  double _totalPending = 0;
+  int _todayPaise = 0;
+  int _weekPaise = 0;
+  int _monthPaise = 0;
 
-  List<Map<String, dynamic>> _pendingOrders = [];
-  List<Map<String, dynamic>> _paymentHistory = [];
+  List<Map<String, dynamic>> _toCollect = [];
+  Map<String, List<Map<String, dynamic>>> _historyByDay = {};
+  Map<String, int> _dailyTotalsPaise = {};
+
   StreamSubscription<void>? _orderSub;
 
   @override
   void initState() {
     super.initState();
-    final safeIndex = widget.initialTabIndex.clamp(0, 1);
     _tabController = TabController(
-      length: 2,
+      length: 3,
       vsync: this,
-      initialIndex: safeIndex,
+      initialIndex: widget.initialTabIndex.clamp(0, 2),
     );
-    _loadData();
+    _loadFromLocalDb();
     _orderSub = DatabaseService.orderSignal.stream.listen((_) {
-      if (mounted) _loadData();
+      if (mounted) _loadFromLocalDb();
     });
   }
 
@@ -63,999 +62,521 @@ class _KhataScreenState extends State<KhataScreen>
   void dispose() {
     _orderSub?.cancel();
     _tabController.dispose();
-    _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadData() async {
-    if (mounted) setState(() => _isLoading = true);
+  Future<void> _loadFromLocalDb() async {
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = prefs.getString('shopId') ?? '';
+
+    final toCollect = <Map<String, dynamic>>[];
+    final historyByDay = <String, List<Map<String, dynamic>>>{};
+    final dailyTotals = <String, int>{};
+
+    int todayPaise = 0;
+    int weekPaise = 0;
+    int monthPaise = 0;
+
+    final nowIst = IstDate.nowIst();
+    final todayIso = IstDate.formatIso(nowIst);
+    final weekStartIso =
+        IstDate.formatIso(nowIst.subtract(Duration(days: nowIst.weekday - 1)));
+    final monthPrefix = todayIso.substring(0, 7); // YYYY-MM
 
     try {
-      final token = await AuthService().getToken();
-      if (token != null && token.isNotEmpty) {
-        final headers = {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        };
+      final db = await _localDb.database;
+      if (db != null) {
+        // 1. Orders with positive balance (derived strictly from orders - payments)
+        final owedRows = await db.rawQuery('''
+          SELECT
+            o.id AS order_id,
+            o.order_number,
+            o.total_paise,
+            c.name AS customer_name,
+            COALESCE(h.family_name, c.name) AS family_name,
+            COALESCE(c.phone, h.phone, '') AS phone,
+            MAX(0, o.total_paise - COALESCE((
+              SELECT SUM(CASE WHEN p.kind = 'refund' THEN -p.amount_paise ELSE p.amount_paise END)
+              FROM payments p
+              WHERE p.order_id = o.id
+            ), 0)) AS balance_paise
+          FROM orders o
+          JOIN customers c ON c.id = o.customer_id
+          LEFT JOIN households h ON h.id = c.household_id
+          WHERE o.deleted_at IS NULL
+            AND o.cancelled_at IS NULL
+            ${shopId.isNotEmpty ? 'AND o.shop_id = ?' : ''}
+          ORDER BY o.ordered_on ASC
+        ''', shopId.isNotEmpty ? [shopId] : null);
 
-        final responses = await Future.wait([
-          http
-              .get(Uri.parse('${AuthService.baseUrl}/orders'), headers: headers)
-              .timeout(const Duration(seconds: 10)),
-          http
-              .get(Uri.parse('${AuthService.baseUrl}/customers'),
-                  headers: headers)
-              .timeout(const Duration(seconds: 10)),
-          http
-              .get(Uri.parse('${AuthService.baseUrl}/balances?limit=200'),
-                  headers: headers)
-              .timeout(const Duration(seconds: 10)),
-          http
-              .get(Uri.parse('${AuthService.baseUrl}/payments'),
-                  headers: headers)
-              .timeout(const Duration(seconds: 10)),
-        ]);
-
-        if (responses[0].statusCode == 200 &&
-            responses[2].statusCode == 200) {
-          final ordersDec = json.decode(responses[0].body);
-          final ordersRaw = (ordersDec is Map &&
-                  ordersDec['data'] is Map &&
-                  ordersDec['data']['orders'] is List)
-              ? ordersDec['data']['orders'] as List
-              : const [];
-
-          final Map<String, Map<String, dynamic>> orderById = {};
-          for (final o in ordersRaw) {
-            if (o is Map && o['id'] != null) {
-              orderById[o['id'].toString()] = Map<String, dynamic>.from(o);
-            }
+        for (final row in owedRows) {
+          final bal = (row['balance_paise'] as num?)?.toInt() ?? 0;
+          if (bal > 0) {
+            toCollect.add(row);
           }
+        }
 
-          final Map<String, Map<String, dynamic>> customerById = {};
-          if (responses[1].statusCode == 200) {
-            final custDec = json.decode(responses[1].body);
-            final custRaw = (custDec is Map &&
-                    custDec['data'] is Map &&
-                    custDec['data']['customers'] is List)
-                ? custDec['data']['customers'] as List
-                : const [];
-            for (final c in custRaw) {
-              if (c is Map && c['id'] != null) {
-                customerById[c['id'].toString()] =
-                    Map<String, dynamic>.from(c);
-              }
-            }
+        // 2. Payment history grouped by IST day
+        final payRows = await db.rawQuery('''
+          SELECT
+            p.*,
+            o.order_number,
+            c.name AS customer_name,
+            COALESCE(h.family_name, c.name) AS family_name
+          FROM payments p
+          LEFT JOIN orders o ON o.id = p.order_id
+          LEFT JOIN customers c ON c.id = o.customer_id
+          LEFT JOIN households h ON h.id = c.household_id
+          ${shopId.isNotEmpty ? 'WHERE p.shop_id = ?' : ''}
+          ORDER BY p.paid_at DESC
+        ''', shopId.isNotEmpty ? [shopId] : null);
+
+        for (final p in payRows) {
+          final rawPaidAt = (p['paid_at'] ?? '').toString();
+          String dayIso = todayIso;
+          if (rawPaidAt.length >= 10) {
+            dayIso = rawPaidAt.substring(0, 10);
           }
+          final amount = (p['amount_paise'] as num?)?.toInt() ?? 0;
+          final isRefund = (p['kind'] ?? '').toString().toLowerCase() == 'refund';
+          final signed = isRefund ? -amount : amount;
 
-          final balDec = json.decode(responses[2].body);
-          final balRaw = (balDec is Map &&
-                  balDec['data'] is Map &&
-                  balDec['data']['balances'] is List)
-              ? balDec['data']['balances'] as List
-              : const [];
+          historyByDay.putIfAbsent(dayIso, () => []).add(p);
+          dailyTotals[dayIso] = (dailyTotals[dayIso] ?? 0) + signed;
 
-          double billedPaise = 0;
-          double paidPaise = 0;
-          double pendingPaise = 0;
-          final List<Map<String, dynamic>> pending = [];
-
-          for (final b in balRaw) {
-            if (b is! Map) continue;
-            final oid = (b['order_id'] ?? '').toString();
-            final order = orderById[oid];
-            if (order == null) continue; // skip deleted orders
-
-            final totalP = (b['total_paise'] as num?)?.toDouble() ??
-                (order['total_paise'] as num?)?.toDouble() ??
-                0.0;
-            final balP = (b['balance_paise'] as num?)?.toDouble() ?? 0.0;
-            final pP = (totalP - balP).clamp(0.0, totalP);
-
-            billedPaise += totalP;
-            paidPaise += pP;
-            if (balP > 0) pendingPaise += balP;
-
-            final custId = (order['customer_id'] ?? '').toString();
-            final cust = customerById[custId];
-            final tagNo = order['tag_no'] ?? order['tagNo'];
-            final tagStr = tagNo != null
-                ? '#$tagNo'
-                : 'ORD-${oid.length >= 6 ? oid.substring(0, 6).toUpperCase() : oid.toUpperCase()}';
-
-            if (balP > 0) {
-              pending.add({
-                'id': oid,
-                'order_tag': tagStr,
-                'tag_no': tagNo,
-                'customer_id': custId,
-                'customer_name': (cust?['name'] ?? 'Customer').toString(),
-                'customer_phone': (cust?['phone'] ?? '').toString(),
-                'ordered_on': (order['ordered_on'] ?? order['created_at'] ?? '')
-                    .toString(),
-                'total_amount': totalP / 100.0,
-                'paid_amount': pP / 100.0,
-                'balance_amount': balP / 100.0,
-              });
-            }
-          }
-
-          pending.sort((a, b) => ((b['balance_amount'] as num).toDouble())
-              .compareTo((a['balance_amount'] as num).toDouble()));
-
-          final List<Map<String, dynamic>> history = [];
-          if (responses[3].statusCode == 200) {
-            final payDec = json.decode(responses[3].body);
-            final payRaw = (payDec is Map &&
-                    payDec['data'] is Map &&
-                    payDec['data']['payments'] is List)
-                ? payDec['data']['payments'] as List
-                : const [];
-            for (final p in payRaw) {
-              if (p is! Map) continue;
-              final oid = (p['order_id'] ?? '').toString();
-              final order = orderById[oid];
-              if (order == null) continue;
-              final custId = (order['customer_id'] ?? '').toString();
-              final cust = customerById[custId];
-              final tagNo = order['tag_no'] ?? order['tagNo'];
-              final tagStr = tagNo != null ? '#$tagNo' : '';
-              final kind = (p['kind'] ?? 'payment').toString().toLowerCase();
-              final amt = ((p['amount_paise'] as num?)?.toDouble() ?? 0.0) / 100.0;
-              history.add({
-                'id': (p['id'] ?? '').toString(),
-                'order_id': oid,
-                'order_tag': tagStr,
-                'customer_name': (cust?['name'] ?? 'Customer').toString(),
-                'amount': amt,
-                'kind': kind,
-                'method': (p['method'] ?? 'cash').toString().toUpperCase(),
-                'date': (p['paid_at'] ?? p['created_at'] ?? '').toString(),
-              });
-            }
-          }
-
-          if (mounted) {
-            setState(() {
-              _isOffline = false;
-              _totalBilled = billedPaise / 100.0;
-              _totalCollected = paidPaise / 100.0;
-              _totalPending = pendingPaise / 100.0;
-              _pendingOrders = pending;
-              _paymentHistory = history;
-              _isLoading = false;
-            });
-          }
-
-          // Persist fresh data to local SQLite cache in background (never overwriting pending edits)
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            final shopId = prefs.getString('shopId');
-            final nowMs = DateTime.now().millisecondsSinceEpoch;
-
-            for (final c in customerById.values) {
-              final cid = (c['id'] ?? '').toString();
-              if (cid.isEmpty) continue;
-              if (await _localDb.hasPendingMutation('customers', cid)) continue;
-              await _localDb.insertRecord('customers', {
-                'id': cid,
-                'name': (c['name'] ?? 'Customer').toString(),
-                'phone': (c['phone'] ?? '').toString(),
-                'email': (c['email'] ?? '').toString(),
-                'shop_id': shopId,
-                'sync_status': 0,
-                'updated_at': nowMs,
-              }, fromRepository: true);
-            }
-
-            for (final b in balRaw) {
-              if (b is! Map) continue;
-              final oid = (b['order_id'] ?? '').toString();
-              final order = orderById[oid];
-              if (order == null) continue;
-              if (await _localDb.hasPendingMutation('orders', oid)) continue;
-              final totalP = (b['total_paise'] as num?)?.toDouble() ??
-                  (order['total_paise'] as num?)?.toDouble() ??
-                  0.0;
-              final balP = (b['balance_paise'] as num?)?.toDouble() ?? 0.0;
-              final pP = (totalP - balP).clamp(0.0, totalP);
-              final custId = (order['customer_id'] ?? '').toString();
-              final cust = customerById[custId];
-              final rawDate =
-                  (order['ordered_on'] ?? order['created_at'])?.toString();
-              final orderDateMs = rawDate != null
-                  ? (DateTime.tryParse(rawDate)?.millisecondsSinceEpoch ??
-                      nowMs)
-                  : nowMs;
-              final rawTag = order['tag_no'] ?? order['tagNo'];
-              final parsedTag = rawTag is int
-                  ? rawTag
-                  : (rawTag != null ? int.tryParse(rawTag.toString()) : null);
-              await _localDb.insertRecord('orders', {
-                'id': oid,
-                'customer_id': custId,
-                'customer_name': (cust?['name'] ?? 'Customer').toString(),
-                'order_date': orderDateMs,
-                'due_date': orderDateMs,
-                'status': (order['status'] ?? 'pending').toString(),
-                'total_amount': totalP / 100.0,
-                'advance_amount': pP / 100.0,
-                'tag_no': ?parsedTag,
-                'shop_id': shopId,
-                'sync_status': 0,
-                'updated_at': nowMs,
-              }, fromRepository: true);
-            }
-
-            for (final h in history) {
-              final pid = (h['id'] ?? '').toString();
-              final oid = (h['order_id'] ?? '').toString();
-              if (pid.isEmpty || oid.isEmpty) continue;
-              // Guard foreign key constraint: only cache payment if its parent order exists locally
-              final localOrder = await _localDb.getRecordById('orders', oid);
-              if (localOrder == null) continue;
-              final dateStr = (h['date'] ?? '').toString();
-              final dateMs = DateTime.tryParse(dateStr)?.millisecondsSinceEpoch ??
-                  nowMs;
-              await _localDb.insertRecord('order_payments', {
-                'id': pid,
-                'order_id': oid,
-                'amount': (h['amount'] as num?)?.toDouble() ?? 0.0,
-                'payment_method': (h['method'] ?? 'CASH').toString(),
-                'date': dateMs,
-                'shop_id': shopId,
-                'sync_status': 0,
-                'updated_at': nowMs,
-              }, fromRepository: true);
-            }
-          } catch (cacheErr) {
-            debugPrint('Payments local cache write note: $cacheErr');
-          }
-          return;
+          if (dayIso == todayIso) todayPaise += signed;
+          if (dayIso.compareTo(weekStartIso) >= 0) weekPaise += signed;
+          if (dayIso.startsWith(monthPrefix)) monthPaise += signed;
         }
       }
-    } catch (e) {
-      debugPrint('Payments live fetch fallback: $e');
-    }
+    } catch (_) {}
 
-    // Offline fallback from SQLite cache
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final shopId = prefs.getString('shopId');
-      final orders = await _localDb.getAllOrders(shopId: shopId);
-      final localPayments = await _localDb.getAllPayments(shopId: shopId);
-      double billed = 0;
-      double collected = 0;
-      double pendingSum = 0;
-      final List<Map<String, dynamic>> pending = [];
-      final Map<String, Map<String, dynamic>> localOrderById = {};
-
-      for (final o in orders) {
-        final oid = (o['id'] ?? '').toString();
-        if (oid.isNotEmpty) localOrderById[oid] = o;
-        final status = (o['status'] ?? '').toString().toLowerCase();
-        if (status == 'cancelled') continue;
-        final total = (o['total_amount'] as num?)?.toDouble() ?? 0.0;
-        final paid = (o['advance_amount'] as num?)?.toDouble() ?? 0.0;
-        final bal = (total - paid).clamp(0.0, double.infinity);
-        billed += total;
-        collected += paid;
-        if (bal > 0.01) {
-          pendingSum += bal;
-          final localTag = o['tag_no'];
-          pending.add({
-            'id': oid,
-            'tag_no': localTag,
-            'order_tag': localTag != null
-                ? '#$localTag'
-                : (oid.length >= 6
-                    ? '#${oid.substring(0, 6).toUpperCase()}'
-                    : oid),
-            'customer_name': (o['customer_name'] ?? 'Customer').toString(),
-            'customer_phone': '',
-            'total_amount': total,
-            'paid_amount': paid,
-            'balance_amount': bal,
-          });
-        }
-      }
-
-      final List<Map<String, dynamic>> localHistory = [];
-      for (final p in localPayments) {
-        final oid = (p['order_id'] ?? '').toString();
-        final order = localOrderById[oid];
-        final localTag = order?['tag_no'];
-        final dateVal = p['date'];
-        final dateIso = dateVal is int
-            ? DateTime.fromMillisecondsSinceEpoch(dateVal).toIso8601String()
-            : (dateVal?.toString() ?? '');
-        localHistory.add({
-          'id': (p['id'] ?? '').toString(),
-          'order_id': oid,
-          'order_tag': localTag != null
-              ? '#$localTag'
-              : (oid.length >= 6
-                  ? '#${oid.substring(0, 6).toUpperCase()}'
-                  : ''),
-          'customer_name':
-              (order?['customer_name'] ?? 'Customer').toString(),
-          'amount': (p['amount'] as num?)?.toDouble() ?? 0.0,
-          'kind': 'payment',
-          'method': (p['payment_method'] ?? 'CASH').toString().toUpperCase(),
-          'date': dateIso,
-          'sync_status': p['sync_status'] ?? 0,
-        });
-      }
-
-      if (mounted) {
-        setState(() {
-          _isOffline = true;
-          _totalBilled = billed;
-          _totalCollected = collected;
-          _totalPending = pendingSum;
-          _pendingOrders = pending;
-          _paymentHistory = localHistory;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('Payments local fallback error: $e');
-      if (mounted) setState(() => _isLoading = false);
-    }
+    if (!mounted) return;
+    setState(() {
+      _shopId = shopId;
+      _toCollect = toCollect;
+      _historyByDay = historyByDay;
+      _dailyTotalsPaise = dailyTotals;
+      _todayPaise = todayPaise;
+      _weekPaise = weekPaise;
+      _monthPaise = monthPaise;
+      _isLoading = false;
+    });
   }
 
-  Future<void> _collectPayment(Map<String, dynamic> item) async {
-    final orderId = (item['id'] ?? '').toString();
-    final customerName = (item['customer_name'] ?? 'Customer').toString();
-    final balance = (item['balance_amount'] as num?)?.toDouble() ?? 0.0;
-    if (orderId.isEmpty || balance <= 0) return;
+  Future<void> _showCollectSheet(Map<String, dynamic> row) async {
+    final orderId = (row['order_id'] ?? '').toString();
+    final balancePaise = (row['balance_paise'] as num?)?.toInt() ?? 0;
+    final familyName = (row['family_name'] ?? 'Customer').toString();
+    final amountCtrl = TextEditingController(
+      text: (balancePaise / 100.0).toStringAsFixed(balancePaise % 100 == 0 ? 0 : 2),
+    );
+    String method = 'cash';
+    String? errorText;
 
-    final result = await showModalBottomSheet<PaymentResult>(
+    final saved = await showModalBottomSheet<bool>(
       context: context,
-      useRootNavigator: true,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => RecordPaymentSheet(
-        customerName: '$customerName (${item['order_tag']})',
-        balance: balance,
-      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: AppSpacing.medium,
+                right: AppSpacing.medium,
+                top: AppSpacing.medium,
+                bottom:
+                    MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.medium,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Collect from $familyName',
+                    style: Theme.of(ctx).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: AppSpacing.xSmall),
+                  Text(
+                    'Balance: ${CurrencyUtils.formatINR(balancePaise / 100.0)}',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: AppSpacing.medium),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Amount (₹)',
+                      errorText: errorText,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.insideCard),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('Cash'),
+                          selected: method == 'cash',
+                          onSelected: (_) =>
+                              setSheetState(() => method = 'cash'),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.small),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('UPI'),
+                          selected: method == 'upi',
+                          onSelected: (_) =>
+                              setSheetState(() => method = 'upi'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.medium),
+                  PrimaryButton(
+                    text: 'Record payment',
+                    onPressed: () async {
+                      final rupees =
+                          double.tryParse(amountCtrl.text.trim()) ?? 0;
+                      final paise = (rupees * 100).round();
+                      if (paise <= 0) {
+                        setSheetState(
+                            () => errorText = 'Enter an amount above 0');
+                        return;
+                      }
+                      if (paise > balancePaise) {
+                        setSheetState(() =>
+                            errorText = 'Amount cannot be more than balance');
+                        return;
+                      }
+
+                      final db = await _localDb.database;
+                      if (db != null) {
+                        final nowMs = DateTime.now().millisecondsSinceEpoch;
+                        final nowIso = DateTime.now().toUtc().toIso8601String();
+                        final paidDayIso = IstDate.todayIso();
+                        final id = _uuid.v4();
+                        final shopId = _shopId.isNotEmpty ? _shopId : '';
+
+                        await db.transaction((txn) async {
+                          await txn.insert('payments', {
+                            'id': id,
+                            'shop_id': shopId,
+                            'order_id': orderId,
+                            'kind': 'payment',
+                            'amount_paise': paise,
+                            'method': method,
+                            'paid_at': '${paidDayIso}T${nowIso.substring(11)}',
+                            'version': 1,
+                            'seq': 0,
+                            'sync_status': 1,
+                            'created_at': nowMs,
+                            'updated_at': nowMs,
+                          });
+                          final mutId = _uuid.v4();
+                          await txn.insert('mutation_outbox', {
+                            'id': mutId,
+                            'shop_id': shopId,
+                            'entity_type': 'payments',
+                            'entity_id': id,
+                            'operation': 'create',
+                            'payload': jsonEncode({
+                              'id': id,
+                              'order_id': orderId,
+                              'kind': 'payment',
+                              'amount_paise': paise,
+                              'method': method,
+                              'paid_at': '${paidDayIso}T${nowIso.substring(11)}',
+                            }),
+                            'base_version': 1,
+                            'client_mutation_id': mutId,
+                            'status': 'pending',
+                            'retry_count': 0,
+                            'created_at': nowIso,
+                            'updated_at': nowIso,
+                          });
+                        });
+                        DatabaseService.orderSignal.add(null);
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    },
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
 
-    if (result == null || result.amount <= 0) return;
-    if (!mounted) return;
-
-    final messenger = ScaffoldMessenger.of(context);
-    final normalizedMethod = result.method.trim().toLowerCase() == 'online'
-        ? 'upi'
-        : result.method.trim().toLowerCase();
-    final amountPaise = (result.amount * 100).round();
-    final idemKey = 'pay_${orderId}_${DateTime.now().millisecondsSinceEpoch}';
-
-    try {
-      final token = await AuthService().getToken();
-      if (token == null || token.isEmpty) {
-        throw Exception('Please sign in again to record payments.');
-      }
-
-      final response = await http
-          .post(
-            Uri.parse('${AuthService.baseUrl}/orders/$orderId/payments'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-              'Idempotency-Key': idemKey,
-            },
-            body: json.encode({
-              'kind': 'payment',
-              'amountPaise': amountPaise,
-              'method': normalizedMethod,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
-
-      if (response.statusCode != 200 && response.statusCode != 201) {
-        String msg = 'Failed to record payment (${response.statusCode})';
-        try {
-          final err = json.decode(response.body);
-          msg = err['error']?['message'] ?? err['message'] ?? msg;
-        } catch (_) {}
-        throw Exception(msg);
-      }
-
-      // Mirror into local cache for instant consistency across screens
-      try {
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        final prefs = await SharedPreferences.getInstance();
-        final shopId = prefs.getString('shopId');
-        await _localDb.insertPayment({
-          'id': const Uuid().v4(),
-          'order_id': orderId,
-          'amount': result.amount,
-          'payment_method': normalizedMethod,
-          'date': nowMs,
-          'shop_id': shopId,
-          'sync_status': 0,
-          'updated_at': nowMs,
-        });
-        DatabaseService.orderSignal.add(null);
-      } catch (_) {}
-
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            'Collected ${CurrencyUtils.formatINR(result.amount)} from $customerName!',
-          ),
-          backgroundColor: AppTheme.trustGreen,
-        ),
-      );
-      await _loadData();
-    } on TimeoutException {
-      await _queueOfflinePayment(
-        orderId: orderId,
-        customerName: customerName,
-        amount: result.amount,
-        amountPaise: amountPaise,
-        normalizedMethod: normalizedMethod,
-        idemKey: idemKey,
-        messenger: messenger,
-      );
-    } on SocketException {
-      await _queueOfflinePayment(
-        orderId: orderId,
-        customerName: customerName,
-        amount: result.amount,
-        amountPaise: amountPaise,
-        normalizedMethod: normalizedMethod,
-        idemKey: idemKey,
-        messenger: messenger,
-      );
-    } on http.ClientException {
-      await _queueOfflinePayment(
-        orderId: orderId,
-        customerName: customerName,
-        amount: result.amount,
-        amountPaise: amountPaise,
-        normalizedMethod: normalizedMethod,
-        idemKey: idemKey,
-        messenger: messenger,
-      );
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
+    amountCtrl.dispose();
+    if (saved == true && mounted) {
+      await _loadFromLocalDb();
     }
   }
 
-  Future<void> _queueOfflinePayment({
-    required String orderId,
-    required String customerName,
-    required double amount,
-    required int amountPaise,
-    required String normalizedMethod,
-    required String idemKey,
-    required ScaffoldMessengerState messenger,
-  }) async {
-    try {
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final prefs = await SharedPreferences.getInstance();
-      final shopId = prefs.getString('shopId') ?? '';
-
-      await _localDb.executeAtomicMutation(
-        shopId: shopId,
-        entityType: 'orders',
-        entityId: orderId,
-        operation: 'payment',
-        entityData: {
-          'id': const Uuid().v4(),
-          'order_id': orderId,
-          'amount': amount,
-          'payment_method': normalizedMethod,
-          'date': nowMs,
-          'shop_id': shopId,
-          'sync_status': 1,
-          'updated_at': nowMs,
-        },
-        payload: {
-          'kind': 'payment',
-          'amountPaise': amountPaise,
-          'method': normalizedMethod,
-        },
-        clientMutationId: idemKey,
-      );
-
-      final existingOrder = await _localDb.getRecordById('orders', orderId);
-      if (existingOrder != null) {
-        final currentPaid =
-            (existingOrder['advance_amount'] as num?)?.toDouble() ?? 0.0;
-        await _localDb.updateRecord(
-          'orders',
-          orderId,
-          {'advance_amount': currentPaid + amount, 'updated_at': nowMs},
-          fromRepository: true,
-        );
-      }
-
-      DatabaseService.orderSignal.add(null);
-
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            'Offline: Saved ${CurrencyUtils.formatINR(amount)} for $customerName. It will sync when you are back online.',
-          ),
-          backgroundColor: AppTheme.warmAmber,
-        ),
-      );
-      await _loadData();
-    } catch (queueError) {
-      debugPrint('Failed to queue offline payment: $queueError');
-      messenger.showSnackBar(
-        SnackBar(
-          content: const Text(
-            'No internet connection. Please reconnect and try again.',
-          ),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-    }
-  }
-
-  List<Map<String, dynamic>> get _filteredPending {
-    if (_searchQuery.trim().isEmpty) return _pendingOrders;
-    final q = _searchQuery.trim().toLowerCase();
-    return _pendingOrders.where((o) {
-      final name = (o['customer_name'] ?? '').toString().toLowerCase();
-      final tag = (o['order_tag'] ?? '').toString().toLowerCase();
-      final id = (o['id'] ?? '').toString().toLowerCase();
-      return name.contains(q) || tag.contains(q) || id.contains(q);
-    }).toList();
-  }
-
-  List<Map<String, dynamic>> get _filteredHistory {
-    if (_searchQuery.trim().isEmpty) return _paymentHistory;
-    final q = _searchQuery.trim().toLowerCase();
-    return _paymentHistory.where((p) {
-      final name = (p['customer_name'] ?? '').toString().toLowerCase();
-      final tag = (p['order_tag'] ?? '').toString().toLowerCase();
-      final method = (p['method'] ?? '').toString().toLowerCase();
-      return name.contains(q) || tag.contains(q) || method.contains(q);
-    }).toList();
+  Future<void> _remindWhatsApp(Map<String, dynamic> row) async {
+    final phone = (row['phone'] ?? '').toString();
+    if (phone.isEmpty) return;
+    final familyName = (row['family_name'] ?? 'Customer').toString();
+    final bal = (row['balance_paise'] as num?)?.toInt() ?? 0;
+    final orderNo = (row['order_number'] ?? '').toString();
+    await WhatsAppService().openWhatsApp(
+      phoneNumber: phone,
+      message:
+          'Namaste $familyName, pending balance for $orderNo is ${CurrencyUtils.formatINR(bal / 100.0)}. Thank you!',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final lateColor = isDark ? AppColors.darkLate : AppColors.late;
+    final doneColor = isDark ? AppColors.darkDone : AppColors.done;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: CustomAppBar(
-        title: context.loc.payments,
+      appBar: AppBar(
         automaticallyImplyLeading: !widget.isTab,
+        title: const Text('Money'),
         bottom: TabBar(
           controller: _tabController,
-          labelColor: theme.colorScheme.primary,
-          indicatorColor: theme.colorScheme.primary,
-          unselectedLabelColor: theme.colorScheme.onSurfaceVariant,
-          tabs: [
-            Tab(text: 'To Collect (${_pendingOrders.length})'),
-            Tab(text: 'History (${_paymentHistory.length})'),
+          tabs: const [
+            Tab(text: 'To collect'),
+            Tab(text: 'History'),
+            Tab(text: 'Summary'),
           ],
         ),
       ),
-      body: Column(
-        children: [
-          // Summary Strip
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : TabBarView(
+              controller: _tabController,
               children: [
-                _summaryTile(
-                  theme,
-                  'To Collect',
-                  CurrencyUtils.formatINR(_totalPending, showDecimals: false),
-                  AppTheme.alertRed,
-                ),
-                const SizedBox(width: 8),
-                _summaryTile(
-                  theme,
-                  'Collected',
-                  CurrencyUtils.formatINR(_totalCollected, showDecimals: false),
-                  AppTheme.trustGreen,
-                ),
-                const SizedBox(width: 8),
-                _summaryTile(
-                  theme,
-                  'Total',
-                  CurrencyUtils.formatINR(_totalBilled, showDecimals: false),
-                  AppTheme.brandPurple,
+                // 1. To collect
+                _toCollect.isEmpty
+                    ? Center(
+                        child: Text(
+                          'All caught up. No pending balances.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      )
+                    : RefreshIndicator(
+                        onRefresh: _loadFromLocalDb,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.all(AppSpacing.medium),
+                          itemCount: _toCollect.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: AppSpacing.small),
+                          itemBuilder: (_, index) {
+                            final row = _toCollect[index];
+                            final bal =
+                                (row['balance_paise'] as num?)?.toInt() ?? 0;
+                            final phone = (row['phone'] ?? '').toString();
+                            return Container(
+                              padding:
+                                  const EdgeInsets.all(AppSpacing.insideCard),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.surface,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadii.card),
+                                border: Border.all(
+                                    color: theme.colorScheme.outline),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${row['family_name'] ?? 'Customer'}',
+                                          style: theme.textTheme.bodyLarge
+                                              ?.copyWith(
+                                                  fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                      Text(
+                                        CurrencyUtils.formatINR(bal / 100.0),
+                                        style: AppTypography.financialFigures
+                                            .copyWith(color: lateColor),
+                                      ),
+                                    ],
+                                  ),
+                                  Text(
+                                    '${row['customer_name'] ?? ''} • ${row['order_number'] ?? 'Order'}',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                  const SizedBox(height: AppSpacing.small),
+                                  Row(
+                                    children: [
+                                      if (phone.isNotEmpty) ...[
+                                        OutlinedButton.icon(
+                                          onPressed: () => _remindWhatsApp(row),
+                                          icon:
+                                              const Icon(Icons.chat_outlined),
+                                          label: const Text('Remind'),
+                                        ),
+                                        const SizedBox(width: AppSpacing.small),
+                                      ],
+                                      Expanded(
+                                        child: ElevatedButton(
+                                          onPressed: () =>
+                                              _showCollectSheet(row),
+                                          child: const Text('Collect'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+
+                // 2. History grouped by day
+                _historyByDay.isEmpty
+                    ? Center(
+                        child: Text(
+                          'No payments recorded yet.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      )
+                    : ListView(
+                        padding: const EdgeInsets.all(AppSpacing.medium),
+                        children: [
+                          for (final entry in _historyByDay.entries) ...[
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  IstDate.formatIndianDisplay(entry.key),
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                                Text(
+                                  CurrencyUtils.formatINR(
+                                    (_dailyTotalsPaise[entry.key] ?? 0) / 100.0,
+                                  ),
+                                  style: AppTypography.financialFigures
+                                      .copyWith(color: doneColor),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: AppSpacing.small),
+                            for (final p in entry.value) ...[
+                              Container(
+                                margin: const EdgeInsets.only(
+                                    bottom: AppSpacing.small),
+                                padding: const EdgeInsets.all(
+                                    AppSpacing.insideCard),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.surface,
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadii.card),
+                                  border: Border.all(
+                                      color: theme.colorScheme.outline),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${p['family_name'] ?? 'Customer'}',
+                                            style: theme.textTheme.bodyLarge,
+                                          ),
+                                          Text(
+                                            '${(p['method'] ?? 'cash').toString().toUpperCase()} • ${p['order_number'] ?? 'Order'}',
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Text(
+                                      '${(p['kind'] ?? '').toString() == 'refund' ? '-' : '+'}${CurrencyUtils.formatINR(((p['amount_paise'] as num?)?.toInt() ?? 0) / 100.0)}',
+                                      style: AppTypography.financialFigures
+                                          .copyWith(
+                                        color:
+                                            (p['kind'] ?? '').toString() ==
+                                                    'refund'
+                                                ? lateColor
+                                                : doneColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: AppSpacing.medium),
+                          ],
+                        ],
+                      ),
+
+                // 3. Summary (today, this week, this month)
+                ListView(
+                  padding: const EdgeInsets.all(AppSpacing.medium),
+                  children: [
+                    _SummaryRow(
+                      label: 'Collected today',
+                      amountPaise: _todayPaise,
+                      color: doneColor,
+                    ),
+                    const SizedBox(height: AppSpacing.small),
+                    _SummaryRow(
+                      label: 'Collected this week',
+                      amountPaise: _weekPaise,
+                      color: doneColor,
+                    ),
+                    const SizedBox(height: AppSpacing.small),
+                    _SummaryRow(
+                      label: 'Collected this month',
+                      amountPaise: _monthPaise,
+                      color: doneColor,
+                    ),
+                  ],
                 ),
               ],
             ),
-          ),
+    );
+  }
+}
 
-          if (_isOffline)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: AppTheme.safetyOrange.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Text(
-                  'Offline — showing cached balances. Pull to refresh when online.',
-                  style: TextStyle(fontSize: 11, color: AppTheme.safetyOrange),
-                ),
-              ),
-            ),
+class _SummaryRow extends StatelessWidget {
+  final String label;
+  final int amountPaise;
+  final Color color;
 
-          // Search
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-            child: TextField(
-              controller: _searchController,
-              onChanged: (v) => setState(() => _searchQuery = v),
-              decoration: InputDecoration(
-                hintText: 'Search by #tag, customer, or method...',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                      )
-                    : null,
-                isDense: true,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
+  const _SummaryRow({
+    required this.label,
+    required this.amountPaise,
+    required this.color,
+  });
 
-          // Tabs
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildPendingTab(theme),
-                      _buildHistoryTab(theme),
-                    ],
-                  ),
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.medium),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        border: Border.all(color: theme.colorScheme.outline),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: theme.textTheme.bodyLarge),
+          Text(
+            CurrencyUtils.formatINR(amountPaise / 100.0),
+            style: AppTypography.financialFigures.copyWith(color: color),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _summaryTile(
-    ThemeData theme,
-    String label,
-    String value,
-    Color accent,
-  ) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: theme.cardTheme.color ?? AppTheme.darkCard,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: accent.withValues(alpha: 0.25),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.darkGrey,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: accent,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPendingTab(ThemeData theme) {
-    final items = _filteredPending;
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      color: AppTheme.brandPurple,
-      child: items.isEmpty
-          ? ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              children: const [
-                SizedBox(height: 80),
-                Icon(Icons.check_circle_outline,
-                    size: 56, color: AppTheme.trustGreen),
-                SizedBox(height: 12),
-                Center(
-                  child: Text(
-                    'All caught up! No pending balances.',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-              ],
-            )
-          : ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                16,
-                4,
-                16,
-                widget.isTab ? 96 : 24,
-              ),
-              itemCount: items.length,
-              itemBuilder: (context, idx) {
-                final item = items[idx];
-                final total = (item['total_amount'] as num).toDouble();
-                final paid = (item['paid_amount'] as num).toDouble();
-                final bal = (item['balance_amount'] as num).toDouble();
-                final ratio = total > 0 ? (paid / total).clamp(0.0, 1.0) : 0.0;
-                final phone = (item['customer_phone'] ?? '').toString();
-
-                return NeoCard(
-                  onTap: () async {
-                    await Navigator.pushNamed(
-                      context,
-                      '/order_details',
-                      arguments: item['id'],
-                    );
-                    _loadData();
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: AppTheme.brandPurple
-                                    .withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                item['order_tag'].toString(),
-                                style: const TextStyle(
-                                  color: AppTheme.brandPurple,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                item['customer_name'].toString(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              CurrencyUtils.formatINR(bal, showDecimals: false),
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w900,
-                                color: AppTheme.alertRed,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: LinearProgressIndicator(
-                            value: ratio,
-                            minHeight: 6,
-                            backgroundColor:
-                                theme.colorScheme.outline.withValues(alpha: 0.2),
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                              AppTheme.trustGreen,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Paid ${CurrencyUtils.formatINR(paid, showDecimals: false)} of ${CurrencyUtils.formatINR(total, showDecimals: false)}',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: AppTheme.darkGrey,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () => _collectPayment(item),
-                                icon: const Icon(Icons.payments_outlined,
-                                    size: 18),
-                                label: const Text('Collect Payment'),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: AppTheme.trustGreen,
-                                  foregroundColor: Colors.white,
-                                  minimumSize: const Size(0, 42),
-                                ),
-                              ),
-                            ),
-                            if (phone.trim().isNotEmpty) ...[
-                              const SizedBox(width: 8),
-                              IconButton.outlined(
-                                tooltip: 'WhatsApp Reminder',
-                                onPressed: () async {
-                                  final lang =
-                                      Localizations.localeOf(context)
-                                          .languageCode;
-                                  final msg = WhatsAppService
-                                      .buildPaymentReminderMessage(
-                                    customerName:
-                                        item['customer_name'].toString(),
-                                    orderId: item['order_tag'].toString(),
-                                    balanceAmount: bal,
-                                    languageCode: lang,
-                                  );
-                                  await WhatsAppService().openWhatsApp(
-                                    phoneNumber: phone,
-                                    message: msg,
-                                  );
-                                },
-                                icon: const Icon(Icons.chat_outlined,
-                                    color: AppTheme.trustGreen, size: 20),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-    );
-  }
-
-  Widget _buildHistoryTab(ThemeData theme) {
-    final items = _filteredHistory;
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      color: AppTheme.brandPurple,
-      child: items.isEmpty
-          ? ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              children: const [
-                SizedBox(height: 80),
-                Icon(Icons.receipt_long_outlined,
-                    size: 56, color: AppTheme.darkGrey),
-                SizedBox(height: 12),
-                Center(
-                  child: Text(
-                    'No payments recorded yet.',
-                    style: TextStyle(color: AppTheme.darkGrey),
-                  ),
-                ),
-              ],
-            )
-          : ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                16,
-                4,
-                16,
-                widget.isTab ? 96 : 24,
-              ),
-              itemCount: items.length,
-              itemBuilder: (context, idx) {
-                final p = items[idx];
-                final isRefund = p['kind'] == 'refund';
-                final dt = DateTime.tryParse(p['date'].toString());
-                final dateStr = dt != null
-                    ? DateFormat('dd MMM, hh:mm a').format(dt.toLocal())
-                    : '';
-                return NeoCard(
-                  onTap: () async {
-                    await Navigator.pushNamed(
-                      context,
-                      '/order_details',
-                      arguments: p['order_id'],
-                    );
-                    _loadData();
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: (isRefund
-                                  ? AppTheme.alertRed
-                                  : AppTheme.trustGreen)
-                              .withValues(alpha: 0.14),
-                          child: Icon(
-                            isRefund ? Icons.undo : Icons.arrow_downward,
-                            color: isRefund
-                                ? AppTheme.alertRed
-                                : AppTheme.trustGreen,
-                            size: 18,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${p['customer_name']} ${p['order_tag']}'
-                                    .trim(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${p['method']}${dateStr.isNotEmpty ? ' • $dateStr' : ''}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.darkGrey,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          '${isRefund ? '-' : '+'}${CurrencyUtils.formatINR((p['amount'] as num).toDouble(), showDecimals: false)}',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: isRefund
-                                ? AppTheme.alertRed
-                                : AppTheme.trustGreen,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
     );
   }
 }

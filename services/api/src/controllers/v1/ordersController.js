@@ -114,6 +114,7 @@ export const createOrder = async (req, res) => {
       body.measurementsSnapshot && typeof body.measurementsSnapshot === 'object' && !Array.isArray(body.measurementsSnapshot)
         ? body.measurementsSnapshot
         : null,
+    p_order_number: body.orderNumber ? String(body.orderNumber).trim() : null,
   };
 
   const { data, error } = await client.rpc('create_order_atomic', rpcPayload);
