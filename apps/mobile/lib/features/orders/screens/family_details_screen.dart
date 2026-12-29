@@ -111,6 +111,285 @@ class _FamilyDetailsScreenState extends State<FamilyDetailsScreen> {
     );
   }
 
+  Future<void> _showEditFamilySheet() async {
+    final h = _household;
+    if (h == null) return;
+    final nameCtrl = TextEditingController(text: h.familyName);
+    final phoneCtrl = TextEditingController(text: h.phone ?? '');
+    final areaCtrl = TextEditingController(text: h.area ?? '');
+    final addressCtrl = TextEditingController(text: h.address ?? '');
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          left: AppSpacing.medium,
+          right: AppSpacing.medium,
+          top: AppSpacing.medium,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.medium,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Edit family', style: Theme.of(ctx).textTheme.titleMedium),
+              const SizedBox(height: AppSpacing.medium),
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Family name *'),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: AppSpacing.insideCard),
+              TextField(
+                controller: phoneCtrl,
+                decoration: const InputDecoration(labelText: 'Phone number'),
+                keyboardType: TextInputType.phone,
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: AppSpacing.insideCard),
+              TextField(
+                controller: areaCtrl,
+                decoration: const InputDecoration(labelText: 'Area'),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: AppSpacing.insideCard),
+              TextField(
+                controller: addressCtrl,
+                decoration: const InputDecoration(labelText: 'Address'),
+                maxLines: 2,
+              ),
+              const SizedBox(height: AppSpacing.medium),
+              PrimaryButton(
+                text: 'Save changes',
+                onPressed: () async {
+                  final name = nameCtrl.text.trim();
+                  if (name.length < 2) return;
+                  final phone = phoneCtrl.text.trim();
+                  final area = areaCtrl.text.trim();
+                  final address = addressCtrl.text.trim();
+                  await _repo.updateHousehold(
+                    HouseholdModel(
+                      id: h.id,
+                      shopId: h.shopId,
+                      familyName: name,
+                      phone: phone.isEmpty ? null : phone,
+                      area: area.isEmpty ? null : area,
+                      address: address.isEmpty ? null : address,
+                      version: h.version,
+                      seq: h.seq,
+                      createdAt: h.createdAt,
+                      updatedAt: DateTime.now().millisecondsSinceEpoch,
+                    ),
+                  );
+                  DatabaseService.customerSignal.add(null);
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 400), () {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      areaCtrl.dispose();
+      addressCtrl.dispose();
+    });
+    if (saved == true) await _loadFamily();
+  }
+
+  Future<void> _showEditMemberSheet(Map<String, dynamic> member) async {
+    final id = (member['id'] ?? '').toString();
+    if (id.isEmpty) return;
+    final nameCtrl =
+        TextEditingController(text: (member['name'] ?? '').toString());
+    final phoneCtrl =
+        TextEditingController(text: (member['phone'] ?? '').toString());
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          left: AppSpacing.medium,
+          right: AppSpacing.medium,
+          top: AppSpacing.medium,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.medium,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Edit member', style: Theme.of(ctx).textTheme.titleMedium),
+            const SizedBox(height: AppSpacing.medium),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Member name *'),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: AppSpacing.insideCard),
+            TextField(
+              controller: phoneCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Own phone (optional)',
+              ),
+              keyboardType: TextInputType.phone,
+            ),
+            const SizedBox(height: AppSpacing.medium),
+            PrimaryButton(
+              text: 'Save changes',
+              onPressed: () async {
+                final name = nameCtrl.text.trim();
+                if (name.length < 2) return;
+                final phone = phoneCtrl.text.trim();
+                final db = await _localDb.database;
+                if (db != null) {
+                  final nowMs = DateTime.now().millisecondsSinceEpoch;
+                  final nowIso = DateTime.now().toUtc().toIso8601String();
+                  final shopId = _household?.shopId ?? '';
+                  await db.transaction((txn) async {
+                    await txn.update(
+                      'customers',
+                      {
+                        'name': name,
+                        'phone': phone.isEmpty ? null : phone,
+                        'sync_status': 1,
+                        'updated_at': nowMs,
+                      },
+                      where: 'id = ?',
+                      whereArgs: [id],
+                    );
+                    final mutId = _uuid.v4();
+                    await txn.insert('mutation_outbox', {
+                      'id': mutId,
+                      'shop_id': shopId,
+                      'entity_type': 'customers',
+                      'entity_id': id,
+                      'operation': 'update',
+                      'payload': jsonEncode({
+                        'name': name,
+                        'phone': phone.isEmpty ? null : phone,
+                      }),
+                      'base_version': (member['version'] as num?)?.toInt() ?? 1,
+                      'client_mutation_id': mutId,
+                      'status': 'pending',
+                      'retry_count': 0,
+                      'created_at': nowIso,
+                      'updated_at': nowIso,
+                    });
+                  });
+                  DatabaseService.customerSignal.add(null);
+                  DatabaseService.orderSignal.add(null);
+                }
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 400), () {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+    });
+    if (saved == true) await _loadFamily();
+  }
+
+  Future<void> _confirmDeleteFamily() async {
+    final h = _household;
+    if (h == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete family?'),
+        content: Text(
+          'Remove ${h.familyName}? Past records can be recovered later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('No'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    await _repo.deleteHousehold(h);
+    DatabaseService.customerSignal.add(null);
+    DatabaseService.orderSignal.add(null);
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  Future<void> _confirmDeleteMember(Map<String, dynamic> member) async {
+    final id = (member['id'] ?? '').toString();
+    final name = (member['name'] ?? 'this member').toString();
+    if (id.isEmpty) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete member?'),
+        content: Text(
+          'Remove $name from this family? Past records can be recovered later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('No'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    final db = await _localDb.database;
+    if (db == null) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final shopId = _household?.shopId ?? '';
+    await db.transaction((txn) async {
+      await txn.update(
+        'customers',
+        {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final mutId = _uuid.v4();
+      await txn.insert('mutation_outbox', {
+        'id': mutId,
+        'shop_id': shopId,
+        'entity_type': 'customers',
+        'entity_id': id,
+        'operation': 'delete',
+        'payload': jsonEncode({'id': id}),
+        'base_version': (member['version'] as num?)?.toInt() ?? 1,
+        'client_mutation_id': mutId,
+        'status': 'pending',
+        'retry_count': 0,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+    });
+
+    DatabaseService.customerSignal.add(null);
+    DatabaseService.orderSignal.add(null);
+    await _loadFamily();
+  }
+
   Future<void> _showAddMemberSheet() async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
@@ -210,8 +489,10 @@ class _FamilyDetailsScreenState extends State<FamilyDetailsScreen> {
       },
     );
 
-    nameCtrl.dispose();
-    phoneCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 400), () {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+    });
     if (added == true) {
       await _loadFamily();
     }
@@ -227,7 +508,31 @@ class _FamilyDetailsScreenState extends State<FamilyDetailsScreen> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(title: Text(h?.familyName ?? 'Family')),
+      appBar: AppBar(
+        title: Text(h?.familyName ?? 'Family'),
+        actions: [
+          if (h != null)
+            PopupMenuButton<String>(
+              onSelected: (value) {
+                if (value == 'edit') {
+                  _showEditFamilySheet();
+                } else if (value == 'delete') {
+                  _confirmDeleteFamily();
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'edit',
+                  child: Text('Edit family'),
+                ),
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Delete family'),
+                ),
+              ],
+            ),
+        ],
+      ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : h == null
@@ -327,23 +632,43 @@ class _FamilyDetailsScreenState extends State<FamilyDetailsScreen> {
                       )
                     else
                       for (final m in _members) ...[
-                        Container(
-                          margin: const EdgeInsets.only(bottom: AppSpacing.small),
-                          decoration: BoxDecoration(
+                        Padding(
+                          padding:
+                              const EdgeInsets.only(bottom: AppSpacing.small),
+                          child: Material(
                             color: theme.colorScheme.surface,
-                            borderRadius: BorderRadius.circular(AppRadii.card),
-                            border: Border.all(color: theme.colorScheme.outline),
-                          ),
-                          child: ListTile(
-                            title: Text((m['name'] ?? '').toString()),
-                            subtitle: m['phone'] != null
-                                ? Text(m['phone'].toString())
-                                : null,
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => Navigator.pushNamed(
-                              context,
-                              '/customer_details',
-                              arguments: m['id'].toString(),
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(AppRadii.card),
+                              side:
+                                  BorderSide(color: theme.colorScheme.outline),
+                            ),
+                            child: ListTile(
+                              title: Text((m['name'] ?? '').toString()),
+                              subtitle: m['phone'] != null
+                                  ? Text(m['phone'].toString())
+                                  : null,
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Edit member',
+                                    icon: const Icon(Icons.edit_outlined),
+                                    onPressed: () => _showEditMemberSheet(m),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete member',
+                                    icon: const Icon(Icons.delete_outline),
+                                    onPressed: () => _confirmDeleteMember(m),
+                                  ),
+                                  const Icon(Icons.chevron_right),
+                                ],
+                              ),
+                              onTap: () => Navigator.pushNamed(
+                                context,
+                                '/customer_details',
+                                arguments: m['id'].toString(),
+                              ),
                             ),
                           ),
                         ),
@@ -358,32 +683,37 @@ class _FamilyDetailsScreenState extends State<FamilyDetailsScreen> {
                       )
                     else
                       for (final o in _orders) ...[
-                        Container(
-                          margin: const EdgeInsets.only(bottom: AppSpacing.small),
-                          decoration: BoxDecoration(
+                        Padding(
+                          padding:
+                              const EdgeInsets.only(bottom: AppSpacing.small),
+                          child: Material(
                             color: theme.colorScheme.surface,
-                            borderRadius: BorderRadius.circular(AppRadii.card),
-                            border: Border.all(color: theme.colorScheme.outline),
-                          ),
-                          child: ListTile(
-                            title: Text(
-                              '${o['order_number'] ?? 'Order'} • ${o['customer_name'] ?? ''}',
+                            shape: RoundedRectangleBorder(
+                              borderRadius:
+                                  BorderRadius.circular(AppRadii.card),
+                              side:
+                                  BorderSide(color: theme.colorScheme.outline),
                             ),
-                            subtitle: Text(
-                              IstDate.formatIndianDisplay(
-                                  (o['ordered_on'] ?? '').toString()),
-                            ),
-                            trailing: Text(
-                              CurrencyUtils.formatINR(
-                                ((o['balance_paise'] as num?)?.toInt() ?? 0) /
-                                    100.0,
+                            child: ListTile(
+                              title: Text(
+                                '${o['order_number'] ?? 'Order'} • ${o['customer_name'] ?? ''}',
                               ),
-                              style: AppTypography.financialFigures,
-                            ),
-                            onTap: () => Navigator.pushNamed(
-                              context,
-                              '/order_details',
-                              arguments: o['id'].toString(),
+                              subtitle: Text(
+                                IstDate.formatIndianDisplay(
+                                    (o['ordered_on'] ?? '').toString()),
+                              ),
+                              trailing: Text(
+                                CurrencyUtils.formatINR(
+                                  ((o['balance_paise'] as num?)?.toInt() ?? 0) /
+                                      100.0,
+                                ),
+                                style: AppTypography.financialFigures,
+                              ),
+                              onTap: () => Navigator.pushNamed(
+                                context,
+                                '/order_details',
+                                arguments: o['id'].toString(),
+                              ),
                             ),
                           ),
                         ),

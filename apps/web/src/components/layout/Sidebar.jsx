@@ -12,6 +12,7 @@ import {
   MdReceipt,
   MdCheckroom,
   MdPerson,
+  MdGroups,
 } from 'react-icons/md';
 import { GiScissors } from 'react-icons/gi';
 
@@ -27,14 +28,14 @@ export const Sidebar = ({ isOpen, onClose }) => {
     return val === key ? fallback : val;
   };
 
-  // Lean navigation matching active stitchcraft_v2 routes only
+  // Navigation aligned to mobile app build document
   const menuItems = [
-    { name: tf('dashboard', 'Dashboard'), path: '/dashboard', icon: <MdDashboard className="w-5 h-5" /> },
+    { name: tf('home', 'Home'), path: '/dashboard', icon: <MdDashboard className="w-5 h-5" /> },
     { name: tf('orders', 'Orders'), path: '/orders', icon: <MdAddCircle className="w-5 h-5" /> },
-    { name: tf('garmentCatalog', 'Garment Catalog'), path: '/catalog', icon: <MdCheckroom className="w-5 h-5" /> },
-    { name: tf('customerRegistry', 'Customers'), path: '/customers', icon: <MdPeople className="w-5 h-5" /> },
-    { name: tf('payments', 'Payments'), path: '/payments', icon: <MdReceipt className="w-5 h-5" /> },
-    { name: tf('profile', 'Profile'), path: '/profile', icon: <MdPerson className="w-5 h-5" /> },
+    { name: tf('families', 'Families'), path: '/families', icon: <MdGroups className="w-5 h-5" /> },
+    { name: tf('money', 'Money'), path: '/payments', icon: <MdReceipt className="w-5 h-5" /> },
+    { name: tf('garmentCatalog', 'Garment catalogue'), path: '/catalog', icon: <MdCheckroom className="w-5 h-5" /> },
+    { name: tf('settings', 'Settings'), path: '/profile', icon: <MdPerson className="w-5 h-5" /> },
   ];
 
   const handleLogout = async () => {

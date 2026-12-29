@@ -569,7 +569,7 @@ export const OrderDetails = () => {
                         const phone = order.customerPhone || order.customer?.phone;
                         const existingToken = order.shareToken || order.share_token;
                         const invoiceUrl = existingToken
-                          ? `${window.location.origin}/invoice/share/${existingToken}`
+                          ? `${window.location.origin}/invoice/${existingToken}`
                           : await handleCreateShareLink({ silent: true, copy: false });
                         const message = buildOrderUpdateMessage({
                           customerName: order.customerName,

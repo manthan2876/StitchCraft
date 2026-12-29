@@ -42,9 +42,14 @@ for all to authenticated
 using (shop_id = (select public.my_shop_id()))
 with check (shop_id = (select public.my_shop_id()));
 
--- 2. Link customers to households
+-- 2. Link customers to households (member phone is optional per build doc)
 alter table stitchcraft_v2.customers
-  add column if not exists household_id uuid;
+  add column if not exists household_id uuid,
+  alter column phone drop not null;
+
+create index if not exists orders_shop_active_idx
+  on stitchcraft_v2.orders (shop_id, ordered_on)
+  where deleted_at is null and cancelled_at is null;
 
 do $$
 begin

@@ -28,17 +28,15 @@ export const canAccessPath = (role, pathname) => {
   if (normalized === ROLE.STAFF) {
     return pathname === '/dashboard' ||
       pathname === '/profile' ||
+      pathname === '/families' ||
+      pathname.startsWith('/families/') ||
       pathname === '/customers' ||
       pathname.startsWith('/customers/') ||
       pathname === '/orders' ||
       pathname.startsWith('/orders/') ||
       pathname === '/new-order' ||
-      pathname === '/deliveries' ||
       pathname === '/payments' ||
-      pathname === '/inventory' ||
-      pathname === '/invoices' ||
-      pathname.startsWith('/invoices/') ||
-      pathname === '/notifications';
+      pathname === '/catalog';
   }
 
   return false;

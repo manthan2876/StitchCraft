@@ -218,7 +218,7 @@ export const CustomerDetails = () => {
     setDeleteError('');
     try {
       await api.delete(`/customers/${id}`);
-      navigate('/customers');
+      navigate(customer?.householdId ? `/families/${customer.householdId}` : '/families');
     } catch (err) {
       setDeleteError(err.message || 'Failed to delete customer.');
     } finally {
@@ -235,8 +235,8 @@ export const CustomerDetails = () => {
       <Card className="flex flex-col items-center justify-center py-12 text-center">
         <h4 className="text-sm font-bold text-text-main">{tf('recordNotFound', 'Record Not Found')}</h4>
         <p className="text-xs text-text-muted mt-1 font-semibold">{tf('customerNotFoundDesc', 'Customer details could not be found.')}</p>
-        <button onClick={() => navigate('/customers')} className="btn-tactile mt-4 cursor-pointer">
-          <span className="text-white-forced">{tf('backToRegistry', 'Back to Registry')}</span>
+        <button onClick={() => navigate('/families')} className="btn-tactile mt-4 cursor-pointer">
+          <span className="text-white-forced">Back to Families</span>
         </button>
       </Card>
     );
@@ -251,9 +251,12 @@ export const CustomerDetails = () => {
   return (
     <div className="flex flex-col gap-6 select-none max-w-5xl mx-auto text-left">
       <div className="flex items-center justify-between">
-        <Link to="/customers" className="flex items-center gap-1.5 text-xs text-text-muted hover:text-text-main font-bold transition-colors">
+        <Link
+          to={customer.householdId ? `/families/${customer.householdId}` : '/families'}
+          className="flex items-center gap-1.5 text-xs text-text-muted hover:text-text-main font-bold transition-colors"
+        >
           <MdArrowBack className="w-4 h-4" />
-          <span>{tf('backToCustomers', 'Back to Customers')}</span>
+          <span>{customer.householdId ? 'Back to Family' : 'Back to Families'}</span>
         </Link>
         <div className="flex items-center gap-2">
           <Link

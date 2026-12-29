@@ -482,11 +482,41 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             'updated_at': nowMs,
           });
 
-          // Each physical piece gets its own garment record and unique tag
+          // Enqueue order FIRST (garments/payments depend on order_id)
+          final orderMutId = _uuid.v4();
+          await txn.insert('mutation_outbox', {
+            'id': orderMutId,
+            'shop_id': _shopId,
+            'entity_type': 'orders',
+            'entity_id': orderId,
+            'operation': 'create',
+            'payload': jsonEncode({
+              'id': orderId,
+              'order_number': orderNumber,
+              'tag_no': nextTag,
+              'customer_id': _selectedCustomerId,
+              'ordered_on': todayIso,
+              'total_paise': total,
+              'notes': _notesCtrl.text.trim().isEmpty
+                  ? null
+                  : _notesCtrl.text.trim(),
+            }),
+            'base_version': 1,
+            'client_mutation_id': orderMutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          });
+
+          // Each physical piece gets its own garment record, unique tag, and outbox entry
           for (final g in _garments) {
             for (var q = 0; q < g.quantity; q++) {
               final gId = _uuid.v4();
               final tagNo = nextTag++;
+              final gNote = g.fabricNote.trim().isEmpty
+                  ? null
+                  : g.fabricNote.trim();
               await txn.insert('garments', {
                 'id': gId,
                 'shop_id': _shopId,
@@ -500,14 +530,40 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                 'lining_paise': g.liningPaise,
                 'alteration_count': 0,
                 'has_sample': g.samplePhotoPath != null ? 1 : 0,
-                'notes': g.fabricNote.trim().isEmpty
-                    ? null
-                    : g.fabricNote.trim(),
+                'notes': gNote,
                 'version': 1,
                 'seq': 0,
                 'sync_status': 1,
                 'created_at': nowMs,
                 'updated_at': nowMs,
+              });
+
+              final gMutId = _uuid.v4();
+              await txn.insert('mutation_outbox', {
+                'id': gMutId,
+                'shop_id': _shopId,
+                'entity_type': 'garments',
+                'entity_id': gId,
+                'operation': 'create',
+                'payload': jsonEncode({
+                  'id': gId,
+                  'order_id': orderId,
+                  'tag_no': tagNo,
+                  'garment_type': g.type,
+                  'due_date': _dueDateIso,
+                  'status': 'pending',
+                  'urgent': g.urgent,
+                  'price_paise': g.pricePaise,
+                  'lining_paise': g.liningPaise,
+                  'has_sample': g.samplePhotoPath != null,
+                  'notes': gNote,
+                }),
+                'base_version': 1,
+                'client_mutation_id': gMutId,
+                'status': 'pending',
+                'retry_count': 0,
+                'created_at': nowIso,
+                'updated_at': nowIso,
               });
 
               if (g.samplePhotoPath != null) {
@@ -530,6 +586,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
           if (advance > 0) {
             final payId = _uuid.v4();
+            final paidAt = '${todayIso}T${nowIso.substring(11)}';
             await txn.insert('payments', {
               'id': payId,
               'shop_id': _shopId,
@@ -537,37 +594,37 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               'kind': 'advance',
               'amount_paise': advance,
               'method': _paymentMethod,
-              'paid_at': '${todayIso}T${nowIso.substring(11)}',
+              'paid_at': paidAt,
               'version': 1,
               'seq': 0,
               'sync_status': 1,
               'created_at': nowMs,
               'updated_at': nowMs,
             });
-          }
 
-          final mutId = _uuid.v4();
-          await txn.insert('mutation_outbox', {
-            'id': mutId,
-            'shop_id': _shopId,
-            'entity_type': 'orders',
-            'entity_id': orderId,
-            'operation': 'create',
-            'payload': jsonEncode({
-              'id': orderId,
-              'order_number': orderNumber,
-              'customer_id': _selectedCustomerId,
-              'ordered_on': todayIso,
-              'total_paise': total,
-              'notes': _notesCtrl.text.trim(),
-            }),
-            'base_version': 1,
-            'client_mutation_id': mutId,
-            'status': 'pending',
-            'retry_count': 0,
-            'created_at': nowIso,
-            'updated_at': nowIso,
-          });
+            final pMutId = _uuid.v4();
+            await txn.insert('mutation_outbox', {
+              'id': pMutId,
+              'shop_id': _shopId,
+              'entity_type': 'payments',
+              'entity_id': payId,
+              'operation': 'create',
+              'payload': jsonEncode({
+                'id': payId,
+                'order_id': orderId,
+                'kind': 'advance',
+                'amount_paise': advance,
+                'method': _paymentMethod,
+                'paid_at': paidAt,
+              }),
+              'base_version': 1,
+              'client_mutation_id': pMutId,
+              'status': 'pending',
+              'retry_count': 0,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+            });
+          }
         });
 
         await _clearDraft();
@@ -769,35 +826,37 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         ],
         const SizedBox(height: AppSpacing.medium),
         for (final m in filtered) ...[
-          Container(
-            margin: const EdgeInsets.only(bottom: AppSpacing.small),
-            decoration: BoxDecoration(
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.small),
+            child: Material(
               color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(AppRadii.card),
-              border: Border.all(
-                color: _selectedCustomerId == m['id'].toString()
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.outline,
-                width: _selectedCustomerId == m['id'].toString() ? 2 : 1,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadii.card),
+                side: BorderSide(
+                  color: _selectedCustomerId == m['id'].toString()
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.outline,
+                  width: _selectedCustomerId == m['id'].toString() ? 2 : 1,
+                ),
               ),
-            ),
-            child: ListTile(
-              title: Text((m['name'] ?? '').toString()),
-              subtitle: Text(
-                '${m['family_name'] ?? ''} ${m['phone'] != null && m['phone'].toString().isNotEmpty ? '• ${m['phone']}' : ''}',
+              child: ListTile(
+                title: Text((m['name'] ?? '').toString()),
+                subtitle: Text(
+                  '${m['family_name'] ?? ''} ${m['phone'] != null && m['phone'].toString().isNotEmpty ? '• ${m['phone']}' : ''}',
+                ),
+                trailing: _selectedCustomerId == m['id'].toString()
+                    ? Icon(Icons.check_circle, color: theme.colorScheme.primary)
+                    : null,
+                onTap: () {
+                  setState(() {
+                    _selectedCustomerId = m['id'].toString();
+                    _selectedCustomerName = m['name'].toString();
+                    _selectedHouseholdId = m['household_id']?.toString();
+                    _error = null;
+                  });
+                  _saveDraft();
+                },
               ),
-              trailing: _selectedCustomerId == m['id'].toString()
-                  ? Icon(Icons.check_circle, color: theme.colorScheme.primary)
-                  : null,
-              onTap: () {
-                setState(() {
-                  _selectedCustomerId = m['id'].toString();
-                  _selectedCustomerName = m['name'].toString();
-                  _selectedHouseholdId = m['household_id']?.toString();
-                  _error = null;
-                });
-                _saveDraft();
-              },
             ),
           ),
         ],
@@ -958,6 +1017,21 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               style: theme.textTheme.bodySmall?.copyWith(color: pendingColor),
             ),
           ],
+          const SizedBox(height: AppSpacing.small),
+          TextFormField(
+            key: ValueKey('garment_note_${index}_${g.type}'),
+            initialValue: g.fabricNote,
+            maxLines: 2,
+            minLines: 1,
+            onChanged: (value) {
+              g.fabricNote = value;
+              _saveDraft();
+            },
+            decoration: const InputDecoration(
+              labelText: 'Fabric / garment note',
+              hintText: 'e.g. Boat neck, elbow sleeves, piping color',
+            ),
+          ),
         ],
       ),
     );

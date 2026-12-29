@@ -102,9 +102,15 @@ export const Orders = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState(() => {
-    const s = searchParams.get('status');
-    const valid = ['All', 'Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
-    return valid.includes(s) ? s : 'All';
+    const s = String(searchParams.get('status') || '').toLowerCase();
+    const map = {
+      pending: 'Pending',
+      stitching: 'Stitching',
+      ready: 'Ready',
+      delivered: 'Delivered',
+      cancelled: 'Cancelled',
+    };
+    return map[s] || 'All';
   });
   const dueFilter = (() => {
     const d = String(searchParams.get('due') || '').toLowerCase();
@@ -152,13 +158,26 @@ export const Orders = () => {
     return dateStr === todayIstIso;
   };
 
-  const filteredOrders = orders.filter(o => {
-    const matchesSearch = o.orderId.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      o.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      o.apparelType.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === 'All' || o.status === statusFilter;
-    return matchesSearch && matchesStatus && orderHasDueMatch(o) && orderMatchesCreatedToday(o);
-  });
+  const filteredOrders = orders
+    .filter((o) => {
+      const q = searchTerm.trim().toLowerCase();
+      const matchesSearch =
+        !q ||
+        String(o.orderId || '').toLowerCase().includes(q) ||
+        String(o.orderNumber || '').toLowerCase().includes(q) ||
+        String(o.tagNo || '').toLowerCase().includes(q) ||
+        String(o.customerName || '').toLowerCase().includes(q) ||
+        String(o.customerPhone || '').toLowerCase().includes(q) ||
+        String(o.apparelType || '').toLowerCase().includes(q);
+      const matchesStatus = statusFilter === 'All' || o.status === statusFilter;
+      return matchesSearch && matchesStatus && orderHasDueMatch(o) && orderMatchesCreatedToday(o);
+    })
+    .sort((a, b) => {
+      const dueA = String(a.deliveryDate || '9999-99-99').slice(0, 10);
+      const dueB = String(b.deliveryDate || '9999-99-99').slice(0, 10);
+      if (statusFilter === 'Delivered') return dueB.localeCompare(dueA);
+      return dueA.localeCompare(dueB);
+    });
 
   return (
     <div className="flex flex-col gap-6 select-none text-left">

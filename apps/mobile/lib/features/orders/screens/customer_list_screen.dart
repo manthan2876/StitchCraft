@@ -52,18 +52,25 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   Future<void> _loadFamilies() async {
-    final prefs = await SharedPreferences.getInstance();
-    final shopId = prefs.getString('shopId') ?? '';
-    final list = await _repo.listHouseholds(
-      shopId: shopId,
-      query: _searchCtrl.text,
-    );
-    if (!mounted) return;
-    setState(() {
-      _shopId = shopId;
-      _families = list;
-      _isLoading = false;
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final shopId = prefs.getString('shopId') ?? '';
+      final list = await _repo.listHouseholds(
+        shopId: shopId,
+        query: _searchCtrl.text,
+      );
+      if (!mounted) return;
+      setState(() {
+        _shopId = shopId;
+        _families = list;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
 
   Future<void> _showAddFamilySheet() async {
@@ -155,10 +162,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
       },
     );
 
-    nameCtrl.dispose();
-    phoneCtrl.dispose();
-    areaCtrl.dispose();
-    addressCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 400), () {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      areaCtrl.dispose();
+      addressCtrl.dispose();
+    });
 
     if (created != null && mounted) {
       await _loadFamilies();

@@ -154,6 +154,32 @@ class HouseholdRepository {
     });
   }
 
+  Future<void> deleteHousehold(HouseholdModel household) async {
+    final db = await _localDb.database;
+    if (db == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      await txn.update(
+        'households',
+        {
+          'deleted_at': now,
+          'sync_status': 1,
+          'updated_at': now,
+        },
+        where: 'id = ?',
+        whereArgs: [household.id],
+      );
+      await _enqueueOutbox(
+        txn,
+        shopId: household.shopId,
+        entityId: household.id,
+        operation: 'delete',
+        payload: {'id': household.id},
+        baseVersion: household.version,
+      );
+    });
+  }
+
   Future<void> _enqueueOutbox(
     Transaction txn, {
     required String shopId,

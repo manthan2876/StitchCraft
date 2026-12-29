@@ -1,58 +1,57 @@
 /* src/styles/variables.css */
-/* Unified Tailor Atelier tokens matching apps/mobile/lib/core/theme/design_tokens.dart */
+/* Exact paper-and-ticket tokens matching docs/StitchCraft mobile app build document.md */
 :root {
   color-scheme: dark;
-  /* Dark (Charcoal) */
+  /* Dark */
   --color-bg-primary: #1C1A17;
-  --color-bg-secondary: #27241F;
-  --color-secondary: #27241F;
+  --color-bg-secondary: #28251F;
+  --color-secondary: #28251F;
   --color-bg-sidebar: #1C1A17;
-  --color-bg-card: #27241F;
-  --color-bg-card-hover: #302C26;
-  --color-bg-input: #27241F;
-  --color-bg-modal: #27241F;
-  --color-bg-hover: rgba(246, 242, 234, 0.06);
+  --color-bg-card: #28251F;
+  --color-bg-card-hover: #322E27;
+  --color-bg-input: #28251F;
+  --color-bg-modal: #28251F;
+  --color-bg-hover: rgba(244, 240, 232, 0.06);
 
   /* Text Colors */
-  --color-text-main: #F6F2EA;
-  --color-text-muted: #C2B9A8;
-  --color-text-inverse: #1C1A17;
-  --color-text-dark: #1F1B16;
+  --color-text-main: #F4F0E8;
+  --color-text-muted: #C4BDB0;
+  --color-text-inverse: #17203F;
+  --color-text-dark: #1E1B16;
 
-  /* Accent Colors (high-contrast on dark) */
-  --color-accent-purple: #A9B6DD;
-  --color-accent-purple-hover: #BDC8E8;
-  --color-accent-pink: #F28B82;
-  --color-accent-blue: #A9B6DD;
-  --color-accent-cyan: #7FD1A8;
-  --color-accent-emerald: #7FD1A8;
-  --color-accent-amber: #E8B85C;
+  /* Accent Colors */
+  --color-accent-purple: #AEBBE8;
+  --color-accent-purple-hover: #C2CDEE;
+  --color-accent-pink: #FF9A90;
+  --color-accent-blue: #AEBBE8;
+  --color-accent-cyan: #7FD0A8;
+  --color-accent-emerald: #7FD0A8;
+  --color-accent-amber: #F0C36A;
 
   /* Double-prefix compatibility tokens */
-  --color-color-accent-purple: #A9B6DD;
-  --color-color-accent-pink: #F28B82;
-  --color-color-accent-blue: #A9B6DD;
-  --color-color-accent-cyan: #7FD1A8;
-  --color-color-accent-emerald: #7FD1A8;
-  --color-color-accent-amber: #E8B85C;
+  --color-color-accent-purple: #AEBBE8;
+  --color-color-accent-pink: #FF9A90;
+  --color-color-accent-blue: #AEBBE8;
+  --color-color-accent-cyan: #7FD0A8;
+  --color-color-accent-emerald: #7FD0A8;
+  --color-color-accent-amber: #F0C36A;
 
-  /* Legacy surface mappings (flat, no heavy glow) */
   --color-leather-brown: #4A443A;
-  --color-leather-dark: #27241F;
-  --color-gold: #A9B6DD;
+  --color-leather-dark: #28251F;
+  --color-gold: #AEBBE8;
 
-  --grad-purple: linear-gradient(135deg, #2B3A67, #3A4D85);
-  --grad-pink: linear-gradient(135deg, #B3372B, #C9493D);
-  --grad-card-blue: linear-gradient(135deg, #2B3A67, #3A4D85);
-  --grad-dark-leather: linear-gradient(180deg, #27241F, #1C1A17);
-  --grad-metallic: linear-gradient(135deg, #F6F2EA, #E2DBCD, #F6F2EA);
+  --grad-purple: linear-gradient(135deg, #2C3A66, #2C3A66);
+  --grad-pink: linear-gradient(135deg, #A8322A, #A8322A);
+  --grad-card-blue: linear-gradient(135deg, #2C3A66, #2C3A66);
+  --grad-dark-leather: linear-gradient(180deg, #28251F, #1C1A17);
+  --grad-metallic: linear-gradient(135deg, #F4F0E8, #E2DBCD, #F4F0E8);
 
   --shadow-skeuo-button: none;
   --shadow-skeuo-button-pressed: none;
   --shadow-neon-purple: none;
   --shadow-card: none;
 
-  /* Borders */
+  /* Flat Borders */
   --border-neon: 1px solid #4A443A;
   --border-radius-card: 12px;
   --border-radius-pill: 9999px;
@@ -60,9 +59,9 @@
   --color-border-medium: #5A5347;
   --color-border-strong: #6E6658;
 
-  --calendar-range-bg: rgba(169, 182, 221, 0.16);
-  --calendar-range-color: rgba(169, 182, 221, 0.16);
-  --shop-active-grad: linear-gradient(135deg, #27241F, #1C1A17);
+  --calendar-range-bg: rgba(174, 187, 232, 0.16);
+  --calendar-range-color: rgba(174, 187, 232, 0.16);
+  --shop-active-grad: linear-gradient(135deg, #28251F, #1C1A17);
 }
 
 /* Light (Paper & Indigo) */
@@ -76,27 +75,27 @@
   --color-bg-card-hover: #EFEAE0;
   --color-bg-input: #FFFFFF;
   --color-bg-modal: #FFFFFF;
-  --color-bg-hover: rgba(43, 58, 103, 0.05);
+  --color-bg-hover: rgba(44, 58, 102, 0.05);
 
-  --color-text-main: #1F1B16;
-  --color-text-muted: #5C625F;
+  --color-text-main: #1E1B16;
+  --color-text-muted: #5E584E;
   --color-text-inverse: #FFFFFF;
-  --color-text-dark: #1F1B16;
+  --color-text-dark: #1E1B16;
 
-  --color-accent-purple: #2B3A67;
-  --color-accent-purple-hover: #212E52;
-  --color-accent-pink: #B3372B;
-  --color-accent-blue: #2B3A67;
-  --color-accent-cyan: #2F6B4F;
-  --color-accent-emerald: #2F6B4F;
-  --color-accent-amber: #A8741A;
+  --color-accent-purple: #2C3A66;
+  --color-accent-purple-hover: #222D52;
+  --color-accent-pink: #A8322A;
+  --color-accent-blue: #2C3A66;
+  --color-accent-cyan: #216347;
+  --color-accent-emerald: #216347;
+  --color-accent-amber: #8A5A00;
 
-  --color-color-accent-purple: #2B3A67;
-  --color-color-accent-pink: #B3372B;
-  --color-color-accent-blue: #2B3A67;
-  --color-color-accent-cyan: #2F6B4F;
-  --color-color-accent-emerald: #2F6B4F;
-  --color-color-accent-amber: #A8741A;
+  --color-color-accent-purple: #2C3A66;
+  --color-color-accent-pink: #A8322A;
+  --color-color-accent-blue: #2C3A66;
+  --color-color-accent-cyan: #216347;
+  --color-color-accent-emerald: #216347;
+  --color-color-accent-amber: #8A5A00;
 
   --color-border-subtle: #E2DBCD;
   --color-border-medium: #CFC6B4;
@@ -105,7 +104,7 @@
   --border-neon: 1px solid #E2DBCD;
   --shadow-card: none;
 
-  --calendar-range-bg: rgba(43, 58, 103, 0.10);
-  --calendar-range-color: rgba(43, 58, 103, 0.10);
+  --calendar-range-bg: rgba(44, 58, 102, 0.10);
+  --calendar-range-color: rgba(44, 58, 102, 0.10);
   --shop-active-grad: linear-gradient(135deg, #FFFFFF, #F6F2EA);
 }

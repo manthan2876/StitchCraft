@@ -40,7 +40,9 @@ import 'package:stitchcraft/core/config/app_env.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/services/sync_worker.dart';
+import 'dart:async';
 import 'dart:developer' as developer;
+import 'package:stitchcraft/core/services/database_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -100,6 +102,8 @@ class StitchCraftApp extends StatefulWidget {
 class _StitchCraftAppState extends State<StitchCraftApp>
     with WidgetsBindingObserver {
   bool _isBackgroundSyncRunning = false;
+  StreamSubscription<void>? _orderSyncSub;
+  StreamSubscription<void>? _customerSyncSub;
 
   @override
   void initState() {
@@ -108,10 +112,18 @@ class _StitchCraftAppState extends State<StitchCraftApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _triggerForegroundSync();
     });
+    _orderSyncSub = DatabaseService.orderSignal.stream.listen((_) {
+      SyncService.scheduleAutoSync();
+    });
+    _customerSyncSub = DatabaseService.customerSignal.stream.listen((_) {
+      SyncService.scheduleAutoSync();
+    });
   }
 
   @override
   void dispose() {
+    _orderSyncSub?.cancel();
+    _customerSyncSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

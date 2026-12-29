@@ -116,7 +116,7 @@ class _KhataScreenState extends State<KhataScreen>
           }
         }
 
-        // 2. Payment history grouped by IST day
+        // 2. Payment history grouped by IST day (exclude deleted orders)
         final payRows = await db.rawQuery('''
           SELECT
             p.*,
@@ -124,7 +124,7 @@ class _KhataScreenState extends State<KhataScreen>
             c.name AS customer_name,
             COALESCE(h.family_name, c.name) AS family_name
           FROM payments p
-          LEFT JOIN orders o ON o.id = p.order_id
+          INNER JOIN orders o ON o.id = p.order_id AND o.deleted_at IS NULL
           LEFT JOIN customers c ON c.id = o.customer_id
           LEFT JOIN households h ON h.id = c.household_id
           ${shopId.isNotEmpty ? 'WHERE p.shop_id = ?' : ''}
@@ -310,7 +310,9 @@ class _KhataScreenState extends State<KhataScreen>
       },
     );
 
-    amountCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 400), () {
+      amountCtrl.dispose();
+    });
     if (saved == true && mounted) {
       await _loadFromLocalDb();
     }

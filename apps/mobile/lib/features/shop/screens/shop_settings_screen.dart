@@ -8,6 +8,7 @@ import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/models/user_model.dart';
 import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
+import 'package:stitchcraft/features/shop/screens/garment_catalog_screen.dart';
 
 class ShopSettingsScreen extends StatefulWidget {
   const ShopSettingsScreen({super.key});
@@ -476,6 +477,26 @@ class _ShopSettingsScreenState extends State<ShopSettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 20),
+                Card(
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.checkroom_outlined,
+                      color: theme.colorScheme.primary,
+                    ),
+                    title: const Text('Garment catalogue'),
+                    subtitle: const Text(
+                      'Manage garment types, default prices, and measurement fields',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const GarmentCatalogScreen(),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Card(
                   child: ListTile(
 leading: Icon(

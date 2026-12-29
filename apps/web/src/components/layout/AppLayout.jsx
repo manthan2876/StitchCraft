@@ -33,16 +33,18 @@ export const AppLayout = () => {
   }
 
   const getPageTitle = () => {
-    if (location.pathname === '/dashboard') return t('dashboard');
-    if (location.pathname === '/profile') return t('profile');
-    if (location.pathname === '/customers') return t('customerRegistry');
-    if (location.pathname.startsWith('/customers/')) return t('customerDetails');
-    if (location.pathname === '/orders') return t('ordersRegistry');
-    if (location.pathname === '/new-order') return t('newOrder');
-    if (location.pathname.includes('/edit') && location.pathname.includes('/orders/')) return t('editOrder');
-    if (location.pathname.startsWith('/orders/')) return t('orderDetails');
-    if (location.pathname === '/payments') return t('paymentsLedger');
-    if (location.pathname === '/catalog') return t('garmentCatalog');
+    if (location.pathname === '/dashboard') return 'Home';
+    if (location.pathname === '/profile') return 'Settings';
+    if (location.pathname === '/families') return 'Families';
+    if (location.pathname.startsWith('/families/')) return 'Family';
+    if (location.pathname === '/customers') return 'Customers';
+    if (location.pathname.startsWith('/customers/')) return 'Customer';
+    if (location.pathname === '/orders') return 'Orders';
+    if (location.pathname === '/new-order') return 'New order';
+    if (location.pathname.includes('/edit') && location.pathname.includes('/orders/')) return 'Edit order';
+    if (location.pathname.startsWith('/orders/')) return 'Order details';
+    if (location.pathname === '/payments') return 'Money';
+    if (location.pathname === '/catalog') return 'Garment catalogue';
     return 'StitchCraft';
   };
 
@@ -75,9 +77,9 @@ export const AppLayout = () => {
           }`}
         >
           {[
-            { label: t('createOrder'), icon: <GiSewingNeedle className="w-4 h-4" />, to: '/new-order', color: 'bg-color-accent-purple' },
-            { label: t('newCustomer'), icon: <MdPersonAdd className="w-4 h-4" />, to: '/customers?action=new', color: 'bg-color-accent-blue' },
-            { label: t('addMeasurement'), icon: <MdStraighten className="w-4 h-4" />, to: '/customers', color: 'bg-color-accent-pink' },
+            { label: 'New order', icon: <GiSewingNeedle className="w-4 h-4" />, to: '/new-order', color: 'bg-color-accent-purple' },
+            { label: 'Families', icon: <MdPersonAdd className="w-4 h-4" />, to: '/families', color: 'bg-color-accent-blue' },
+            { label: 'Garment catalogue', icon: <MdStraighten className="w-4 h-4" />, to: '/catalog', color: 'bg-color-accent-pink' },
           ].map((action) => (
             <button
               key={action.label}

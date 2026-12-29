@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'package:http/http.dart' as http;
@@ -16,6 +17,40 @@ class SyncService {
 
   static const _lastSeqKey = 'sync_last_seq_v2';
   static const _lastSyncTimeKey = 'lastSyncTime';
+
+  static Timer? _autoSyncTimer;
+  static bool _isSyncing = false;
+
+  /// Schedules a debounced background sync whenever local data changes.
+  /// Skips automatically if another sync is running, if there are no pending
+  /// outbox mutations, or if unresolved conflicts need the tailor's attention.
+  static void scheduleAutoSync({
+    Duration delay = const Duration(milliseconds: 1500),
+  }) {
+    if (_isSyncing) return;
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(delay, () async {
+      if (_isSyncing) return;
+      final service = SyncService();
+      try {
+        final db = await service._localDb.database;
+        if (db == null) return;
+        final rows = await db.rawQuery('''
+          SELECT
+            SUM(CASE WHEN status = 'conflict' THEN 1 ELSE 0 END) AS conflicts,
+            SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending
+          FROM mutation_outbox
+        ''');
+        final conflicts = (rows.first['conflicts'] as num?)?.toInt() ?? 0;
+        final pending = (rows.first['pending'] as num?)?.toInt() ?? 0;
+        if (conflicts > 0 || pending == 0) return;
+
+        await service.syncAll();
+      } catch (e) {
+        developer.log('Auto-sync skipped/deferred: $e', name: 'SyncService');
+      }
+    });
+  }
 
   static String get baseUrl => ApiConfig.baseUrl;
 
@@ -79,19 +114,28 @@ class SyncService {
   /// Pushes pending outbox mutations in dependency order, then pulls
   /// incremental changes from `/v1/sync/changes`.
   Future<void> syncAll() async {
+    if (_isSyncing) return;
     final token = await _getToken();
     if (token == null || token.isEmpty) return;
 
-    final headers = {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer $token',
-    };
+    _isSyncing = true;
+    try {
+      final headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      };
 
-    await _pushOutbox(headers);
-    await _pullChanges(headers);
+      await _pushOutbox(headers);
+      await _pullChanges(headers);
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_lastSyncTimeKey, DateTime.now().toUtc().toIso8601String());
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _lastSyncTimeKey,
+        DateTime.now().toUtc().toIso8601String(),
+      );
+    } finally {
+      _isSyncing = false;
+    }
   }
 
   Future<void> _pushOutbox(Map<String, String> headers) async {

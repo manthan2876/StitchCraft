@@ -147,24 +147,32 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
     setSearchError('');
     setSearchSubmitted(true);
     try {
-      const [customersRes, ordersRes] = await Promise.all([
+      const [householdsRes, customersRes, ordersRes] = await Promise.all([
+        api.get(`/households?q=${encodeURIComponent(query)}`).catch(() => ({ data: { households: [] } })),
         api.get(`/customers?q=${encodeURIComponent(query)}`),
         api.get('/orders'),
       ]);
+      const households = unwrapData(householdsRes)?.households || [];
       const customers = (unwrapData(customersRes)?.customers || []).map(normalizeCustomer);
       const orders = (unwrapData(ordersRes)?.orders || []).map((o) => normalizeOrder(o));
       const orderMatches = (Array.isArray(orders) ? orders : []).filter(order => {
-        const haystack = [order.orderId, order.customerName, order.apparelType]
+        const haystack = [order.orderId, order.orderNumber, order.tagNo, order.customerName, order.apparelType]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
         return haystack.includes(query.toLowerCase());
       });
       const results = [
+        ...(Array.isArray(households) ? households : []).slice(0, 4).map(family => ({
+          id: `family-${family.id}`,
+          label: family.family_name,
+          detail: family.area ? `Family • ${family.area}` : 'Family',
+          path: `/families/${family.id}`,
+        })),
         ...(Array.isArray(customers) ? customers : []).slice(0, 4).map(customer => ({
           id: customer._id,
           label: customer.name,
-          detail: 'Customer',
+          detail: 'Member',
           path: `/customers/${customer._id}`,
         })),
         ...orderMatches.slice(0, 4).map(order => ({

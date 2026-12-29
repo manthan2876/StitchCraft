@@ -12,6 +12,8 @@ import Dashboard from './pages/Dashboard';
 import Profile from './pages/Profile';
 import Customers from './pages/Customers';
 import CustomerDetails from './pages/CustomerDetails';
+import Families from './pages/Families';
+import FamilyDetails from './pages/FamilyDetails';
 import Orders from './pages/Orders';
 import OrderDetails from './pages/OrderDetails';
 import NewOrder from './pages/NewOrder';
@@ -64,13 +66,16 @@ export const App = () => {
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/onboarding" element={<Onboarding />} />
               
-              {/* Customer Guest Invoice Route */}
+              {/* Customer Guest Invoice Route (supports both /invoice/:id and /invoice/share/:id) */}
+              <Route path="/invoice/:id" element={<PublicInvoice />} />
               <Route path="/invoice/share/:id" element={<PublicInvoice />} />
 
               {/* Authenticated Application Shell */}
               <Route element={<AppLayout />}>
                 <Route path="/dashboard" element={<RoleGuard><Dashboard /></RoleGuard>} />
                 <Route path="/profile" element={<RoleGuard><Profile /></RoleGuard>} />
+                <Route path="/families" element={<RoleGuard><Families /></RoleGuard>} />
+                <Route path="/families/:id" element={<RoleGuard><FamilyDetails /></RoleGuard>} />
                 <Route path="/customers" element={<RoleGuard><Customers /></RoleGuard>} />
                 <Route path="/customers/:id" element={<RoleGuard><CustomerDetails /></RoleGuard>} />
                 <Route path="/orders" element={<RoleGuard><Orders /></RoleGuard>} />

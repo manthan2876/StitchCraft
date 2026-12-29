@@ -106,7 +106,12 @@ export const pushMutations = async (req, res) => {
 
     try {
       if (op === 'create') {
-        const created = await client.from(entity).insert({ shop_id: shop.id, ...fieldsPayload }).select().single();
+        const insertPayload = {
+          ...(entityId ? { id: entityId } : {}),
+          shop_id: shop.id,
+          ...fieldsPayload,
+        };
+        const created = await client.from(entity).insert(insertPayload).select().single();
         if (created.error) throw created.error;
         await client.from('sync_mutations').update({ response: { applied: true, entityId: created.data.id } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
         results.push({ clientMutationId: mutationId, entity, entityId: created.data.id, status: 'applied' });

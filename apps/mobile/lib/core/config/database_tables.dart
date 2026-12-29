@@ -19,6 +19,18 @@ const List<String> createTableStatements = [
     updated_at INTEGER NOT NULL
   )
   ''',
+  // Users Table (cached signed-in owner profile)
+  '''
+  CREATE TABLE users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    role TEXT NOT NULL,
+    shop_id TEXT,
+    sync_status INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  )
+  ''',
   // Households (Families) Table
   '''
   CREATE TABLE households (
@@ -205,6 +217,19 @@ const List<String> createTableStatements = [
     updated_at TEXT NOT NULL
   )
   ''',
+  // Performance indexes for offline-first queries
+  'CREATE INDEX IF NOT EXISTS idx_households_shop ON households (shop_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_customers_household ON customers (household_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_customers_shop ON customers (shop_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_measurements_customer ON measurements (customer_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_orders_shop ON orders (shop_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders (customer_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_garments_order ON garments (order_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_garments_due_status ON garments (due_date, status) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_payments_order ON payments (order_id)',
+  'CREATE INDEX IF NOT EXISTS idx_payments_paid_at ON payments (paid_at)',
+  'CREATE INDEX IF NOT EXISTS idx_photos_garment ON garment_photos (garment_id) WHERE deleted_at IS NULL',
+  'CREATE INDEX IF NOT EXISTS idx_outbox_status ON mutation_outbox (status, created_at)',
 ];
 
 /// Versioned upgrade statements for existing SQLCipher databases.
@@ -266,8 +291,13 @@ const Map<int, List<String>> upgradeTableStatements = {
     'ALTER TABLE customers ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE customers ADD COLUMN deleted_at INTEGER',
     'ALTER TABLE orders ADD COLUMN order_number TEXT',
+    'ALTER TABLE orders ADD COLUMN ordered_on TEXT',
     'ALTER TABLE orders ADD COLUMN total_paise INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN notes TEXT',
+    'ALTER TABLE orders ADD COLUMN measurements_snapshot_json TEXT',
+    'ALTER TABLE orders ADD COLUMN cancelled_at INTEGER',
     'ALTER TABLE orders ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE orders ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE orders ADD COLUMN deleted_at INTEGER',
     'ALTER TABLE garments ADD COLUMN notes TEXT',
     'ALTER TABLE garments ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',

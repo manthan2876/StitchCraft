@@ -180,7 +180,7 @@ export const useOrderDetails = () => {
       const res = await api.post(`/orders/${id}/share-link`, {});
       const data = unwrapData(res);
       const token = data?.token;
-      const shareUrl = token ? `${window.location.origin}/invoice/share/${token}` : data?.url;
+      const shareUrl = token ? `${window.location.origin}/invoice/${token}` : data?.url;
       if (shareUrl) {
         setHasActiveShareLink(true);
         try {
