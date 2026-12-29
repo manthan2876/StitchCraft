@@ -123,7 +123,7 @@ export const ResetPassword = () => {
         ) : isCheckingSession ? (
           <div className="flex flex-col items-center justify-center py-8">
             <div className="w-6 h-6 border-2 border-color-accent-purple border-t-transparent rounded-full animate-spin mb-3"></div>
-            <p className="text-xs text-text-muted">{t('syncing')}</p>
+            <p className="text-xs text-text-muted">{t('checkingLink')}</p>
           </div>
         ) : !hasValidSession ? (
           <div className="flex flex-col items-center text-center py-4">
@@ -219,7 +219,7 @@ export const ResetPassword = () => {
                 disabled={loading}
                 className="mt-2 w-full py-3 bg-color-accent-purple hover:bg-color-accent-purple-hover text-white font-medium rounded-lg active:scale-98 transition-all duration-200 cursor-pointer disabled:opacity-50 text-sm shadow-sm"
               >
-                {loading ? t('syncing') : t('changePasswordBtn')}
+                {loading ? t('updatingPassword') : t('changePasswordBtn')}
               </button>
             </div>
 

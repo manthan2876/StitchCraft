@@ -110,7 +110,7 @@ export const ForgotPassword = () => {
                 disabled={loading}
                 className="mt-2 w-full py-3 bg-color-accent-purple hover:bg-color-accent-purple-hover text-white font-medium rounded-lg active:scale-98 transition-all duration-200 cursor-pointer disabled:opacity-50 text-sm shadow-sm"
               >
-                {loading ? t('syncing') : t('sendResetLink')}
+                {loading ? t('sending') : t('sendResetLink')}
               </button>
             </div>
 

@@ -171,7 +171,7 @@ export const GarmentCatalog = () => {
       </div>
 
       {loading ? (
-        <div className="py-12 text-center text-sm text-text-muted">{tf('syncing', 'Syncing...')}</div>
+        <div className="py-12 text-center text-sm text-text-muted">{tf('loadingCatalog', 'Loading catalog...')}</div>
       ) : items.length === 0 ? (
         <Card className="py-14 text-center flex flex-col items-center gap-3">
           <MdCheckroom className="w-10 h-10 text-text-muted opacity-50" />
@@ -323,7 +323,7 @@ export const GarmentCatalog = () => {
             <label className="text-xs font-semibold text-text-muted">{tf('sampleImage', 'Sample Image')}</label>
             <label className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-border-medium bg-bg-primary text-xs font-semibold text-text-main cursor-pointer">
               <MdUpload className="w-4 h-4 text-color-accent-purple" />
-              <span>{uploading ? tf('syncing', 'Uploading...') : (samplePath ? tf('sampleImageSet', 'Sample image attached') : tf('upload', 'Upload'))}</span>
+              <span>{uploading ? tf('uploading', 'Uploading...') : (samplePath ? tf('sampleImageSet', 'Sample image attached') : tf('upload', 'Upload'))}</span>
               <input type="file" accept="image/*" onChange={handleSampleUpload} className="hidden" />
             </label>
           </div>

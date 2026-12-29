@@ -269,7 +269,7 @@ export const Orders = () => {
               {loading ? (
                 <tr>
                   <td colSpan="10" className="px-6 py-12 text-center text-sm text-text-muted">
-                    {tf('syncing', 'Syncing...')}
+                    {tf('loadingOrders', 'Loading orders...')}
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
@@ -398,7 +398,7 @@ export const Orders = () => {
                 disabled={deleteLoading}
                 className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white-forced rounded-xl font-bold text-sm shadow-lg shadow-rose-950/20 transition-all cursor-pointer disabled:opacity-50"
               >
-                {deleteLoading ? tf('saving', 'Saving...') : tf('deleteOrder', 'Delete Order')}
+                {deleteLoading ? tf('deleting', 'Deleting...') : tf('deleteOrder', 'Delete Order')}
               </button>
             </div>
           </div>

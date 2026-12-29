@@ -23,7 +23,7 @@ export const AppLayout = () => {
     return (
       <div className="w-screen h-screen flex flex-col items-center justify-center bg-bg-primary gap-4">
         <div className="w-12 h-12 rounded-full border-4 border-color-accent-purple border-t-transparent animate-spin"></div>
-        <span className="text-sm font-semibold text-text-muted">Unlocking Ledger...</span>
+        <span className="text-sm font-semibold text-text-muted">{t('loadingApp')}</span>
       </div>
     );
   }

@@ -227,7 +227,7 @@ export const CustomerDetails = () => {
   };
 
   if (loading) {
-    return <div className="w-full py-12 text-center text-sm text-text-muted">{tf('syncing', 'Syncing...')}</div>;
+    return <div className="w-full py-12 text-center text-sm text-text-muted">{tf('loadingCustomer', 'Loading customer...')}</div>;
   }
 
   if (!customer) {

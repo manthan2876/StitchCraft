@@ -229,7 +229,7 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
         {(searchSubmitted || searchLoading) && (
           <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 rounded-xl border border-border-medium bg-bg-modal shadow-2xl p-2">
             {searchLoading ? (
-              <p className="px-3 py-4 text-xs text-text-muted text-center">Searching customers and orders...</p>
+              <p className="px-3 py-4 text-xs text-text-muted text-center">{t('searchingCustomersOrders')}</p>
             ) : searchError ? (
               <p role="alert" className="px-3 py-4 text-xs text-color-accent-pink text-center">{searchError}</p>
             ) : searchResults.length === 0 ? (

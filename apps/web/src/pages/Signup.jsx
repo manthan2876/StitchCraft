@@ -156,7 +156,7 @@ export const Signup = () => {
               disabled={resending}
               className="w-full py-2.5 rounded-lg border border-border-medium bg-bg-primary text-text-main text-xs font-semibold cursor-pointer disabled:opacity-60"
             >
-              {resending ? tf('syncing', 'Sending...') : tf('resendVerification', 'Resend verification email')}
+              {resending ? tf('sending', 'Sending...') : tf('resendVerification', 'Resend verification email')}
             </button>
             {resendMsg && <p className="text-xs text-color-accent-emerald font-medium">{resendMsg}</p>}
             <Link

@@ -188,7 +188,7 @@ export const EditOrder = () => {
         }
     };
 
-    if (loading) return <div className="p-8 text-center text-text-muted text-sm">{tf('syncing', 'Syncing...')}</div>;
+    if (loading) return <div className="p-8 text-center text-text-muted text-sm">{tf('loadingOrder', 'Loading order...')}</div>;
 
     const isMultiGarment = garmentForms.length > 1;
 
@@ -387,7 +387,7 @@ export const EditOrder = () => {
                         <div className="flex gap-3">
                             <button type="button" onClick={() => setIsDeleteModalOpen(false)} className="flex-1 py-2.5 bg-bg-secondary border border-border-medium text-text-main rounded-xl font-bold text-sm hover:bg-bg-card-hover transition-all cursor-pointer">{tf('cancel', 'Cancel')}</button>
                             <button type="button" onClick={handleDeleteOrder} disabled={deleteLoading} className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white-forced rounded-xl font-bold text-sm shadow-lg transition-all cursor-pointer disabled:opacity-50">
-                                {deleteLoading ? tf('saving', 'Saving...') : tf('deleteOrder', 'Delete Order')}
+                                {deleteLoading ? tf('deleting', 'Deleting...') : tf('deleteOrder', 'Delete Order')}
                             </button>
                         </div>
                     </div>

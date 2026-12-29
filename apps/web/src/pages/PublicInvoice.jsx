@@ -81,7 +81,7 @@ export const PublicInvoice = () => {
     return (
       <div className="w-screen h-screen flex flex-col items-center justify-center bg-bg-primary gap-4 text-xs font-semibold text-text-muted">
         <div className="w-10 h-10 rounded-full border-4 border-color-accent-purple border-t-transparent animate-spin"></div>
-        <span>{tf('syncing', 'Syncing invoice receipt...')}</span>
+        <span>{tf('loadingInvoice', 'Loading invoice...')}</span>
       </div>
     );
   }

@@ -48,7 +48,7 @@ export const DeleteShopModal = ({
             disabled={deleteShopLoading}
             className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white-forced rounded-xl font-bold text-sm shadow-lg shadow-rose-950/20 transition-all cursor-pointer disabled:opacity-50"
           >
-            {deleteShopLoading ? t('saving') : t('deleteShop')}
+            {deleteShopLoading ? t('deleting') : t('deleteShop')}
           </button>
         </div>
       </div>
