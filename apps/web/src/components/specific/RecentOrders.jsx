@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import { useLanguage } from '../../context/LanguageContext';
+import Dropdown from '../common/Dropdown';
 import { MdEdit, MdSearch, MdTune } from 'react-icons/md';
 
 export const RecentOrders = ({ orders, onUpdateStatus, onEditOrder }) => {
@@ -14,7 +15,7 @@ export const RecentOrders = ({ orders, onUpdateStatus, onEditOrder }) => {
     return val === key ? fallback : val;
   };
 
-  const statusList = ['Incoming', 'Measuring', 'Cutting', 'Stitching', 'Checking', 'Ready', 'Delivered', 'Cancelled'];
+  const statusList = ['Pending', 'Stitching', 'Ready', 'Delivered', 'Cancelled'];
 
   const filteredOrders = orders.filter(o => {
     const matchesSearch = o.customerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -26,7 +27,7 @@ export const RecentOrders = ({ orders, onUpdateStatus, onEditOrder }) => {
 
   const getStatusColor = (status) => {
     switch (status) {
-      case 'Incoming': return { text: '#3b82f6', bg: 'rgba(59,130,246,0.1)' };
+      case 'Pending': return { text: '#A8741A', bg: 'rgba(168,116,26,0.12)' };
       case 'Measuring': return { text: '#f59e0b', bg: 'rgba(245,158,11,0.1)' };
       case 'Cutting': return { text: '#06b6d4', bg: 'rgba(6,182,212,0.1)' };
       case 'Stitching': return { text: '#a855f7', bg: 'rgba(168,85,247,0.1)' };
@@ -68,19 +69,21 @@ export const RecentOrders = ({ orders, onUpdateStatus, onEditOrder }) => {
           </div>
 
           {/* Status Dropdown */}
-          <div className="flex items-center bg-bg-input border border-border-subtle rounded-xl px-2.5 py-2">
-            <MdTune className="w-3.5 h-3.5 text-text-muted mr-1.5" />
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="bg-transparent text-xs text-text-main outline-none border-none cursor-pointer pr-1 font-bold"
-            >
-              <option value="All" className="bg-bg-card font-bold text-text-main">{t('allStages')}</option>
-              {statusList.map(status => (
-                <option key={status} value={status} className="bg-bg-card font-bold text-text-main">{getStatusLabel(status)}</option>
-              ))}
-            </select>
-          </div>
+          <Dropdown
+            value={statusFilter}
+            onChange={setStatusFilter}
+            size="sm"
+            align="right"
+            minMenuWidth={155}
+            ariaLabel={t('allStages')}
+            options={[
+              { value: 'All', label: t('allStages'), icon: <MdTune className="w-3.5 h-3.5 text-text-muted" /> },
+              ...statusList.map((status) => ({
+                value: status,
+                label: getStatusLabel(status),
+              })),
+            ]}
+          />
         </div>
       </div>
 
@@ -135,16 +138,17 @@ export const RecentOrders = ({ orders, onUpdateStatus, onEditOrder }) => {
                     </td>
                     <td className="px-6 py-4">
                       {onUpdateStatus ? (
-                        <select
+                        <Dropdown
                           value={order.status}
-                          onChange={(e) => onUpdateStatus(order._id, e.target.value)}
-                          style={{ color: colors.text, backgroundColor: colors.bg }}
-                          className="px-3 py-1.5 text-xs font-extrabold rounded-full border-none outline-none cursor-pointer focus:ring-1 focus:ring-white/10 transition-colors"
-                        >
-                          {statusList.map(status => (
-                            <option key={status} value={status} className="bg-bg-card text-text-main font-bold">{getStatusLabel(status)}</option>
-                          ))}
-                        </select>
+                          onChange={(val) => onUpdateStatus(order._id, val)}
+                          size="sm"
+                          minMenuWidth={145}
+                          triggerClassName="!rounded-full !border-transparent !font-extrabold !px-3 !py-1"
+                          options={statusList.map((status) => ({
+                            value: status,
+                            label: getStatusLabel(status),
+                          }))}
+                        />
                       ) : (
                         <span
                           style={{ color: colors.text, backgroundColor: colors.bg, whiteSpace: 'nowrap' }}

@@ -6,15 +6,16 @@ import Card from '../components/common/Card';
 import { MdSearch, MdPersonAdd, MdClose, MdPeople } from 'react-icons/md';
 import { GiSewingNeedle } from 'react-icons/gi';
 import { useLanguage } from '../context/LanguageContext';
-import { validateMinLength, validatePhone, validateEmail } from '../utils/formValidators';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
 
 export const Customers = () => {
+  const { t } = useLanguage();
+  const { validateMinLength, validatePhone, validateEmail, formatApiError } = useLocalizedValidators();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const { t } = useLanguage();
 
   // Add customer modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -36,9 +37,19 @@ export const Customers = () => {
     setLoading(true);
     try {
       const qs = search ? `?q=${encodeURIComponent(search)}` : '';
-      const res = await api.get(`/customers${qs}`);
-      const rows = unwrapData(res)?.customers || [];
-      setCustomers(rows.map(normalizeCustomer));
+      const [res, ordersRes] = await Promise.all([
+        api.get(`/customers${qs}`),
+        api.get('/orders?limit=500').catch(() => ({ data: { orders: [] } })),
+      ]);
+      const orderCounts = new Map();
+      for (const o of unwrapData(ordersRes)?.orders || []) {
+        orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) || 0) + 1);
+      }
+      const rows = (unwrapData(res)?.customers || []).map((c) => {
+        const normalized = normalizeCustomer(c);
+        return { ...normalized, ordersCount: orderCounts.get(normalized.id) || 0 };
+      });
+      setCustomers(rows);
     } catch (err) {
       console.error('Failed to fetch customers:', err);
     } finally {
@@ -47,7 +58,36 @@ export const Customers = () => {
   };
 
   useEffect(() => {
-    fetchCustomers(searchTerm);
+    let active = true;
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const qs = searchTerm ? `?q=${encodeURIComponent(searchTerm)}` : '';
+        const [res, ordersRes] = await Promise.all([
+          api.get(`/customers${qs}`),
+          api.get('/orders?limit=500').catch(() => ({ data: { orders: [] } })),
+        ]);
+        if (!active) return;
+        const orderCounts = new Map();
+        for (const o of unwrapData(ordersRes)?.orders || []) {
+          orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) || 0) + 1);
+        }
+        const rows = (unwrapData(res)?.customers || []).map((c) => {
+          const normalized = normalizeCustomer(c);
+          return { ...normalized, ordersCount: orderCounts.get(normalized.id) || 0 };
+        });
+        setCustomers(rows);
+      } catch (err) {
+        if (active) console.error('Failed to fetch customers:', err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, searchTerm ? 300 : 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [searchTerm]);
 
   // Listen for "?action=new" from the Dashboard FAB
@@ -61,7 +101,7 @@ export const Customers = () => {
   const handleAddCustomer = async (e) => {
     e.preventDefault();
     const errs = {};
-    const nameErr = validateMinLength(newName, 2, 'Full Name');
+    const nameErr = validateMinLength(newName, 2, tf('fieldName', 'Full Name'));
     if (nameErr) errs.name = nameErr;
     const phoneErr = validatePhone(newPhone, true);
     if (phoneErr) errs.phone = phoneErr;
@@ -72,7 +112,7 @@ export const Customers = () => {
 
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
-      setAddError('Please resolve the errors highlighted below.');
+      setAddError(tf('valPleaseFixErrors', 'Please fix the highlighted fields.'));
       return;
     }
 
@@ -84,7 +124,7 @@ export const Customers = () => {
         name: newName,
         phone: newPhone,
         email: newEmail || null,
-        notes: newAddress || null,
+        address: newAddress || null,
       });
       const created = normalizeCustomer(unwrapData(res)?.customer);
       setCustomers(prev => [created, ...prev]);
@@ -95,7 +135,7 @@ export const Customers = () => {
       setNewAddress('');
       navigate(`/customers/${created._id}`);
     } catch (err) {
-      setAddError(err.message || 'Failed to create customer.');
+      setAddError(formatApiError(err));
     } finally {
       setAddLoading(false);
     }
@@ -233,7 +273,7 @@ export const Customers = () => {
               {tf('registerNewClientDesc', 'Create a new customer profile card in the database.')}
             </p>
 
-            <form onSubmit={handleAddCustomer} className="flex flex-col gap-4">
+            <form onSubmit={handleAddCustomer} noValidate className="flex flex-col gap-4">
               <div className="flex flex-col gap-1">
                 <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('fullName')} *</label>
                 <input

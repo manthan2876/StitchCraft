@@ -29,50 +29,44 @@ export const recordPayment = async (req, res) => {
   }
 
   const shop = await getShop(client);
-  const order = await client.from('orders').select('id,total_paise').eq('id', orderId).eq('shop_id', shop.id).maybeSingle();
-  if (order.error) throw order.error;
-  if (!order.data) {
-    return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or belongs to another shop', { requestId: req.requestId });
-  }
-
-  const paidResult = await client.from('payments').select('amount_paise,kind').eq('order_id', orderId).eq('shop_id', shop.id);
-  if (paidResult.error) throw paidResult.error;
-  const paid = (paidResult.data || []).reduce(
-    (sum, p) => sum + (p.kind === 'refund' ? -Number(p.amount_paise || 0) : Number(p.amount_paise || 0)),
-    0,
-  );
-  const total = Number(order.data.total_paise);
-  const newPaid = paid + Number(body.amountPaise);
-  if (body.kind === 'refund') {
-    if (Number(body.amountPaise) > paid) {
+  const idempotencyKey = req.get('Idempotency-Key') || body.idempotencyKey || null;
+  const { data, error } = await client.rpc('record_payment_atomic', {
+    p_shop_id: shop.id,
+    p_order_id: orderId,
+    p_kind: body.kind,
+    p_amount_paise: Number(body.amountPaise),
+    p_method: body.method || null,
+    p_idempotency_key: idempotencyKey,
+  });
+  if (error) {
+    const msg = error.message || 'Payment failed';
+    if (msg.includes('ORDER_NOT_FOUND')) {
+      return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or belongs to another shop', { requestId: req.requestId });
+    }
+    if (msg.includes('REFUND_EXCEEDS_PAID')) {
       return sendJsonError(res, 409, 'REFUND_EXCEEDS_PAID', 'Refund exceeds the amount already paid', { requestId: req.requestId });
     }
-  } else if (newPaid > total) {
-    return sendJsonError(res, 409, 'OVERPAYMENT', 'Payment exceeds the order balance', { requestId: req.requestId });
+    if (msg.includes('OVERPAYMENT')) {
+      return sendJsonError(res, 409, 'OVERPAYMENT', 'Payment exceeds the order balance', { requestId: req.requestId });
+    }
+    throw apiError('PAYMENT_CREATE_FAILED', msg, 400);
   }
 
-  const created = await client
-    .from('payments')
-    .insert({
-      shop_id: shop.id,
-      order_id: orderId,
-      kind: body.kind,
-      amount_paise: Number(body.amountPaise),
-      method: body.method || null,
-      paid_at: new Date().toISOString(),
-    })
-    .select()
-    .single();
-  if (created.error) throw apiError('PAYMENT_CREATE_FAILED', created.error.message, 400);
-
-  return res.status(201).json({ data: { payment: created.data, balancePaise: Math.max(0, total - newPaid) }, requestId: req.requestId });
+  return res.status(data?.idempotentReplay ? 200 : 201).json({
+    data: {
+      payment: data?.payment,
+      balancePaise: Number(data?.balancePaise ?? 0),
+      idempotentReplay: Boolean(data?.idempotentReplay),
+    },
+    requestId: req.requestId,
+  });
 };
 
 export const listPayments = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
   const { id: orderId } = req.params;
   const shop = await getShop(client);
-  const order = await client.from('orders').select('id').eq('id', orderId).eq('shop_id', shop.id).maybeSingle();
+  const order = await client.from('orders').select('id').eq('id', orderId).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
   if (order.error) throw order.error;
   if (!order.data) {
     return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or belongs to another shop', { requestId: req.requestId });
@@ -89,4 +83,51 @@ export const listPayments = async (req, res) => {
   return res.json({ data: { payments: data || [] }, requestId: req.requestId });
 };
 
-export default { recordPayment, listPayments };
+export const listShopPayments = async (req, res) => {
+  const client = createPerUserClient(req.supabaseToken);
+  const shop = await getShop(client);
+  const limitRaw = Number(req.query.limit);
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 1000) : 500;
+  const from = typeof req.query.from === 'string' && req.query.from.trim() ? req.query.from.trim() : null;
+
+  let paymentsQuery = client
+    .from('payments')
+    .select('id,order_id,kind,amount_paise,method,paid_at,created_at')
+    .eq('shop_id', shop.id)
+    .order('paid_at', { ascending: false })
+    .limit(limit);
+
+  if (from) {
+    paymentsQuery = paymentsQuery.gte('paid_at', from);
+  }
+
+  const [{ data: payments, error: paymentsError }, { data: allOrders, error: ordersError }] = await Promise.all([
+    paymentsQuery,
+    client
+      .from('orders')
+      .select('id,deleted_at,cancelled_at,cancel_resolution,order_number')
+      .eq('shop_id', shop.id),
+  ]);
+
+  if (paymentsError) throw apiError('PAYMENTS_LIST_FAILED', paymentsError.message, 500);
+  if (ordersError) throw apiError('ORDERS_LOOKUP_FAILED', ordersError.message, 500);
+
+  // Never hide received cash: keep payments from deleted/cancelled orders visible and annotate them.
+  const orderMap = new Map((allOrders || []).map((o) => [o.id, o]));
+  const annotatedPayments = (payments || []).map((p) => {
+    const order = orderMap.get(p.order_id);
+    return {
+      ...p,
+      order_number: order?.order_number || null,
+      order_deleted: Boolean(order?.deleted_at),
+      order_deleted_at: order?.deleted_at || null,
+      order_cancelled: Boolean(order?.cancelled_at),
+      order_cancelled_at: order?.cancelled_at || null,
+      cancel_resolution: order?.cancel_resolution || null,
+    };
+  });
+
+  return res.json({ data: { payments: annotatedPayments }, requestId: req.requestId });
+};
+
+export default { recordPayment, listPayments, listShopPayments };

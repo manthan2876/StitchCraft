@@ -1,19 +1,18 @@
-import 'dart:convert';
-import 'package:flutter/material.dart';
-import 'package:uuid/uuid.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:stitchcraft/core/theme/app_theme.dart';
-import 'package:stitchcraft/core/widgets/neo_card.dart';
-import 'package:stitchcraft/core/widgets/primary_button.dart';
-import 'package:stitchcraft/core/services/local_db_service.dart';
-import 'package:stitchcraft/core/services/auth_service.dart';
-import 'package:stitchcraft/core/services/device_contacts_service.dart';
-import 'package:stitchcraft/core/repositories/customer_repository.dart';
-import 'package:stitchcraft/core/utils/phone_utils.dart';
-import 'package:http/http.dart' as http;
-import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:stitchcraft/core/models/household_model.dart';
+import 'package:stitchcraft/core/repositories/household_repository.dart';
+import 'package:stitchcraft/core/services/database_service.dart';
+import 'package:stitchcraft/core/services/device_contacts_service.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
+import 'package:stitchcraft/core/utils/currency_utils.dart';
+import 'package:stitchcraft/core/widgets/primary_button.dart';
+import 'package:stitchcraft/features/orders/screens/family_details_screen.dart';
 
+/// Families list screen per docs/StitchCraft mobile app build document.md (Section 5.6):
+/// Shows family name, area, member count, and total balance.
+/// Reads exclusively from local encrypted SQLite via HouseholdRepository.
 class CustomerListScreen extends StatefulWidget {
   final bool isTab;
   const CustomerListScreen({super.key, this.isTab = false});
@@ -23,523 +22,309 @@ class CustomerListScreen extends StatefulWidget {
 }
 
 class _CustomerListScreenState extends State<CustomerListScreen> {
-  final _localDb = LocalDatabaseService();
-  List<Map<String, dynamic>> _customers = [];
-  bool _isLoading = false;
-  String _searchQuery = '';
+  final _repo = HouseholdRepository();
+  final _searchCtrl = TextEditingController();
 
-  List<Map<String, dynamic>> get _displayCustomers {
-    if (_searchQuery.trim().isEmpty) return _customers;
-    final query = _searchQuery.toLowerCase();
-    return _customers.where((c) {
-      final name = (c['name'] ?? '').toString().toLowerCase();
-      final phone = (c['phone'] ?? '').toString();
-      return name.contains(query) || phone.contains(query);
-    }).toList();
-  }
+  List<HouseholdModel> _families = [];
+  bool _isLoading = true;
+  String _shopId = '';
+  StreamSubscription<void>? _customerSub;
+  StreamSubscription<void>? _orderSub;
 
   @override
   void initState() {
     super.initState();
-    _loadCustomers();
+    _loadFamilies();
+    _customerSub = DatabaseService.customerSignal.stream.listen((_) {
+      if (mounted) _loadFamilies();
+    });
+    _orderSub = DatabaseService.orderSignal.stream.listen((_) {
+      if (mounted) _loadFamilies();
+    });
   }
 
-  Future<void> _loadCustomers() async {
-    setState(() => _isLoading = true);
+  @override
+  void dispose() {
+    _customerSub?.cancel();
+    _orderSub?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFamilies() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final shopId = prefs.getString('shopId');
-      var list = await _localDb.getAllCustomers(shopId: shopId);
-
-      // Fallback: If local database is empty, fetch from remote API to populate
-      if (list.isEmpty) {
-        final token = await AuthService().getToken();
-        if (token != null) {
-          final response = await http.get(
-            Uri.parse('${AuthService.baseUrl}/customers'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          );
-          if (response.statusCode == 200) {
-            final List<dynamic> remoteData = json.decode(response.body);
-            for (final rawRecord in remoteData) {
-              final Map<String, dynamic> remoteRecord =
-                  Map<String, dynamic>.from(rawRecord);
-              final String id = remoteRecord['_id'] ?? remoteRecord['id'] ?? '';
-              if (id.isEmpty) continue;
-
-              final Map<String, dynamic> sqliteRecord = {
-                'id': id,
-                'name': remoteRecord['name'] ?? 'Unknown',
-                'phone': remoteRecord['phone'] ?? '',
-                'email': remoteRecord['email'] ?? '',
-                'shop_id': shopId,
-                'sync_status': 0,
-                'updated_at': DateTime.now().millisecondsSinceEpoch,
-              };
-              final hasPending = await _localDb.hasPendingMutation('customers', id);
-              if (!hasPending) {
-                await _localDb.insertRecord('customers', sqliteRecord, fromRepository: true);
-              }
-            }
-            list = await _localDb.getAllCustomers(shopId: shopId);
-          }
-        }
-      }
-
-      final seenPhones = <String>{};
-      final uniqueCustomers = <Map<String, dynamic>>[];
-      for (final c in list) {
-        final phone = PhoneUtils.sanitizePhoneNumber((c['phone'] ?? '').toString());
-        if (phone.isNotEmpty) {
-          if (seenPhones.add(phone)) {
-            uniqueCustomers.add(c);
-          }
-        } else {
-          uniqueCustomers.add(c);
-        }
-      }
-
+      final shopId = prefs.getString('shopId') ?? '';
+      final list = await _repo.listHouseholds(
+        shopId: shopId,
+        query: _searchCtrl.text,
+      );
+      if (!mounted) return;
       setState(() {
-        _customers = uniqueCustomers;
+        _shopId = shopId;
+        _families = list;
+        _isLoading = false;
       });
     } catch (e) {
-      debugPrint("Error loading customers: $e");
-    } finally {
-      setState(() => _isLoading = false);
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
     }
   }
 
-  void _showAddCustomerBottomSheet(BuildContext context) {
-    final nameController = TextEditingController();
-    final phoneController = TextEditingController();
-    final emailController = TextEditingController();
-    bool saveToDeviceContacts = true;
-    bool isContactAlreadySaved = false;
-    bool isSubmitting = false;
+  Future<void> _showAddFamilySheet() async {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final areaCtrl = TextEditingController();
+    final addressCtrl = TextEditingController();
 
-    showModalBottomSheet(
+    final created = await showModalBottomSheet<HouseholdModel>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (bottomSheetContext) {
-        final theme = Theme.of(bottomSheetContext);
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                top: 20,
-                left: 20,
-                right: 20,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: AppSpacing.medium,
+            right: AppSpacing.medium,
+            top: AppSpacing.medium,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.medium,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          ctx.loc.add_customer,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppTheme.brandPurple,
-                          side: const BorderSide(
-                            color: AppTheme.brandPurple,
-                            width: 1.5,
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            vertical: 12,
-                            horizontal: 16,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(Icons.contacts_outlined, size: 20),
-                        label: Text(
-                          ctx.loc.import_contacts,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                        ),
-                        onPressed: () async {
-                          final picked = await DeviceContactsService()
-                              .pickContact(ctx);
-                          if (picked != null) {
-                            setSheetState(() {
-                              nameController.text = picked.fullName;
-                              phoneController.text = picked.phoneNumber;
-                              isContactAlreadySaved = picked.phoneNumber.isNotEmpty;
-                            });
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: nameController,
-                      style: TextStyle(color: theme.colorScheme.onSurface),
-                      onChanged: (_) {
-                        if (isContactAlreadySaved) {
-                          setSheetState(() => isContactAlreadySaved = false);
-                        }
-                      },
-                      decoration: const InputDecoration(
-                        labelText: 'Customer Full Name',
-                        prefixIcon: Icon(Icons.person_outline),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: phoneController,
-                      keyboardType: TextInputType.phone,
-                      style: TextStyle(color: theme.colorScheme.onSurface),
-                      onChanged: (_) {
-                        if (isContactAlreadySaved) {
-                          setSheetState(() => isContactAlreadySaved = false);
-                        }
-                      },
-                      decoration: const InputDecoration(
-                        labelText: 'Mobile Phone Number',
-                        prefixIcon: Icon(Icons.phone_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      style: TextStyle(color: theme.colorScheme.onSurface),
-                      decoration: const InputDecoration(
-                        labelText: 'Email Address (Optional)',
-                        prefixIcon: Icon(Icons.email_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    NeoCard(
-                      child: CheckboxListTile(
-                        value: saveToDeviceContacts,
-                        onChanged: null,
-                        title: Text(
-                          ctx.loc.save_contact_to_phone,
-                          style: TextStyle(
-                            color: AppTheme.darkGrey,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: const Text(
-                          'Saving to the phone is disabled',
-                          style: TextStyle(
-                            color: AppTheme.darkGrey,
-                            fontSize: 12,
-                          ),
-                        ),
-                        controlAffinity: ListTileControlAffinity.leading,
-                        contentPadding: EdgeInsets.zero,
-                        activeColor: AppTheme.brandPurple,
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    PrimaryButton(
-                      text: isSubmitting ? 'Saving...' : ctx.loc.add_customer,
-                      isLoading: isSubmitting,
+                    Text('Add family',
+                        style: Theme.of(ctx).textTheme.titleMedium),
+                    TextButton.icon(
                       onPressed: () async {
-                        final name = nameController.text.trim();
-                        final phone = phoneController.text.trim();
-                        final email = emailController.text.trim();
-
-                        if (name.isEmpty || phone.isEmpty) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Please enter customer name and phone number',
-                              ),
-                              backgroundColor: AppTheme.alertRed,
-                            ),
-                          );
-                          return;
-                        }
-
-                        setSheetState(() => isSubmitting = true);
-                        try {
-                          String customerId = Uuid().v4();
-                          final token = await AuthService().getToken();
-
-                          if (token != null) {
-                            try {
-                              final response = await http.post(
-                                Uri.parse('${AuthService.baseUrl}/customers'),
-                                headers: {
-                                  'Content-Type': 'application/json',
-                                  'Authorization': 'Bearer $token',
-                                },
-                                body: json.encode({
-                                  'name': name,
-                                  'phone': phone,
-                                  'email': email,
-                                }),
-                              );
-                              if (response.statusCode == 200 ||
-                                  response.statusCode == 201) {
-                                final remoteData = json.decode(response.body);
-                                customerId =
-                                    remoteData['_id'] ??
-                                    remoteData['id'] ??
-                                    customerId;
-                              }
-                            } catch (apiErr) {
-                              debugPrint(
-                                'Error syncing customer with server: $apiErr',
-                              );
-                            }
-                          }
-
-                          // Save or update in local database
-                          final prefs = await SharedPreferences.getInstance();
-                          final shopId = prefs.getString('shopId');
-                          final existingList = await _localDb.getAllCustomers(shopId: shopId);
-                          final cleanPhone = PhoneUtils.sanitizePhoneNumber(phone);
-                          final existing = existingList.firstWhere(
-                            (c) => PhoneUtils.sanitizePhoneNumber(c['phone']?.toString() ?? '') == cleanPhone,
-                            orElse: () => {},
-                          );
-                          if (existing.isNotEmpty && existing['id'] != null) {
-                            customerId = existing['id'].toString();
-                            await CustomerRepository().updateCustomer(customerId, {
-                              'name': name,
-                              'email': email,
-                            });
-                          } else {
-                            final created = await CustomerRepository().createCustomer(
-                              name: name,
-                              phone: phone,
-                              email: email,
-                              customerId: customerId,
-                            );
-                            customerId = created['id']?.toString() ?? customerId;
-                          }
-
-                          if (ctx.mounted) {
-                            Navigator.pop(ctx);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  context.loc.customer_added_successfully,
-                                ),
-                                backgroundColor: AppTheme.trustGreen,
-                              ),
-                            );
-                          }
-                          _loadCustomers();
-                        } catch (e) {
-                          debugPrint('Error creating customer: $e');
-                          if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(
-                                content: Text('Failed to add customer: $e'),
-                                backgroundColor: AppTheme.alertRed,
-                              ),
-                            );
-                          }
-                        } finally {
-                          if (ctx.mounted) {
-                            setSheetState(() => isSubmitting = false);
-                          }
+                        final picked = await DeviceContactsService().pickContact(ctx);
+                        if (picked != null) {
+                          nameCtrl.text = picked.fullName;
+                          phoneCtrl.text = picked.phoneNumber;
                         }
                       },
+                      icon: const Icon(Icons.contacts_outlined),
+                      label: const Text('Import'),
                     ),
                   ],
                 ),
-              ),
-            );
-          },
+                const SizedBox(height: AppSpacing.small),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Family name *'),
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: AppSpacing.insideCard),
+                TextField(
+                  controller: phoneCtrl,
+                  decoration: const InputDecoration(labelText: 'Phone number'),
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: AppSpacing.insideCard),
+                TextField(
+                  controller: areaCtrl,
+                  decoration: const InputDecoration(labelText: 'Area'),
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: AppSpacing.insideCard),
+                TextField(
+                  controller: addressCtrl,
+                  decoration: const InputDecoration(labelText: 'Address'),
+                  maxLines: 2,
+                ),
+                const SizedBox(height: AppSpacing.medium),
+                PrimaryButton(
+                  text: 'Save family',
+                  onPressed: () async {
+                    final name = nameCtrl.text.trim();
+                    if (name.length < 2) return;
+                    final model = await _repo.createHousehold(
+                      shopId: _shopId,
+                      familyName: name,
+                      phone: phoneCtrl.text.trim(),
+                      area: areaCtrl.text.trim(),
+                      address: addressCtrl.text.trim(),
+                    );
+                    DatabaseService.customerSignal.add(null);
+                    if (ctx.mounted) Navigator.pop(ctx, model);
+                  },
+                ),
+              ],
+            ),
+          ),
         );
       },
     );
-    nameController.dispose();
-    phoneController.dispose();
-    emailController.dispose();
+
+    Future.delayed(const Duration(milliseconds: 400), () {
+      nameCtrl.dispose();
+      phoneCtrl.dispose();
+      areaCtrl.dispose();
+      addressCtrl.dispose();
+    });
+
+    if (created != null && mounted) {
+      await _loadFamilies();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final displayed = _displayCustomers;
+    final isDark = theme.brightness == Brightness.dark;
+    final lateColor = isDark ? AppColors.darkLate : AppColors.late;
+    final doneColor = isDark ? AppColors.darkDone : AppColors.done;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
-        title: Text(context.loc.customers),
         automaticallyImplyLeading: !widget.isTab,
+        title: const Text('Families'),
         actions: [
           IconButton(
-            tooltip: context.loc.add_customer,
-            icon: const Icon(Icons.person_add_outlined),
-            onPressed: () => _showAddCustomerBottomSheet(context),
+            tooltip: 'Add family',
+            icon: const Icon(Icons.group_add_outlined),
+            onPressed: _showAddFamilySheet,
           ),
         ],
       ),
       body: Column(
         children: [
-          // Search Bar
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: const EdgeInsets.all(AppSpacing.medium),
             child: TextField(
-              onChanged: (val) => setState(() => _searchQuery = val),
-              style: TextStyle(color: theme.colorScheme.onSurface),
-              decoration: InputDecoration(
-                hintText: 'Search customer by name or phone...',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () => setState(() => _searchQuery = ''),
-                      )
-                    : null,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              controller: _searchCtrl,
+              onChanged: (_) => _loadFamilies(),
+              decoration: const InputDecoration(
+                hintText: 'Search family, phone or area',
+                prefixIcon: Icon(Icons.search),
               ),
             ),
           ),
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
-                : displayed.isEmpty
+                : _families.isEmpty
                     ? Center(
-                        child: Text(
-                          _searchQuery.isEmpty
-                              ? context.loc.no_customers_found
-                              : 'No customers match "$_searchQuery"',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: AppTheme.darkGrey,
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.large),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'No families yet',
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: AppSpacing.small),
+                              Text(
+                                'Group household members under one phone number.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: AppSpacing.medium),
+                              PrimaryButton(
+                                text: 'Add family',
+                                onPressed: _showAddFamilySheet,
+                              ),
+                            ],
                           ),
                         ),
                       )
-                    : ListView.builder(
-                        padding: EdgeInsets.fromLTRB(16, 8, 16, widget.isTab ? 96 : 24),
-                        itemCount: displayed.length,
-                        itemBuilder: (context, index) {
-                          final customer = displayed[index];
-                          final String name = customer['name'] ?? 'Walk-in Customer';
-                          final String phone = (customer['phone'] ?? '').toString();
-                          final String email = (customer['email'] ?? '').toString();
-
-                          final String subtitleText = email.isNotEmpty
-                              ? (phone.isNotEmpty ? '$phone • $email' : email)
-                              : phone;
-
-                          return NeoCard(
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              onTap: () {
-                                Navigator.pushNamed(
+                    : RefreshIndicator(
+                        onRefresh: _loadFamilies,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppSpacing.medium,
+                            0,
+                            AppSpacing.medium,
+                            AppSpacing.large,
+                          ),
+                          itemCount: _families.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: AppSpacing.small),
+                          itemBuilder: (_, index) {
+                            final f = _families[index];
+                            final subtitleParts = <String>[
+                              if (f.area != null && f.area!.isNotEmpty) f.area!,
+                              '${f.memberCount} ${f.memberCount == 1 ? 'member' : 'members'}',
+                            ];
+                            return Material(
+                              color: theme.colorScheme.surface,
+                              borderRadius:
+                                  BorderRadius.circular(AppRadii.card),
+                              child: InkWell(
+                                borderRadius:
+                                    BorderRadius.circular(AppRadii.card),
+                                onTap: () => Navigator.push(
                                   context,
-                                  '/customer_details',
-                                  arguments: customer['_id'] ?? customer['id'] ?? '',
-                                );
-                              },
-                              leading: CircleAvatar(
-                                backgroundColor: AppTheme.brandPurple.withValues(
-                                  alpha: 0.15,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        FamilyDetailsScreen(householdId: f.id),
+                                  ),
                                 ),
-                                child: Text(
-                                  name.isNotEmpty ? name[0].toUpperCase() : 'C',
-                                  style: const TextStyle(
-                                    color: AppTheme.brandPurple,
-                                    fontWeight: FontWeight.bold,
+                                child: Container(
+                                  constraints:
+                                      const BoxConstraints(minHeight: 68),
+                                  padding: const EdgeInsets.all(
+                                      AppSpacing.insideCard),
+                                  decoration: BoxDecoration(
+                                    borderRadius:
+                                        BorderRadius.circular(AppRadii.card),
+                                    border: Border.all(
+                                        color: theme.colorScheme.outline),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              f.familyName,
+                                              style: theme.textTheme.bodyLarge
+                                                  ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w600),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              subtitleParts.join(' • '),
+                                              style: theme.textTheme.bodySmall,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (f.balancePaise > 0)
+                                        Text(
+                                          CurrencyUtils.formatINR(
+                                              f.balancePaise / 100.0),
+                                          style: AppTypography.financialFigures
+                                              .copyWith(color: lateColor),
+                                        )
+                                      else
+                                        Text(
+                                          'Paid',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(color: doneColor),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              title: Text(
-                                name,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              subtitle: subtitleText.isNotEmpty
-                                  ? Text(
-                                      subtitleText,
-                                      style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                                    )
-                                  : null,
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (phone.isNotEmpty) ...[
-                                    IconButton(
-                                      icon: const Icon(Icons.phone_outlined, size: 20),
-                                      color: AppTheme.brandPurple,
-                                      tooltip: 'Call $name',
-                                      onPressed: () async {
-                                        final uri = Uri.parse('tel:$phone');
-                                        if (await canLaunchUrl(uri)) {
-                                          await launchUrl(uri);
-                                        }
-                                      },
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.chat_outlined, size: 20),
-                                      color: const Color(0xFF25D366),
-                                      tooltip: 'WhatsApp $name',
-                                      onPressed: () async {
-                                        final clean = phone.replaceAll(RegExp(r'\D'), '');
-                                        final target = clean.startsWith('91') || clean.length != 10 ? clean : '91$clean';
-                                        final uri = Uri.parse('https://wa.me/$target');
-                                        if (await canLaunchUrl(uri)) {
-                                          await launchUrl(uri, mode: LaunchMode.externalApplication);
-                                        }
-                                      },
-                                    ),
-                                  ],
-                                  const Icon(
-                                    Icons.arrow_forward_ios,
-                                    size: 14,
-                                    color: AppTheme.darkGrey,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
           ),
         ],
       ),
-      floatingActionButton: widget.isTab
-          ? null
-          : FloatingActionButton.extended(
-              backgroundColor: AppTheme.brandPurple,
-              icon: const Icon(Icons.person_add, color: Colors.white),
-              label: Text(
-                context.loc.add_customer,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              onPressed: () => _showAddCustomerBottomSheet(context),
-            ),
     );
   }
 }

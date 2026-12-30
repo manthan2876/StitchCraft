@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
@@ -527,24 +527,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Verify FAB has + icon and NO button text
-      final fabFinder = find.byType(FloatingActionButton);
-      expect(fabFinder, findsOneWidget);
-      expect(
-        find.descendant(of: fabFinder, matching: find.byIcon(Icons.add)),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: fabFinder, matching: find.byType(Text)),
-        findsNothing,
-      );
-
-      // Verify Scaffold floatingActionButtonLocation is endFloat (bottom right)
-      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
-      expect(
-        scaffold.floatingActionButtonLocation,
-        FloatingActionButtonLocation.endFloat,
-      );
+      // Verify redesigned Money screen renders its three tabs
+      expect(find.text('Money'), findsOneWidget);
+      expect(find.text('To collect'), findsOneWidget);
+      expect(find.text('History'), findsOneWidget);
+      expect(find.text('Summary'), findsOneWidget);
     },
   );
 

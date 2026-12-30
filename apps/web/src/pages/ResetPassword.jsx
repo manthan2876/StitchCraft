@@ -5,10 +5,11 @@ import { useLanguage } from '../context/LanguageContext';
 import supabase from '../services/supabase';
 import { GiScissors, GiPadlock } from 'react-icons/gi';
 import { MdCheckCircleOutline, MdErrorOutline, MdVisibility, MdVisibilityOff } from 'react-icons/md';
-import { validatePassword } from '../utils/formValidators';
+import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
 
 export const ResetPassword = () => {
   const { t } = useLanguage();
+  const { validatePassword, validatePasswordMatch, validateRequired, formatApiError } = useLocalizedValidators();
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -65,14 +66,15 @@ export const ResetPassword = () => {
     if (passErr) errs.password = passErr;
 
     if (!confirmPassword) {
-      errs.confirmPassword = 'Confirm password is required';
-    } else if (password !== confirmPassword) {
-      errs.confirmPassword = 'Passwords do not match';
+      errs.confirmPassword = validateRequired(confirmPassword, t('fieldPassword') === 'fieldPassword' ? 'Password' : t('fieldPassword'));
+    } else {
+      const matchErr = validatePasswordMatch(password, confirmPassword);
+      if (matchErr) errs.confirmPassword = matchErr;
     }
 
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
-      setErrorMsg('Please correct the errors below.');
+      setErrorMsg(t('valPleaseFixErrors') === 'valPleaseFixErrors' ? 'Please fix the highlighted fields.' : t('valPleaseFixErrors'));
       setShake(true);
       setTimeout(() => setShake(false), 500);
       return;
@@ -82,7 +84,7 @@ export const ResetPassword = () => {
       await resetPassword(password);
       setIsSuccess(true);
     } catch (err) {
-      setErrorMsg(err.message || 'Failed to reset password. The link may have expired.');
+      setErrorMsg(formatApiError(err));
       setShake(true);
       setTimeout(() => setShake(false), 500);
     }
@@ -98,7 +100,7 @@ export const ResetPassword = () => {
           <div className="w-12 h-12 rounded-xl bg-color-accent-purple flex items-center justify-center text-white shadow-sm">
             <GiScissors className="w-6 h-6 transform -rotate-45" />
           </div>
-          <h1 className="text-xl font-bold text-text-main mt-2 tracking-wide">StitchCraft ERP</h1>
+          <h1 className="text-xl font-bold text-text-main mt-2 tracking-wide">StitchCraft</h1>
           <p className="text-[10px] text-text-muted font-bold tracking-wider uppercase">{t('setNewPassword')}</p>
         </div>
 
@@ -121,7 +123,7 @@ export const ResetPassword = () => {
         ) : isCheckingSession ? (
           <div className="flex flex-col items-center justify-center py-8">
             <div className="w-6 h-6 border-2 border-color-accent-purple border-t-transparent rounded-full animate-spin mb-3"></div>
-            <p className="text-xs text-text-muted">{t('syncing')}</p>
+            <p className="text-xs text-text-muted">{t('checkingLink')}</p>
           </div>
         ) : !hasValidSession ? (
           <div className="flex flex-col items-center text-center py-4">
@@ -140,7 +142,7 @@ export const ResetPassword = () => {
             </Link>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="w-full flex flex-col items-center">
+          <form onSubmit={handleSubmit} noValidate className="w-full flex flex-col items-center">
             <p className="text-xs text-text-muted text-center mb-6 leading-relaxed">
               {t('setNewPasswordPrompt')}
             </p>
@@ -217,7 +219,7 @@ export const ResetPassword = () => {
                 disabled={loading}
                 className="mt-2 w-full py-3 bg-color-accent-purple hover:bg-color-accent-purple-hover text-white font-medium rounded-lg active:scale-98 transition-all duration-200 cursor-pointer disabled:opacity-50 text-sm shadow-sm"
               >
-                {loading ? t('syncing') : t('changePasswordBtn')}
+                {loading ? t('updatingPassword') : t('changePasswordBtn')}
               </button>
             </div>
 

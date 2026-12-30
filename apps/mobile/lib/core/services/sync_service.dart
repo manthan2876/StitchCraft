@@ -1,960 +1,743 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:developer' as developer;
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:stitchcraft/core/services/local_db_service.dart';
-import 'package:stitchcraft/core/services/database_service.dart';
-import 'package:stitchcraft/core/services/auth_service.dart';
+import 'package:sqflite_sqlcipher/sqflite.dart';
 import 'package:stitchcraft/core/config/api_config.dart';
 import 'package:stitchcraft/core/config/sync_registry.dart';
-import 'dart:developer' as developer;
+import 'package:stitchcraft/core/services/auth_service.dart';
+import 'package:stitchcraft/core/services/database_service.dart';
+import 'package:stitchcraft/core/services/local_db_service.dart';
 
+/// Clean v2 outbox-based SyncService matching /v1/sync/push & /v1/sync/changes.
 class SyncService {
   final _localDb = LocalDatabaseService();
   final _authService = AuthService();
 
+  static const _lastSeqKey = 'sync_last_seq_v2';
+  static const _lastSyncTimeKey = 'lastSyncTime';
+
+  static Timer? _autoSyncTimer;
+  static bool _isSyncing = false;
+  static final String _isolateHolderId =
+      'iso-${DateTime.now().microsecondsSinceEpoch}-${identityHashCode(Object())}';
+
+  /// Cross-isolate lease lock stored in SQLite so foreground UI and Workmanager
+  /// background isolates never run syncAll() concurrently.
+  Future<bool> _acquireCrossIsolateLock(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_lock (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        holder TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    ''');
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final expiresMs = nowMs + 120000; // 2-minute lease for stale-lock recovery
+    return db.transaction((txn) async {
+      final rows = await txn.query('sync_lock', where: 'id = 1', limit: 1);
+      if (rows.isEmpty) {
+        await txn.insert('sync_lock', {
+          'id': 1,
+          'holder': _isolateHolderId,
+          'expires_at': expiresMs,
+        });
+        return true;
+      }
+      final currentHolder = (rows.first['holder'] ?? '').toString();
+      final currentExpiry = (rows.first['expires_at'] as num?)?.toInt() ?? 0;
+      if (currentHolder == _isolateHolderId || currentExpiry <= nowMs) {
+        await txn.update(
+          'sync_lock',
+          {'holder': _isolateHolderId, 'expires_at': expiresMs},
+          where: 'id = 1',
+        );
+        return true;
+      }
+      return false;
+    });
+  }
+
+  Future<void> _releaseCrossIsolateLock(Database db) async {
+    try {
+      await db.delete(
+        'sync_lock',
+        where: 'id = 1 AND holder = ?',
+        whereArgs: [_isolateHolderId],
+      );
+    } catch (_) {
+      // Ignore lock cleanup errors during shutdown/logout.
+    }
+  }
+
+  /// Schedules a debounced background sync whenever local data changes.
+  /// Skips automatically if another sync is running, if there are no pending
+  /// outbox mutations, or if unresolved conflicts need the tailor's attention.
+  static void scheduleAutoSync({
+    Duration delay = const Duration(milliseconds: 1500),
+  }) {
+    if (_isSyncing) return;
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(delay, () async {
+      if (_isSyncing) return;
+      final service = SyncService();
+      try {
+        final db = await service._localDb.database;
+        if (db == null) return;
+        final rows = await db.rawQuery('''
+          SELECT
+            SUM(CASE WHEN status = 'conflict' THEN 1 ELSE 0 END) AS conflicts,
+            SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending
+          FROM mutation_outbox
+        ''');
+        final conflicts = (rows.first['conflicts'] as num?)?.toInt() ?? 0;
+        final pending = (rows.first['pending'] as num?)?.toInt() ?? 0;
+        if (conflicts > 0 || pending == 0) return;
+
+        await service.syncAll();
+      } catch (e) {
+        developer.log('Auto-sync skipped/deferred: $e', name: 'SyncService');
+      }
+    });
+  }
+
   static String get baseUrl => ApiConfig.baseUrl;
 
-  Future<String?> _getToken() async {
-    return _authService.getToken();
-  }
+  Future<String?> _getToken() => _authService.getToken();
 
-  Future<String?> _getShopId() async {
-    final prefs = await SharedPreferences.getInstance();
-    var shopId = prefs.getString('shopId');
-    if (shopId != null && shopId.isNotEmpty) {
-      return shopId;
-    }
-
-    // Attempt retrieval from cached user profile
-    final userId = prefs.getString('userId');
-    if (userId != null) {
-      final user = await _localDb.getRecordById('users', userId);
-      if (user != null && user['shop_id'] != null) {
-        shopId = user['shop_id'].toString();
-        await prefs.setString('shopId', shopId);
-        return shopId;
-      }
-    }
-    return null;
-  }
-
-  /// Get sync status including pending items count
   Future<Map<String, dynamic>> getSyncStatus() async {
     try {
-      int totalPending = 0;
-      final tables = [
-        'customers',
-        'measurements',
-        'inventory',
-        'orders',
-        'order_payments',
-        'expenses',
-        'inventory_movements',
-      ];
-      for (final table in tables) {
-        final unsynced = await _localDb.getUnsyncedRecords(table);
-        totalPending += unsynced.length;
+      int pendingCount = 0;
+      final db = await _localDb.database;
+      if (db != null) {
+        final rows = await db.rawQuery(
+          "SELECT COUNT(*) AS cnt FROM mutation_outbox WHERE status IN ('pending', 'failed', 'conflict')",
+        );
+        pendingCount = (rows.first['cnt'] as num?)?.toInt() ?? 0;
       }
 
-      // Also count pending mutations from outbox
-      final pendingMutations = await _localDb.getPendingMutations();
-      totalPending += pendingMutations.length;
-
       final prefs = await SharedPreferences.getInstance();
-      final lastSyncStr = prefs.getString('lastSyncTime');
-      final lastSyncTime = lastSyncStr != null
-          ? DateTime.tryParse(lastSyncStr)
-          : null;
-
-      return {'pendingCount': totalPending, 'lastSyncTime': lastSyncTime};
+      final lastSyncStr = prefs.getString(_lastSyncTimeKey);
+      return {
+        'pendingCount': pendingCount,
+        'lastSyncTime':
+            lastSyncStr != null ? DateTime.tryParse(lastSyncStr) : null,
+      };
     } catch (e) {
-      developer.log('Error getting sync status: $e', name: 'SyncService');
+      developer.log('getSyncStatus error: $e', name: 'SyncService');
       return {'pendingCount': 0, 'lastSyncTime': null};
     }
   }
 
-  /// Get detailed breakdown of pending items and failed records for the sync status screen
   Future<Map<String, dynamic>> getDetailedSyncBreakdown() async {
+    final pending = <Map<String, dynamic>>[];
+    final failed = <Map<String, dynamic>>[];
     try {
-      final tables = [
-        'customers',
-        'measurements',
-        'inventory',
-        'orders',
-        'order_payments',
-        'expenses',
-        'inventory_movements',
-      ];
-      final Map<String, int> pendingByTable = {};
-      final List<Map<String, dynamic>> failedRecords = [];
-      int totalPending = 0;
-      int conflictCount = 0;
-      int failedCount = 0;
-
-      for (final table in tables) {
-        final unsynced = await _localDb.getUnsyncedRecords(table);
-        pendingByTable[table] = unsynced.length;
-        totalPending += unsynced.length;
-        for (final rec in unsynced) {
-          if (rec['sync_status'] == 2 || rec['sync_status'] == 4) {
-            final isValidationError = rec['sync_status'] == 4;
-            failedCount++;
-            failedRecords.add({
-              'table': table,
-              'id': rec['id']?.toString() ?? '',
-              'title': isValidationError
-                  ? 'Invalid Data: ${rec['name'] ?? rec['customer_name'] ?? rec['id']}'
-                  : (rec['customerName']?.toString() ??
-                        rec['name']?.toString() ??
-                        rec['category']?.toString() ??
-                        rec['id']?.toString() ??
-                        'Pending Delete'),
-              'error': isValidationError
-                  ? 'Validation error'
-                  : 'Pending delete',
-              'canRetry': true,
-            });
+      final db = await _localDb.database;
+      if (db != null) {
+        final rows = await db.query(
+          'mutation_outbox',
+          where: "status IN ('pending', 'failed', 'conflict')",
+          orderBy: 'created_at ASC',
+        );
+        for (final row in rows) {
+          final status = (row['status'] ?? '').toString();
+          if (status == 'conflict' || status == 'failed') {
+            failed.add(row);
+          } else {
+            pending.add(row);
           }
         }
       }
-
-      final failedMutations = await _localDb.getFailedMutations();
-      for (final mut in failedMutations) {
-        final isConflict =
-            mut['conflict_state'] == 'conflict' || mut['status'] == 'conflict';
-        if (isConflict) {
-          conflictCount++;
-        } else {
-          failedCount++;
-        }
-
-        failedRecords.add({
-          'table': mut['entity_type'] ?? mut['table_name'] ?? 'mutation_outbox',
-          'id': mut['client_mutation_id'] ?? mut['id']?.toString() ?? '',
-          'title': isConflict
-              ? 'Conflict on ${mut['entity_type'] ?? mut['table_name']}'
-              : 'Failed: ${mut['last_error'] ?? mut['operation'] ?? mut['action']}',
-          'error': mut['last_error'] ?? 'Sync failed',
-          'isConflict': isConflict,
-          'canRetry': true,
-        });
-      }
-
-      final pendingMutations = await _localDb.getPendingMutations();
-      totalPending += pendingMutations.length;
-
-      final prefs = await SharedPreferences.getInstance();
-      final lastSyncStr = prefs.getString('lastSyncTime');
-      final lastSyncTime = lastSyncStr != null
-          ? DateTime.tryParse(lastSyncStr)
-          : null;
-
-      return {
-        'totalPending': totalPending,
-        'pendingByTable': pendingByTable,
-        'failedRecords': failedRecords,
-        'failedCount': failedCount,
-        'conflictCount': conflictCount,
-        'lastSyncTime': lastSyncTime,
-      };
     } catch (e) {
-      developer.log(
-        'Error getting detailed sync breakdown: $e',
-        name: 'SyncService',
-      );
-      return {
-        'totalPending': 0,
-        'pendingByTable': <String, int>{},
-        'failedRecords': <Map<String, dynamic>>[],
-        'failedCount': 0,
-        'conflictCount': 0,
-        'lastSyncTime': null,
-      };
+      developer.log('getDetailedSyncBreakdown error: $e', name: 'SyncService');
     }
+    return {
+      'pendingCount': pending.length,
+      'failedCount': failed.length,
+      'pending': pending,
+      'failed': failed,
+    };
   }
 
-  /// Process queued mutations with exponential backoff and idempotency (Phase 2, 6.4 & Phase 5, 9.2)
-  Future<void> processMutationOutbox(String token) async {
-    final pendingRaw = await _localDb.getPendingMutations();
-    if (pendingRaw.isEmpty) return;
+  /// Re-queues all local records in dependency order (preserving UUIDs) so
+  /// any missing parent household/customer/order created before the UUID fix
+  /// is pushed cleanly to Supabase.
+  Future<void> resyncAllLocalData() async {
+    final db = await _localDb.database;
+    if (db == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = prefs.getString('shopId') ?? '';
+    final nowIso = DateTime.now().toUtc().toIso8601String();
 
-    // Strict upload ordering: Shop -> Customers/Karigars -> Measurements/Inventory -> Orders/Repairs -> Payments/Expenses -> Deliveries/Movements
-    final pending = SyncRegistry.sortMutations(pendingRaw);
+    await db.transaction((txn) async {
+      // Do NOT discard failed outbox items; keep them visible for retry/resolution.
 
-    developer.log(
-      'Processing ${pending.length} outbox mutations grouped by dependency order...',
-      name: 'SyncService',
-    );
+      Future<void> queueTable(
+        String table,
+        Map<String, dynamic> Function(Map<String, dynamic>) toPayload, {
+        bool includeDeleted = true,
+      }) async {
+        final rows = await txn.query(table);
+        for (final row in rows) {
+          final id = (row['id'] ?? '').toString();
+          if (id.isEmpty) continue;
+          final isDeleted = row['deleted_at'] != null &&
+              row['deleted_at'].toString().isNotEmpty;
+          if (isDeleted && !includeDeleted) continue;
 
-    for (final mutation in pending) {
-      final mutationId = (mutation['client_mutation_id'] ?? mutation['id'])
-          .toString();
-      final table = (mutation['entity_type'] ?? mutation['table_name'] ?? '')
-          .toString();
-      final action = (mutation['operation'] ?? mutation['action'] ?? '')
-          .toString();
-      final recordId = (mutation['entity_id'] ?? mutation['record_id'] ?? '')
-          .toString();
-      final idempotencyKey =
-          (mutation['client_mutation_id'] ??
-                  mutation['idempotency_key'] ??
-                  mutationId)
-              .toString();
-      final Map<String, dynamic> payload = json.decode(
-        mutation['payload'] as String,
-      );
+          final existing = await txn.query(
+            'mutation_outbox',
+            where:
+                "entity_type = ? AND entity_id = ? AND status IN ('pending', 'conflict')",
+            whereArgs: [table, id],
+            limit: 1,
+          );
+          if (existing.isNotEmpty) continue;
 
-      if (mutation['base_version'] != null && payload['base_version'] == null) {
-        payload['base_version'] = mutation['base_version'];
+          final version = (row['version'] as num?)?.toInt() ?? 1;
+          final op = isDeleted ? 'delete' : (version > 1 ? 'update' : 'create');
+          final mutId = 'resync-$table-$id-$op-v$version';
+          await txn.insert(
+            'mutation_outbox',
+            {
+              'id': mutId,
+              'shop_id': (row['shop_id'] ?? shopId).toString(),
+              'entity_type': table,
+              'entity_id': id,
+              'operation': op,
+              'payload': jsonEncode(isDeleted ? {'id': id} : toPayload(row)),
+              'base_version': version,
+              'client_mutation_id': mutId,
+              'status': 'pending',
+              'retry_count': 0,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
       }
 
-      final endpoint = table == 'expenses' ? 'ledger/expenses' : table;
+      await queueTable('households', (r) => {
+            'id': r['id'],
+            'family_name': r['family_name'],
+            'phone': r['phone'],
+            'address': r['address'],
+            'area': r['area'],
+          });
+      await queueTable('customers', (r) => {
+            'id': r['id'],
+            'household_id': r['household_id'],
+            'name': r['name'],
+            'phone': r['phone'],
+            'email': r['email'],
+            'address': r['address'],
+            'notes': r['notes'],
+          });
+      await queueTable('garment_catalog', (r) => {
+            'id': r['id'],
+            'name': r['name'],
+            'default_price_paise': r['default_price_paise'] ?? 0,
+            'measurement_fields': r['measurement_fields_json'] is String
+                ? jsonDecode(r['measurement_fields_json'] as String)
+                : (r['measurement_fields_json'] ?? []),
+            'sample_image_path': r['sample_image_path'],
+          });
+      await queueTable('orders', (r) => {
+            'id': r['id'],
+            'customer_id': r['customer_id'],
+            'order_number': r['order_number'],
+            'tag_no': r['tag_no'],
+            'ordered_on': r['ordered_on'],
+            'notes': r['notes'],
+          });
+      await queueTable('measurements', (r) => {
+            'id': r['id'],
+            'customer_id': r['customer_id'],
+            'garment_type': r['garment_type'],
+            'values': r['measurements_json'] is String
+                ? jsonDecode(r['measurements_json'] as String)
+                : (r['measurements_json'] ?? {}),
+            'taken_on': r['taken_on'],
+          });
+      await queueTable('garments', (r) => {
+            'id': r['id'],
+            'order_id': r['order_id'],
+            'tag_no': r['tag_no'],
+            'garment_type': r['garment_type'],
+            'due_date': r['due_date'],
+            'status': r['status'],
+            'urgent': (r['urgent'] as num?)?.toInt() == 1 || r['urgent'] == true,
+            'price_paise': r['price_paise'] ?? 0,
+            'lining_paise': r['lining_paise'] ?? 0,
+            'has_sample': (r['has_sample'] as num?)?.toInt() == 1 || r['has_sample'] == true,
+            'notes': r['notes'],
+          });
+      await queueTable('garment_photos', (r) => {
+            'id': r['id'],
+            'garment_id': r['garment_id'],
+            'kind': r['kind'],
+            'storage_path': r['storage_path'],
+          });
+      // Only resync payments whose parent order is still present (non-deleted)
+      final activeOrders = await txn.query(
+        'orders',
+        columns: ['id'],
+        where: 'deleted_at IS NULL',
+      );
+      final activeOrderIds =
+          activeOrders.map((o) => (o['id'] ?? '').toString()).toSet();
+
+      final paymentRows = await txn.query('payments');
+      for (final row in paymentRows) {
+        final id = (row['id'] ?? '').toString();
+        final orderId = (row['order_id'] ?? '').toString();
+        if (id.isEmpty || !activeOrderIds.contains(orderId)) continue;
+        final existing = await txn.query(
+          'mutation_outbox',
+          where: "entity_type = ? AND entity_id = ? AND status = 'pending'",
+          whereArgs: ['payments', id],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) continue;
+        final mutId = 'resync-payments-$id';
+        await txn.insert(
+          'mutation_outbox',
+          {
+            'id': mutId,
+            'shop_id': (row['shop_id'] ?? shopId).toString(),
+            'entity_type': 'payments',
+            'entity_id': id,
+            'operation': 'create',
+            'payload': jsonEncode({
+              'id': row['id'],
+              'order_id': row['order_id'],
+              'kind': row['kind'],
+              'amount_paise': row['amount_paise'],
+              'method': row['method'],
+              'paid_at': row['paid_at'],
+            }),
+            'base_version': 1,
+            'client_mutation_id': mutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+
+    await syncAll();
+  }
+
+  /// Pushes pending outbox mutations in dependency order, then pulls
+  /// incremental changes from `/v1/sync/changes`.
+  Future<void> syncAll() async {
+    if (_isSyncing) return;
+    final token = await _getToken();
+    if (token == null || token.isEmpty) return;
+
+    final db = await _localDb.database;
+    bool acquiredDbLock = false;
+    if (db != null) {
+      acquiredDbLock = await _acquireCrossIsolateLock(db);
+      if (!acquiredDbLock) {
+        developer.log('Sync skipped: another isolate holds sync_lock', name: 'SyncService');
+        return;
+      }
+    }
+
+    _isSyncing = true;
+    try {
       final headers = {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer $token',
-        'Idempotency-Key': idempotencyKey,
       };
 
-      // Mark in-flight processing for restart-safety
-      await _localDb.markMutationProcessing(mutationId);
+      await _pushOutbox(headers);
+      await _pullChanges(headers);
 
-      try {
-        if (action == 'payment') {
-          final res = await http
-              .post(
-                Uri.parse('$baseUrl/orders/$recordId/payments'),
-                headers: headers,
-                body: json.encode(payload),
-              )
-              .timeout(const Duration(seconds: 15));
-
-          if (res.statusCode == 200 || res.statusCode == 201) {
-            await _localDb.markMutationSuccess(mutationId);
-          } else if (res.statusCode == 409) {
-            await _localDb.markMutationConflict(
-              mutationId,
-              'Payment conflict: ${res.body}',
-            );
-          } else if (res.statusCode >= 400 && res.statusCode < 500) {
-            await _localDb.markMutationFailure(
-              mutationId,
-              'Validation error: ${res.body}',
-              terminal: true,
-            );
-          } else {
-            await _localDb.markMutationFailure(
-              mutationId,
-              'Server error: ${res.statusCode}',
-            );
-          }
-        } else if (action == 'delete') {
-          final res = await http
-              .delete(
-                Uri.parse('$baseUrl/$endpoint/$recordId'),
-                headers: headers,
-              )
-              .timeout(const Duration(seconds: 15));
-
-          if (res.statusCode == 200 ||
-              res.statusCode == 204 ||
-              res.statusCode == 404) {
-            await _localDb.markMutationSuccess(mutationId);
-            await _localDb.deleteRecordPermanently(table, recordId);
-          } else {
-            await _localDb.markMutationFailure(
-              mutationId,
-              'Delete failed: ${res.statusCode}',
-            );
-          }
-        } else if (action == 'update') {
-          final res = await http
-              .put(
-                Uri.parse('$baseUrl/$endpoint/$recordId'),
-                headers: headers,
-                body: json.encode(payload),
-              )
-              .timeout(const Duration(seconds: 15));
-
-          if (res.statusCode == 200) {
-            await _localDb.markMutationSuccess(mutationId);
-            await _localDb.updateSyncStatus(table, recordId, 0);
-          } else if (res.statusCode == 409) {
-            await _localDb.markMutationConflict(
-              mutationId,
-              'Conflict: concurrent modification detected',
-            );
-          } else if (res.statusCode >= 400 && res.statusCode < 500) {
-            await _localDb.markMutationFailure(
-              mutationId,
-              'Validation error: ${res.body}',
-              terminal: true,
-            );
-          } else {
-            await _localDb.markMutationFailure(
-              mutationId,
-              'Server error: ${res.statusCode}',
-            );
-          }
-        } else {
-          // create
-          final res = await http
-              .post(
-                Uri.parse('$baseUrl/$endpoint'),
-                headers: headers,
-                body: json.encode(payload),
-              )
-              .timeout(const Duration(seconds: 15));
-
-          if (res.statusCode == 200 || res.statusCode == 201) {
-            await _localDb.markMutationSuccess(mutationId);
-            await _localDb.updateSyncStatus(table, recordId, 0);
-          } else if (res.statusCode == 409) {
-            await _localDb.markMutationConflict(
-              mutationId,
-              'Duplicate/conflict: record already exists',
-            );
-          } else if (res.statusCode >= 400 && res.statusCode < 500) {
-            await _localDb.markMutationFailure(
-              mutationId,
-              'Validation error: ${res.body}',
-              terminal: true,
-            );
-          } else {
-            await _localDb.markMutationFailure(
-              mutationId,
-              'Server error: ${res.statusCode}',
-            );
-          }
-        }
-      } catch (e) {
-        developer.log(
-          'Outbox execution error for $mutationId: $e',
-          name: 'SyncService',
-        );
-        await _localDb.markMutationFailure(mutationId, e.toString());
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _lastSyncTimeKey,
+        DateTime.now().toUtc().toIso8601String(),
+      );
+    } finally {
+      _isSyncing = false;
+      if (db != null && acquiredDbLock) {
+        await _releaseCrossIsolateLock(db);
       }
     }
   }
 
-  /// Sync all tables with progress callback
-  Future<void> syncAll({
-    Function(String table, int current, int total)? onProgress,
-  }) async {
-    developer.log('Starting full REST sync...', name: 'SyncService');
+  Future<void> _pushOutbox(Map<String, String> headers) async {
+    final db = await _localDb.database;
+    if (db == null) return;
 
-    final initialToken = await _getToken();
-    if (initialToken == null || initialToken.isEmpty) {
-      throw StateError('Please sign in to sync your shop data.');
-    }
-    String token = initialToken;
+    final activeHeaders = Map<String, String>.from(headers);
+    bool triedRefresh = false;
 
-    // 1. Recover in-flight mutations from potential crash (restart-safe - Phase 2, 6.4)
-    try {
-      await _localDb.recoverInFlightMutations();
-    } catch (recoverErr) {
-      developer.log(
-        'Warning: error recovering in-flight mutations: $recoverErr',
-        name: 'SyncService',
+    for (var batch = 0; batch < 20; batch++) {
+      final pendingRows = await db.query(
+        'mutation_outbox',
+        where: "status = 'pending'",
+        orderBy: 'created_at ASC',
+        limit: 50,
       );
-    }
+      if (pendingRows.isEmpty) return;
 
-    // 2. Process queued mutations in durable outbox first (Phase 2, 6.4)
-    try {
-      await processMutationOutbox(token);
-    } catch (outboxErr) {
-      developer.log(
-        'Warning: error processing mutation outbox: $outboxErr',
-        name: 'SyncService',
-      );
-    }
-
-    // Strict upload ordering: Customers/Karigars -> Measurements/Inventory -> Orders/Repairs -> Payments/Expenses -> Movements
-    final tables = [
-      'customers',
-      'measurements',
-      'inventory',
-      'orders',
-      'order_payments',
-      'expenses',
-      'inventory_movements',
-    ];
-    final List<String> errors = [];
-
-    for (int i = 0; i < tables.length; i++) {
-      final table = tables[i];
-      onProgress?.call(table, i + 1, tables.length);
-      try {
-        await syncTable(table, token);
-      } catch (e) {
-        // If 401 encountered, attempt a token refresh and retry this table once
-        if (e.toString().contains('401') ||
-            e.toString().contains('Session expired')) {
-          developer.log(
-            'Token expired during sync. Attempting session refresh...',
-            name: 'SyncService',
-          );
-          final refreshed = await _authService.refreshToken();
-          if (refreshed != null && refreshed.isNotEmpty) {
-            token = refreshed;
-            try {
-              await syncTable(table, token);
-              continue; // Succeeded after refresh
-            } catch (retryError) {
-              errors.add('$table: $retryError');
-              developer.log(
-                'Retry failed for $table: $retryError',
-                name: 'SyncService',
-              );
-              continue;
+      final sorted = SyncRegistry.sortMutations(pendingRows);
+      final payload = {
+        'mutations': sorted.map((m) {
+          Map<String, dynamic> body = {};
+          try {
+            final decoded = jsonDecode((m['payload'] ?? '{}').toString());
+            if (decoded is Map) {
+              body = Map<String, dynamic>.from(decoded);
             }
-          }
+          } catch (_) {}
+          return {
+            'mutationId': m['client_mutation_id'] ?? m['id'],
+            'entity': m['entity_type'],
+            'entityId': m['entity_id'],
+            'op': m['operation'],
+            'baseVersion': (m['base_version'] as num?)?.toInt() ?? 1,
+            'payload': body,
+          };
+        }).toList(),
+      };
+
+      var resp = await http
+          .post(
+            Uri.parse('$baseUrl/sync/push'),
+            headers: activeHeaders,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      if (resp.statusCode == 401 && !triedRefresh) {
+        triedRefresh = true;
+        final newToken = await _authService.refreshToken();
+        if (newToken != null && newToken.isNotEmpty) {
+          activeHeaders['Authorization'] = 'Bearer $newToken';
+          resp = await http
+              .post(
+                Uri.parse('$baseUrl/sync/push'),
+                headers: activeHeaders,
+                body: jsonEncode(payload),
+              )
+              .timeout(const Duration(seconds: 20));
         }
+      }
 
-        errors.add('$table: $e');
-        developer.log('Failed to sync table $table: $e', name: 'SyncService');
-      }
-    }
+      debugPrint('[Sync] POST $baseUrl/sync/push (${sorted.length} items) -> ${resp.statusCode}');
 
-    if (errors.isNotEmpty) {
-      // Pick the most helpful human-readable error
-      if (errors.any(
-        (e) => e.contains('Session expired') || e.contains('401'),
-      )) {
-        throw StateError('Session expired. Please sign in again.');
+      if (resp.statusCode != 200) {
+        debugPrint('[Sync] push failed: ${resp.statusCode} ${resp.body}');
+        return;
       }
-      if (errors.any(
-        (e) =>
-            e.contains('Could not reach server') ||
-            e.contains('SocketException') ||
-            e.contains('TimeoutException'),
-      )) {
-        throw StateError(
-          'Unable to connect to server. Check your internet connection.',
-        );
+
+      final decoded = jsonDecode(resp.body);
+      final results = (decoded is Map &&
+              decoded['data'] is Map &&
+              decoded['data']['results'] is List)
+          ? decoded['data']['results'] as List
+          : const [];
+
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      var progressed = 0;
+      for (final raw in results) {
+        if (raw is! Map) continue;
+        final mutId = (raw['clientMutationId'] ?? '').toString();
+        final status = (raw['status'] ?? '').toString();
+        final entity = (raw['entity'] ?? '').toString();
+        final err = (raw['error'] ?? '').toString();
+        debugPrint('[Sync] result $entity -> $status ${err.isNotEmpty ? "($err)" : ""}');
+        if (mutId.isEmpty) continue;
+        progressed++;
+
+        if (status == 'applied' || status == 'duplicate') {
+          await db.delete(
+            'mutation_outbox',
+            where: 'client_mutation_id = ?',
+            whereArgs: [mutId],
+          );
+        } else if (status == 'conflict') {
+          await db.update(
+            'mutation_outbox',
+            {
+              'status': 'conflict',
+              'last_error': (raw['error'] ?? 'Version conflict').toString(),
+              'conflict_server_json': raw['serverRow'] != null
+                  ? jsonEncode(raw['serverRow'])
+                  : null,
+              'updated_at': nowIso,
+            },
+            where: 'client_mutation_id = ?',
+            whereArgs: [mutId],
+          );
+        } else {
+          await db.rawUpdate(
+            '''
+            UPDATE mutation_outbox
+            SET status = 'failed',
+                retry_count = retry_count + 1,
+                last_error = ?,
+                updated_at = ?
+            WHERE client_mutation_id = ?
+            ''',
+            [(raw['error'] ?? 'Sync rejected').toString(), nowIso, mutId],
+          );
+        }
       }
-      final first = errors.first
-          .replaceFirst('Bad state: ', '')
-          .replaceFirst('StateError: ', '');
-      throw StateError(first);
+
+      if (pendingRows.length < 50 || progressed == 0) break;
     }
+  }
+
+  Future<void> _pullChanges(Map<String, String> headers) async {
+    final db = await _localDb.database;
+    if (db == null) return;
 
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('lastSyncTime', DateTime.now().toIso8601String());
+    var since = prefs.getInt(_lastSeqKey) ?? 0;
+    var hasMore = true;
+    var appliedAny = false;
 
-    developer.log('Sync complete.', name: 'SyncService');
+    while (hasMore) {
+      final resp = await http
+          .get(
+            Uri.parse('$baseUrl/sync/changes?since=$since&limit=500'),
+            headers: headers,
+          )
+          .timeout(const Duration(seconds: 20));
+
+      if (resp.statusCode != 200) {
+        developer.log('sync/changes failed: ${resp.statusCode}',
+            name: 'SyncService');
+        break;
+      }
+
+      final decoded = jsonDecode(resp.body);
+      final data = (decoded is Map && decoded['data'] is Map)
+          ? decoded['data'] as Map
+          : const {};
+      final changes = data['changes'] is List ? data['changes'] as List : const [];
+      final nextSeq = (data['nextSeq'] as num?)?.toInt() ?? since;
+      hasMore = data['hasMore'] == true && nextSeq > since;
+
+      if (changes.isNotEmpty) {
+        // Protect records with active local pending/conflict edits from overwrite
+        final localProtected = <String>{};
+        final protectedRows = await db.query(
+          'mutation_outbox',
+          columns: ['entity_type', 'entity_id'],
+          where: "status IN ('pending', 'conflict')",
+        );
+        for (final pr in protectedRows) {
+          localProtected.add('${pr['entity_type']}:${pr['entity_id']}');
+        }
+
+        await db.transaction((txn) async {
+          for (final raw in changes) {
+            if (raw is! Map) continue;
+            final entity = (raw['entity'] ?? '').toString();
+            final entityId = (raw['entityId'] ?? '').toString();
+            if (localProtected.contains('$entity:$entityId')) continue;
+            final row = raw['row'];
+            if (row is! Map) continue;
+            final map = _mapServerRow(entity, Map<String, dynamic>.from(row));
+            if (map == null) continue;
+            try {
+              await txn.insert(
+                entity,
+                map,
+                conflictAlgorithm: ConflictAlgorithm.replace,
+              );
+              appliedAny = true;
+            } catch (e) {
+              developer.log('Skip upsert $entity: $e', name: 'SyncService');
+            }
+          }
+        });
+      }
+
+      since = nextSeq;
+      await prefs.setInt(_lastSeqKey, since);
+    }
+
+    if (appliedAny) {
+      DatabaseService.customerSignal.add(null);
+      DatabaseService.orderSignal.add(null);
+    }
   }
 
-  Future<void> syncTable(String table, String token) async {
-    final shopId = await _getShopId();
-    if (shopId == null || shopId.isEmpty) {
-      developer.log(
-        'Sync skipped for $table: No active shopId session found.',
-        name: 'SyncService',
-      );
-      return;
+  Map<String, dynamic>? _mapServerRow(
+    String entity,
+    Map<String, dynamic> row,
+  ) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    int? parseTs(dynamic v) {
+      if (v == null) return null;
+      if (v is num) return v.toInt();
+      final dt = DateTime.tryParse(v.toString());
+      return dt?.millisecondsSinceEpoch;
     }
 
-    // 1. PUSH local changes to Server
-    final unsynced = await _localDb.getUnsyncedRecords(table);
-    if (unsynced.isNotEmpty) {
-      developer.log(
-        'Pushing ${unsynced.length} unsynced records for $table',
-        name: 'SyncService',
-      );
-      for (final record in unsynced) {
-        final id = record['id'] as String;
-        final syncStatus = record['sync_status'] as int;
-        final endpoint = table == 'expenses' ? 'ledger/expenses' : table;
-
-        if (syncStatus == 2) {
-          try {
-            final deleteResponse = await http
-                .delete(
-                  Uri.parse('$baseUrl/$endpoint/$id'),
-                  headers: {'Authorization': 'Bearer $token'},
-                )
-                .timeout(const Duration(seconds: 15));
-
-            if (deleteResponse.statusCode == 200 ||
-                deleteResponse.statusCode == 204 ||
-                deleteResponse.statusCode == 404) {
-              await _localDb.deleteRecordPermanently(table, id);
-            }
-          } catch (e) {
-            developer.log('Delete sync error for $id: $e', name: 'SyncService');
-          }
-          continue;
-        }
-
-        if (syncStatus == 1 || syncStatus == 3) {
-          final payload = Map<String, dynamic>.from(record);
-          payload.remove('sync_status');
-          payload['shopId'] = shopId;
-
-          // Mapping customizations for Node Express backend schema validation
-          if (table == 'customers') {
-            final rawName = (record['name'] ?? '').toString().trim();
-            final rawPhone = (record['phone'] ?? '').toString().replaceAll(
-              RegExp(r'\D'),
-              '',
-            );
-            if (rawPhone.length < 10) {
-              developer.log(
-                'Skipping customer $id: invalid phone number ($rawPhone)',
-                name: 'SyncService',
-              );
-              await _localDb.updateRecord(table, id, {
-                'sync_status': 4, // 4 = validation error
-                'updated_at': DateTime.now().millisecondsSinceEpoch,
-              });
-              continue;
-            }
-            payload['name'] = rawName.isNotEmpty ? rawName : 'Customer';
-            payload['phone'] = rawPhone;
-            payload['email'] = record['email'] ?? '';
-            payload['idempotencyKey'] = 'cust_$id';
-          }
-
-          if (table == 'orders') {
-            final measurements = await _localDb.getRecords(
-              'measurements',
-              where: 'order_id = ?',
-              whereArgs: [id],
-            );
-            if (measurements.isNotEmpty) {
-              final firstMeasure = measurements.first;
-              final measurementsJson =
-                  firstMeasure['measurements_json'] as String?;
-              final Map<String, dynamic> parsedMeasurements =
-                  measurementsJson != null ? json.decode(measurementsJson) : {};
-
-              final apparelType =
-                  record['apparelType'] ??
-                  record['item_types']?.toString().split(',').first ??
-                  'Shirt';
-              payload['measurementsSnapshot'] = {
-                apparelType.toString().toLowerCase().contains('pant')
-                        ? 'pant'
-                        : 'shirt':
-                    parsedMeasurements,
-              };
-            }
-
-            payload['customerName'] = record['customer_name'] ?? 'Customer';
-            payload['customerId'] = record['customer_id'];
-            payload['apparelType'] =
-                record['apparelType'] ??
-                record['item_types']?.toString().split(',').first ??
-                'Shirt';
-
-            final dueDateVal = record['due_date'];
-            if (dueDateVal is int) {
-              payload['deliveryDate'] = DateTime.fromMillisecondsSinceEpoch(
-                dueDateVal,
-              ).toUtc().toIso8601String();
-            } else if (dueDateVal != null) {
-              payload['deliveryDate'] =
-                  DateTime.tryParse(
-                    dueDateVal.toString(),
-                  )?.toUtc().toIso8601String() ??
-                  DateTime.now()
-                      .add(const Duration(days: 7))
-                      .toUtc()
-                      .toIso8601String();
-            } else {
-              payload['deliveryDate'] = DateTime.now()
-                  .add(const Duration(days: 7))
-                  .toUtc()
-                  .toIso8601String();
-            }
-
-            payload['price'] =
-                (record['total_amount'] as num?)?.toDouble() ?? 0.0;
-            payload['advancePaid'] =
-                (record['advance_amount'] as num?)?.toDouble() ?? 0.0;
-            payload['fabric'] = record['description'] ?? 'Customer Provided';
-            payload['fabricImageUrl'] = record['fabric_photo_url'] ?? '';
-            payload['status'] = record['status'] ?? 'Incoming';
-            payload['needsAster'] = record['astar_required'] == 1;
-            payload['asterSellingPrice'] =
-                (record['astar_cost'] as num?)?.toDouble() ?? 0.0;
-            payload['idempotencyKey'] = 'order_$id';
-          }
-
-          if (table == 'inventory') {
-            payload['itemName'] = record['name'] ?? 'Material Item';
-            final rawCat = (record['category'] ?? 'Fabric').toString();
-            String cat = 'Fabric';
-            if (rawCat.toLowerCase().contains('lining')) {
-              cat = 'Lining';
-            } else if (rawCat.toLowerCase().contains('thread')) {
-              cat = 'Thread';
-            } else if (rawCat.toLowerCase().contains('access') ||
-                rawCat.toLowerCase().contains('button') ||
-                rawCat.toLowerCase().contains('zip')) {
-              cat = 'Accessories';
-            } else if (rawCat.toLowerCase().contains('fabric')) {
-              cat = 'Fabric';
-            } else {
-              cat = 'Other';
-            }
-            payload['itemType'] = cat;
-            payload['quantity'] =
-                (record['quantity'] as num?)?.toDouble() ?? 0.0;
-            payload['costPerUnit'] =
-                (record['unit_price'] as num?)?.toDouble() ?? 0.0;
-            payload['minQuantity'] =
-                (record['low_stock_threshold'] as num?)?.toDouble() ?? 5.0;
-            payload['unit'] = record['unit'] ?? 'meters';
-          }
-
-          if (table == 'expenses') {
-            payload['category'] = record['category'] ?? 'General';
-            payload['amount'] = (record['amount'] as num?)?.toDouble() ?? 0.0;
-            payload['description'] = record['description'] ?? '';
-            final dateVal = record['date'];
-            if (dateVal is int) {
-              payload['date'] = DateTime.fromMillisecondsSinceEpoch(
-                dateVal,
-              ).toUtc().toIso8601String();
-            } else if (dateVal != null) {
-              payload['date'] =
-                  DateTime.tryParse(
-                    dateVal.toString(),
-                  )?.toUtc().toIso8601String() ??
-                  DateTime.now().toUtc().toIso8601String();
-            } else {
-              payload['date'] = DateTime.now().toUtc().toIso8601String();
-            }
-          }
-
-          final headers = {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-            if (payload['idempotencyKey'] != null)
-              'Idempotency-Key': payload['idempotencyKey'].toString(),
-          };
-
-          try {
-            if (syncStatus == 3) {
-              // PUT update
-              final response = await http
-                  .put(
-                    Uri.parse('$baseUrl/$endpoint/$id'),
-                    headers: headers,
-                    body: json.encode(payload),
-                  )
-                  .timeout(const Duration(seconds: 15));
-
-              if (response.statusCode == 200) {
-                await _localDb.updateSyncStatus(table, id, 0);
-                developer.log(
-                  'Successfully updated $id on server for $table',
-                  name: 'SyncService',
-                );
-              } else if (response.statusCode == 404) {
-                // If not found on server, fallback to POST create
-                final postResp = await http
-                    .post(
-                      Uri.parse('$baseUrl/$endpoint'),
-                      headers: headers,
-                      body: json.encode(payload),
-                    )
-                    .timeout(const Duration(seconds: 15));
-
-                if (postResp.statusCode == 200 || postResp.statusCode == 201) {
-                  final respData = json.decode(postResp.body);
-                  final serverId = respData['_id'] ?? respData['id'];
-                  if (serverId != null && serverId != id) {
-                    await _localDb.updateRecordId(table, id, serverId);
-                  } else {
-                    await _localDb.updateSyncStatus(table, id, 0);
-                  }
-                }
-              } else if (response.statusCode == 401) {
-                throw StateError('Session expired. Please sign in again.');
-              }
-            } else {
-              // POST create (syncStatus == 1)
-              final response = await http
-                  .post(
-                    Uri.parse('$baseUrl/$endpoint'),
-                    headers: headers,
-                    body: json.encode(payload),
-                  )
-                  .timeout(const Duration(seconds: 15));
-
-              if (response.statusCode == 200 || response.statusCode == 201) {
-                final responseData = json.decode(response.body);
-                final serverId = responseData['_id'] ?? responseData['id'];
-                if (serverId != null && serverId != id) {
-                  await _localDb.updateRecordId(table, id, serverId);
-                } else {
-                  await _localDb.updateSyncStatus(table, id, 0);
-                }
-                developer.log(
-                  'Successfully pushed $id to server for $table',
-                  name: 'SyncService',
-                );
-              } else if (response.statusCode == 401) {
-                throw StateError('Session expired. Please sign in again.');
-              } else {
-                developer.log(
-                  'Failed to push $table record $id: ${response.statusCode} - ${response.body}',
-                  name: 'SyncService',
-                );
-              }
-            }
-          } on SocketException catch (_) {
-            throw StateError(
-              'Could not reach server. Please check your internet connection.',
-            );
-          } catch (e) {
-            if (e is StateError) rethrow;
-            developer.log('Push error for $table $id: $e', name: 'SyncService');
-          }
-        }
-      }
-    }
-
-    // 2. PULL remote changes from Server
-    String getEndpoint = table;
-    if (table == 'expenses') {
-      getEndpoint = 'ledger/expenses';
-    }
-
-    try {
-      final response = await http
-          .get(
-            Uri.parse('$baseUrl/$getEndpoint'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-
-      developer.log(
-        'Pull $table status: ${response.statusCode}',
-        name: 'SyncService',
-      );
-
-      if (response.statusCode == 401) {
-        throw StateError('Session expired. Please sign in again.');
-      }
-
-      if (response.statusCode == 200) {
-        final dynamic decoded = json.decode(response.body);
-        final List<dynamic> remoteData;
-        if (decoded is List) {
-          remoteData = decoded;
-        } else if (decoded is Map && decoded['data'] is List) {
-          remoteData = decoded['data'] as List;
-        } else if (decoded is Map && decoded[table] is List) {
-          remoteData = decoded[table] as List;
-        } else {
-          remoteData = [];
-        }
-
-        developer.log(
-          'Pulled ${remoteData.length} records from server for $table',
-          name: 'SyncService',
-        );
-
-        for (final rawRecord in remoteData) {
-          if (rawRecord is! Map) continue;
-          final Map<String, dynamic> remoteRecord = Map<String, dynamic>.from(
-            rawRecord,
-          );
-          final String id = (remoteRecord['_id'] ?? remoteRecord['id'] ?? '')
-              .toString();
-          if (id.isEmpty) continue;
-
-          // Safe pull rule (Phase 2, 6.4): Never overwrite a local record with pending mutations!
-          final hasPending = await _localDb.hasPendingMutation(table, id);
-          if (hasPending) {
-            developer.log(
-              'Preserving pending local mutation for $table $id; remote pull overwrite skipped.',
-              name: 'SyncService',
-            );
-            continue;
-          }
-
-          final existingLocal = await _localDb.getRecordById(table, id);
-          if (existingLocal != null &&
-              (existingLocal['sync_status'] == 1 ||
-                  existingLocal['sync_status'] == 2 ||
-                  existingLocal['sync_status'] == 3)) {
-            developer.log(
-              'Preserving unsynced local record for $table $id; remote pull overwrite skipped.',
-              name: 'SyncService',
-            );
-            continue;
-          }
-
-          final Map<String, dynamic> sqliteRecord = {
-            'id': id,
-            'sync_status': 0,
-            'version': (remoteRecord['version'] as num?)?.toInt() ?? 1,
-          };
-
-          if (table == 'customers') {
-            sqliteRecord['name'] = remoteRecord['name'] ?? 'Customer';
-            sqliteRecord['phone'] = remoteRecord['phone'] ?? '';
-            sqliteRecord['email'] = remoteRecord['email'] ?? '';
-            sqliteRecord['shop_id'] =
-                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
-            sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
-          } else if (table == 'orders') {
-            sqliteRecord['customer_id'] = remoteRecord['customer'] is Map
-                ? (remoteRecord['customer']['_id'] ?? '')
-                : (remoteRecord['customer'] ?? '');
-            sqliteRecord['customer_name'] =
-                remoteRecord['customerName'] ?? 'Walk-in Customer';
-
-            final dynamic rawDate =
-                remoteRecord['date'] ??
-                remoteRecord['createdAt'] ??
-                remoteRecord['order_date'] ??
-                (remoteRecord['payment'] is Map
-                    ? remoteRecord['payment']['createdAt']
-                    : null);
-            int orderDateMs = DateTime.now().millisecondsSinceEpoch;
-            if (rawDate is int) {
-              orderDateMs = rawDate;
-            } else if (rawDate != null) {
-              final parsed = DateTime.tryParse(rawDate.toString());
-              if (parsed != null) orderDateMs = parsed.millisecondsSinceEpoch;
-            }
-            sqliteRecord['order_date'] = orderDateMs;
-
-            final rawDue = remoteRecord['deliveryDate'];
-            sqliteRecord['due_date'] = rawDue != null
-                ? (DateTime.tryParse(
-                        rawDue.toString(),
-                      )?.millisecondsSinceEpoch ??
-                      DateTime.now().millisecondsSinceEpoch)
-                : DateTime.now().millisecondsSinceEpoch;
-
-            sqliteRecord['status'] = remoteRecord['status'] ?? 'Incoming';
-            sqliteRecord['total_amount'] =
-                (remoteRecord['price'] as num?)?.toDouble() ?? 0.0;
-
-            final bool isPartnerJob =
-                remoteRecord['isPartnerJob'] == true ||
-                remoteRecord['isOutsourcedToMe'] == true ||
-                (remoteRecord['delegatedToShopId'] != null &&
-                    remoteRecord['delegatedToShopId'].toString() == shopId &&
-                    remoteRecord['shopId'] != null &&
-                    remoteRecord['shopId'].toString() != shopId);
-
-            if (isPartnerJob) {
-              // Partner tailors must never inherit another tailor's customer advance
-              sqliteRecord['advance_amount'] = 0.0;
-            } else {
-              final double paid =
-                  (remoteRecord['payment'] is Map
-                      ? (remoteRecord['payment']['paidAmount'] as num?)
-                            ?.toDouble()
-                      : null) ??
-                  (remoteRecord['advancePaid'] as num?)?.toDouble() ??
-                  (remoteRecord['advance_amount'] as num?)?.toDouble() ??
-                  0.0;
-              sqliteRecord['advance_amount'] = paid;
-            }
-
-            sqliteRecord['payment_method'] =
-                (remoteRecord['payment'] is Map
-                    ? remoteRecord['payment']['paymentType']
-                    : null) ??
-                remoteRecord['paymentMethod'] ??
-                'Cash';
-            sqliteRecord['description'] = remoteRecord['fabric'] ?? '';
-            sqliteRecord['fabric_photo_url'] =
-                remoteRecord['fabricImageUrl'] ?? '';
-            sqliteRecord['delegated_to_shop_id'] =
-                remoteRecord['delegatedToShopId'] ??
-                remoteRecord['delegated_to_shop_id'];
-            sqliteRecord['delegated_to_shop_name'] =
-                remoteRecord['delegatedToShopName'] ??
-                remoteRecord['delegated_to_shop_name'];
-            sqliteRecord['delegated_to_phone'] =
-                remoteRecord['delegatedToPhone'] ??
-                remoteRecord['delegated_to_phone'];
-            sqliteRecord['delegation_status'] =
-                remoteRecord['delegationStatus'] ??
-                remoteRecord['delegation_status'] ??
-                'none';
-            sqliteRecord['origin_shop_name'] =
-                remoteRecord['originShopName'] ??
-                remoteRecord['origin_shop_name'];
-            sqliteRecord['origin_phone'] =
-                remoteRecord['originPhone'] ?? remoteRecord['origin_phone'];
-            sqliteRecord['delegated_notes'] =
-                remoteRecord['delegatedNotes'] ??
-                remoteRecord['delegated_notes'];
-            sqliteRecord['delegated_cost'] =
-                (remoteRecord['delegatedCost'] as num?)?.toDouble() ??
-                (remoteRecord['delegated_cost'] as num?)?.toDouble() ??
-                0.0;
-            sqliteRecord['shop_id'] =
-                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
-            sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
-          } else if (table == 'expenses') {
-            sqliteRecord['category'] = remoteRecord['category'] ?? 'General';
-            sqliteRecord['amount'] =
-                (remoteRecord['amount'] as num?)?.toDouble() ?? 0.0;
-            sqliteRecord['description'] = remoteRecord['description'] ?? '';
-            sqliteRecord['shop_id'] =
-                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
-
-            final rawDate = remoteRecord['date'] ?? remoteRecord['createdAt'];
-            sqliteRecord['date'] = rawDate != null
-                ? (DateTime.tryParse(
-                        rawDate.toString(),
-                      )?.millisecondsSinceEpoch ??
-                      DateTime.now().millisecondsSinceEpoch)
-                : DateTime.now().millisecondsSinceEpoch;
-
-            sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
-          } else if (table == 'inventory') {
-            sqliteRecord['name'] = remoteRecord['itemName'] ?? 'Inventory Item';
-            sqliteRecord['category'] =
-                remoteRecord['itemType'] ?? 'Accessories';
-            sqliteRecord['quantity'] =
-                (remoteRecord['quantity'] as num?)?.toDouble() ?? 0.0;
-            sqliteRecord['unit_price'] =
-                (remoteRecord['costPerUnit'] as num?)?.toDouble() ?? 0.0;
-            sqliteRecord['low_stock_threshold'] =
-                (remoteRecord['minQuantity'] as num?)?.toDouble() ?? 5.0;
-            sqliteRecord['shop_id'] =
-                remoteRecord['shopId'] ?? remoteRecord['shop_id'] ?? shopId;
-            sqliteRecord['updated_at'] = DateTime.now().millisecondsSinceEpoch;
-          }
-
-          await _localDb.insertRecord(
-            table,
-            sqliteRecord,
-            fromRepository: true,
-          );
-          if (table == 'orders') DatabaseService.orderSignal.add(null);
-          if (table == 'customers') DatabaseService.customerSignal.add(null);
-          if (table == 'expenses') DatabaseService.expenseSignal.add(null);
-        }
-      } else {
-        throw StateError(
-          'Failed to pull $table records: HTTP ${response.statusCode}',
-        );
-      }
-    } on SocketException catch (_) {
-      throw StateError(
-        'Could not reach server. Please check your internet connection.',
-      );
-    } catch (e) {
-      if (e is StateError) rethrow;
-      developer.log('Pull error for $table: $e', name: 'SyncService');
-      throw StateError('Could not sync $table: $e');
+    switch (entity) {
+      case 'households':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'family_name': row['family_name'],
+          'phone': row['phone'],
+          'address': row['address'],
+          'area': row['area'],
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+          'deleted_at': parseTs(row['deleted_at']),
+        };
+      case 'customers':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'household_id': row['household_id'],
+          'name': row['name'],
+          'phone': row['phone'],
+          'email': row['email'],
+          'address': row['address'],
+          'notes': row['notes'],
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+          'deleted_at': parseTs(row['deleted_at']),
+        };
+      case 'measurements':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'customer_id': row['customer_id'],
+          'garment_type': row['garment_type'],
+          'measurements_json': row['values'] is String
+              ? row['values']
+              : jsonEncode(row['values'] ?? {}),
+          'taken_on': row['taken_on']?.toString(),
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+          'deleted_at': parseTs(row['deleted_at']),
+        };
+      case 'garment_catalog':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'name': row['name'],
+          'default_price_paise':
+              (row['default_price_paise'] as num?)?.toInt() ?? 0,
+          'measurement_fields_json': row['measurement_fields'] is String
+              ? row['measurement_fields']
+              : jsonEncode(row['measurement_fields'] ?? []),
+          'sample_image_path': row['sample_image_path'],
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+          'deleted_at': parseTs(row['deleted_at']),
+        };
+      case 'orders':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'customer_id': row['customer_id'],
+          'order_number': row['order_number'],
+          'tag_no': (row['tag_no'] as num?)?.toInt(),
+          'ordered_on': (row['ordered_on'] ?? '').toString(),
+          'total_paise': (row['total_paise'] as num?)?.toInt() ?? 0,
+          'notes': row['notes'],
+          'measurements_snapshot_json': row['measurements_snapshot'] != null
+              ? jsonEncode(row['measurements_snapshot'])
+              : null,
+          'cancelled_at': parseTs(row['cancelled_at']),
+          'cancel_resolution': row['cancel_resolution']?.toString(),
+          'cancel_note': row['cancel_note']?.toString(),
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+          'deleted_at': parseTs(row['deleted_at']),
+        };
+      case 'garments':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'order_id': row['order_id'],
+          'tag_no': (row['tag_no'] as num?)?.toInt() ?? 0,
+          'garment_type': (row['garment_type'] ?? '').toString(),
+          'due_date': (row['due_date'] ?? '').toString(),
+          'status': (row['status'] ?? 'pending').toString(),
+          'urgent': row['urgent'] == true || row['urgent'] == 1 ? 1 : 0,
+          'price_paise': (row['price_paise'] as num?)?.toInt() ?? 0,
+          'lining_paise': (row['lining_paise'] as num?)?.toInt() ?? 0,
+          'alteration_count':
+              (row['alteration_count'] as num?)?.toInt() ?? 0,
+          'has_sample':
+              row['has_sample'] == true || row['has_sample'] == 1 ? 1 : 0,
+          'sample_returned_at': parseTs(row['sample_returned_at']),
+          'delivered_at': parseTs(row['delivered_at']),
+          'notes': row['notes'],
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+          'deleted_at': parseTs(row['deleted_at']),
+        };
+      case 'garment_photos':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'garment_id': row['garment_id'],
+          'kind': (row['kind'] ?? 'sample').toString(),
+          'storage_path': (row['storage_path'] ?? '').toString(),
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+          'deleted_at': parseTs(row['deleted_at']),
+        };
+      case 'payments':
+        return {
+          'id': row['id'],
+          'shop_id': row['shop_id'],
+          'order_id': row['order_id'],
+          'kind': (row['kind'] ?? 'payment').toString(),
+          'amount_paise': (row['amount_paise'] as num?)?.toInt() ?? 0,
+          'method': row['method']?.toString(),
+          'paid_at': (row['paid_at'] ?? '').toString(),
+          'reverses_id': row['reverses_id']?.toString(),
+          'version': (row['version'] as num?)?.toInt() ?? 1,
+          'seq': (row['seq'] as num?)?.toInt() ?? 0,
+          'sync_status': 0,
+          'created_at': parseTs(row['created_at']) ?? nowMs,
+          'updated_at': parseTs(row['updated_at']) ?? nowMs,
+        };
+      default:
+        return null;
     }
   }
 }

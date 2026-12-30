@@ -53,32 +53,26 @@ export const revokeOrderShareLink = async (req, res) => {
     return res.status(404).json({ error: { code: 'ORDER_NOT_FOUND', message: 'Order not found', details: [], requestId: req.requestId } });
   }
 
-  const { data: link, error: linkError } = await client
+  const now = new Date().toISOString();
+  const { data: revokedLinks, error } = await client
     .from('share_links')
-    .select('id')
+    .update({ revoked_at: now })
     .eq('shop_id', shop.id)
     .eq('order_id', order.id)
     .is('revoked_at', null)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (linkError) throw linkError;
-  if (!link) {
+    .select();
+  if (error) throw error;
+  if (!revokedLinks || revokedLinks.length === 0) {
     return res.status(404).json({ error: { code: 'SHARE_LINK_NOT_FOUND', message: 'No active share link for this order', details: [], requestId: req.requestId } });
   }
 
-  const { data, error } = await client
-    .from('share_links')
-    .update({ revoked_at: new Date().toISOString() })
-    .eq('id', link.id)
-    .eq('shop_id', shop.id)
-    .select()
-    .single();
-  if (error || !data) {
-    return res.status(404).json({ error: { code: 'SHARE_LINK_NOT_FOUND', message: 'Share link not found', details: [], requestId: req.requestId } });
-  }
-
-  return res.json({ data: { shareLink: data }, requestId: req.requestId });
+  return res.json({
+    data: {
+      shareLink: revokedLinks[0],
+      revokedCount: revokedLinks.length,
+    },
+    requestId: req.requestId,
+  });
 };
 
 export default { createShareLink, revokeShareLink, revokeOrderShareLink };

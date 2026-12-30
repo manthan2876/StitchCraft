@@ -182,5 +182,18 @@
   "my_jobs": "મારા કામ",
   "assigned_to_me": "મને સોંપાયેલ",
   "mark_ready": "તૈયાર ચિહ્નિત કરો",
-  "no_assigned_jobs": "હાલમાં કોઈ કામ સોંપાયેલ નથી"
+  "no_assigned_jobs": "હાલમાં કોઈ કામ સોંપાયેલ નથી",
+  "client_settings": "ગ્રાહક સેટિંગ્સ",
+  "existing_client": "હાલના ગ્રાહક",
+  "new_profile": "નવી પ્રોફાઇલ",
+  "garments_in_order": "ઓર્ડરમાં કપડાં",
+  "add_garment": "કપડું ઉમેરો",
+  "delivery_and_payment": "ડિલિવરી અને ચુકવણી",
+  "remaining_dues": "બાકી રકમ",
+  "create_order_lock_ledger": "ઓર્ડર બનાવો અને ખાતામાં ઉમેરો",
+  "order_placed": "ઓર્ડર મુકાઈ ગયો!",
+  "saved_offline": "ઓફલાઇન સાચવ્યો!",
+  "send_whatsapp_confirmation": "WhatsApp પુષ્ટિ મોકલો",
+  "start_stitching": "સિલાઈ શરૂ કરો",
+  "deliver": "ડિલિવર કરો"
 }

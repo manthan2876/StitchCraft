@@ -1,37 +1,29 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:stitchcraft/core/theme/app_theme.dart';
-import 'package:stitchcraft/core/widgets/neo_card.dart';
-import 'package:stitchcraft/core/services/auth_service.dart';
-import 'package:stitchcraft/core/services/local_db_service.dart';
-import 'package:stitchcraft/core/repositories/order_repository.dart';
-import 'package:stitchcraft/core/utils/currency_utils.dart';
-import 'package:stitchcraft/core/widgets/state_views.dart';
-import 'package:stitchcraft/core/widgets/record_payment_sheet.dart';
-import 'package:stitchcraft/core/services/notification_service.dart';
-import 'package:stitchcraft/features/orders/widgets/outsource_order_sheet.dart';
+import 'dart:io';
 import 'package:http/http.dart' as http;
-import 'dart:developer' as developer;
-import 'package:intl/intl.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+import 'package:stitchcraft/core/config/app_env.dart';
+import 'package:stitchcraft/core/services/auth_service.dart';
+import 'package:stitchcraft/core/services/database_service.dart';
+import 'package:stitchcraft/core/services/local_db_service.dart';
+import 'package:stitchcraft/core/services/whatsapp_service.dart';
+import 'package:stitchcraft/core/theme/design_tokens.dart';
+import 'package:stitchcraft/core/utils/currency_utils.dart';
+import 'package:stitchcraft/core/utils/date_ist.dart';
+import 'package:stitchcraft/core/widgets/primary_button.dart';
+import 'package:stitchcraft/core/widgets/status_badge.dart';
 
-class _InventoryChargeItem {
-  final String itemName;
-  final double quantity;
-  final String unit;
-  final double rate;
-  final double totalCharge;
-
-  _InventoryChargeItem({
-    required this.itemName,
-    required this.quantity,
-    required this.unit,
-    required this.rate,
-    required this.totalCharge,
-  });
-}
-
+/// Order details screen per docs/StitchCraft mobile app build document.md (Section 5.5):
+/// - Person, family, order number and balance.
+/// - One card per garment: tag, due date, status, price, Maap photo viewer/upload,
+///   notes, and next-step button.
+/// - When ready, offer a WhatsApp message.
+/// - Secondary actions: Record payment and Share invoice (public link via WhatsApp).
+/// - Menu: Alteration, Cancel order, Delete.
+/// - Reads and writes exclusively through local encrypted SQLite.
 class OrderDetailsScreen extends StatefulWidget {
   const OrderDetailsScreen({super.key});
 
@@ -40,2769 +32,1451 @@ class OrderDetailsScreen extends StatefulWidget {
 }
 
 class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
-  final _authService = AuthService();
   final _localDb = LocalDatabaseService();
-  bool _isLoading = false;
+  final _authService = AuthService();
+  final _picker = ImagePicker();
+  final _uuid = const Uuid();
+
+  bool _isLoading = true;
+  bool _isSharingInvoice = false;
+  String? _orderId;
+  String _shopId = '';
+  String _shopName = 'StitchCraft';
   Map<String, dynamic>? _order;
-  final _noteController = TextEditingController();
-  String? _resolvedMaapUrl;
-  String? _resolvedFabricUrl;
-  String? _currentShopId;
-
-  @override
-  void dispose() {
-    _noteController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _resolveUrls() async {
-    if (_order == null) return;
-    final maapPath = _order!['maapImageUrl'] as String?;
-    final fabricPath = _order!['fabricImageUrl'] as String?;
-    final token = await _authService.getToken();
-    if (token == null) return;
-
-    if (maapPath != null && maapPath.isNotEmpty) {
-      try {
-        final encodedPath = Uri.encodeComponent(maapPath);
-        final response = await http.get(
-          Uri.parse(
-            '${AuthService.baseUrl}/upload/view-url/maap-images/$encodedPath',
-          ),
-          headers: {'Authorization': 'Bearer $token'},
-        );
-        if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          setState(() {
-            _resolvedMaapUrl = data['signedUrl'] as String?;
-          });
-        }
-      } catch (e) {
-        developer.log("Error loading maap view url: $e");
-      }
-    }
-
-    if (fabricPath != null && fabricPath.isNotEmpty) {
-      try {
-        final encodedPath = Uri.encodeComponent(fabricPath);
-        final response = await http.get(
-          Uri.parse(
-            '${AuthService.baseUrl}/upload/view-url/maap-images/$encodedPath',
-          ),
-          headers: {'Authorization': 'Bearer $token'},
-        );
-        if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          setState(() {
-            _resolvedFabricUrl = data['signedUrl'] as String?;
-          });
-        }
-      } catch (e) {
-        developer.log("Error loading fabric view url: $e");
-      }
-    }
-  }
-
-  // Status options matching backend Order stages
-  final List<String> _statuses = [
-    'Incoming',
-    'Measuring',
-    'Cutting',
-    'Stitching',
-    'Checking',
-    'Ready',
-    'Delivered',
-    'Cancelled',
-  ];
+  List<Map<String, dynamic>> _garments = [];
+  Map<String, List<Map<String, dynamic>>> _photosByGarment = {};
+  List<Map<String, dynamic>> _payments = [];
+  int _balancePaise = 0;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_order == null) {
-      final orderId = ModalRoute.of(context)!.settings.arguments as String;
-      _loadOrderDetails(orderId);
+    if (_orderId == null) {
+      final arg = ModalRoute.of(context)?.settings.arguments;
+      if (arg is String && arg.isNotEmpty) {
+        _orderId = arg;
+        _loadOrder();
+      } else if (arg is Map && arg['id'] != null) {
+        _orderId = arg['id'].toString();
+        _loadOrder();
+      }
     }
   }
 
-  Future<void> _loadOrderDetails(String orderId) async {
+  Future<void> _loadOrder() async {
+    if (_orderId == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = prefs.getString('shopId') ?? '';
+    final shopName = prefs.getString('shopName') ?? 'StitchCraft';
+
+    Map<String, dynamic>? order;
+    final garments = <Map<String, dynamic>>[];
+    final photosByGarment = <String, List<Map<String, dynamic>>>{};
+    final payments = <Map<String, dynamic>>[];
+    int paidPaise = 0;
+
     try {
-      final prefs = await SharedPreferences.getInstance();
-      _currentShopId = prefs.getString('shopId');
+      final db = await _localDb.database;
+      if (db != null) {
+        final orderRows = await db.rawQuery('''
+          SELECT
+            o.*,
+            c.name AS customer_name,
+            COALESCE(c.phone, h.phone, '') AS phone,
+            COALESCE(h.family_name, c.name) AS family_name
+          FROM orders o
+          LEFT JOIN customers c ON c.id = o.customer_id
+          LEFT JOIN households h ON h.id = c.household_id
+          WHERE o.id = ? AND o.deleted_at IS NULL
+          LIMIT 1
+        ''', [_orderId]);
+
+        if (orderRows.isNotEmpty) {
+          order = orderRows.first;
+          garments.addAll(
+            await db.query(
+              'garments',
+              where: 'order_id = ? AND deleted_at IS NULL',
+              whereArgs: [_orderId],
+              orderBy: 'tag_no ASC',
+            ),
+          );
+
+          // Load Maap/sample photos for each garment
+          for (final g in garments) {
+            final gId = (g['id'] ?? '').toString();
+            if (gId.isEmpty) continue;
+            final photoRows = await db.query(
+              'garment_photos',
+              where: 'garment_id = ? AND deleted_at IS NULL',
+              whereArgs: [gId],
+              orderBy: 'created_at DESC',
+            );
+            if (photoRows.isNotEmpty) {
+              photosByGarment[gId] = photoRows;
+            }
+          }
+
+          payments.addAll(
+            await db.query(
+              'payments',
+              where: 'order_id = ?',
+              whereArgs: [_orderId],
+              orderBy: 'paid_at DESC',
+            ),
+          );
+          for (final p in payments) {
+            final amt = (p['amount_paise'] as num?)?.toInt() ?? 0;
+            final isRefund =
+                (p['kind'] ?? '').toString().toLowerCase() == 'refund';
+            paidPaise += isRefund ? -amt : amt;
+          }
+        }
+      }
     } catch (_) {}
 
-    // 1. Try loading from local database first for instant load
-    try {
-      final localOrder = await _localDb.getRecordById('orders', orderId);
-      if (localOrder != null) {
-        final liningItems = await _localDb.getLiningItemsByOrder(orderId);
-        if (mounted) {
-          setState(() {
-            _order = _mapSqliteOrderToBackend(
-              localOrder,
-              liningItems: liningItems,
-            );
-          });
-        }
-      }
-    } catch (e) {
-      developer.log("Error loading local order details: $e");
-    }
-
-    setState(() => _isLoading = _order == null);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.get(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-
-      if (response.statusCode == 200) {
-        setState(() {
-          _order = json.decode(response.body);
-        });
-        await _resolveUrls();
-      } else {
-        if (_order == null) {
-          throw Exception(
-            'Failed to load order details (Status: ${response.statusCode}, Body: ${response.body})',
-          );
-        }
-      }
-    } catch (e) {
-      developer.log("Error loading order details from server: $e");
-      if (_order == null && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error loading details: $e'),
-            backgroundColor: AppTheme.alertRed,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  Future<void> _updateStatus(String newStatus) async {
-    if (_order == null) return;
-    final orderId = _order!['_id'] ?? _order!['id'];
-
-    String? creditReason;
-    if (newStatus == 'Delivered') {
-      final balance = _balanceAmount;
-
-      if (balance > 0.01) {
-        final reasonController = TextEditingController(
-          text: 'Customer promised to settle by next visit',
-        );
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Deliver with Unpaid Balance?'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'This order has an outstanding balance of ${CurrencyUtils.formatINR(balance)}.\n\nTo confirm delivery on credit (Udhar), please provide an audit reason:',
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: reasonController,
-                  decoration: const InputDecoration(
-                    labelText: 'Credit Approval Reason',
-                    hintText:
-                        'e.g. Regular customer, promised payment tomorrow',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 2,
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.warmAmber,
-                  foregroundColor: Colors.white,
-                ),
-                onPressed: () {
-                  if (reasonController.text.trim().isEmpty) {
-                    return;
-                  }
-                  creditReason = reasonController.text.trim();
-                  Navigator.pop(ctx, true);
-                },
-                child: const Text('Confirm Delivery on Credit'),
-              ),
-            ],
-          ),
-        );
-        if (confirmed != true ||
-            creditReason == null ||
-            creditReason!.isEmpty) {
-          if (mounted &&
-              confirmed == true &&
-              (creditReason == null || creditReason!.isEmpty)) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'A reason is required to approve delivery on credit (Udhar).',
-                ),
-                backgroundColor: AppTheme.warmAmber,
-              ),
-            );
-          }
-          return;
-        }
-      }
-    }
+    final totalPaise = (order?['total_paise'] as num?)?.toInt() ?? 0;
+    final balancePaise = (totalPaise - paidPaise).clamp(0, totalPaise);
 
     if (!mounted) return;
-    setState(() => _isLoading = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final token = await _authService.getToken();
-      final Map<String, dynamic> updatePayload = {'status': newStatus};
-      if (newStatus == 'Delivered' && creditReason != null) {
-        updatePayload['allowCredit'] = true;
-        updatePayload['creditReason'] = creditReason;
-      }
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: json.encode(updatePayload),
-      );
+    setState(() {
+      _shopId = shopId;
+      _shopName = shopName;
+      _order = order;
+      _garments = garments;
+      _photosByGarment = photosByGarment;
+      _payments = payments;
+      _balancePaise = balancePaise;
+      _isLoading = false;
+    });
+  }
 
-      if (response.statusCode == 200) {
-        // Also update local SQLite database status via OrderRepository
-        try {
-          await OrderRepository().updateOrderStatus(
-            orderId,
-            newStatus,
-            allowCredit: creditReason != null,
-            creditReason: creditReason,
-          );
-        } catch (localDbErr) {
-          developer.log('Local status update sync note: $localDbErr');
-        }
-
-        if (newStatus == 'Delivered' || newStatus == 'Cancelled') {
-          NotificationService().cancelOrderDueReminders(orderId.toString());
-        }
-
-        final isJobFromOtherShop = _isPartnerJobFromOtherShop;
-        final notificationMsg =
-            (isJobFromOtherShop &&
-                (newStatus == 'Ready' || newStatus == 'Delivered'))
-            ? 'Status updated to $newStatus! Main tailor notified via push notification.'
-            : 'Status updated to $newStatus';
-
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(notificationMsg),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadOrderDetails(orderId);
-      } else {
-        throw Exception(
-          json.decode(response.body)['message'] ?? 'Failed to update status',
-        );
-      }
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+  String _nextStepStatus(String status) {
+    switch (status.toLowerCase()) {
+      case 'pending':
+        return 'stitching';
+      case 'stitching':
+        return 'ready';
+      case 'ready':
+        return 'delivered';
+      default:
+        return status;
     }
   }
 
-  Future<void> _addNote() async {
-    final noteText = _noteController.text.trim();
-    if (noteText.isEmpty || _order == null) return;
-    final orderId = _order!['_id'] ?? _order!['id'];
-
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.post(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId/notes'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: json.encode({'text': noteText}),
-      );
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        _noteController.clear();
-        _loadOrderDetails(orderId);
-      } else {
-        throw Exception(
-          json.decode(response.body)['message'] ?? 'Failed to add note',
-        );
-      }
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error adding note: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+  String _nextStepLabel(String status) {
+    switch (status.toLowerCase()) {
+      case 'pending':
+        return 'Start stitching';
+      case 'stitching':
+        return 'Mark ready';
+      case 'ready':
+        return 'Mark delivered';
+      default:
+        return 'Delivered';
     }
   }
 
-  Future<void> _recordPayment() async {
-    if (_order == null) return;
-    final orderId = (_order!['_id'] ?? _order!['id'] ?? '').toString();
-    final customerName =
-        _order!['customer_name'] ?? _order!['customer']?['name'] ?? 'Customer';
-    final balance = _balanceAmount;
+  Future<void> _advanceGarment(Map<String, dynamic> garment) async {
+    final id = (garment['id'] ?? '').toString();
+    final current = (garment['status'] ?? 'pending').toString();
+    final next = _nextStepStatus(current);
+    if (id.isEmpty || next == current) return;
 
-    final result = await showModalBottomSheet<PaymentResult>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => RecordPaymentSheet(
-        customerName: customerName.toString(),
-        balance: balance,
-      ),
-    );
-
-    if (result == null || result.amount <= 0) return;
-
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final token = await _authService.getToken();
-      final normalizedMethod =
-          result.method.toLowerCase() == 'online' ||
-              result.method.toLowerCase() == 'upi'
-          ? 'UPI'
-          : (result.method.toLowerCase() == 'cash' ? 'Cash' : result.method);
-
-      if (token != null) {
-        try {
-          final res = await http
-              .post(
-                Uri.parse('${AuthService.baseUrl}/orders/$orderId/payments'),
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': 'Bearer $token',
-                },
-                body: json.encode({
-                  'amount': result.amount,
-                  'paymentType': normalizedMethod,
-                }),
-              )
-              .timeout(const Duration(seconds: 10));
-
-          if (res.statusCode != 200 && res.statusCode != 201) {
-            final errBody = json.decode(res.body);
-            developer.log(
-              'Remote payment recording note: ${errBody['message']}',
-            );
-          }
-        } catch (netErr) {
-          developer.log('Remote payment network note (will sync): $netErr');
-        }
-      }
-
-      try {
-        await OrderRepository().recordPayment(
-          orderId,
-          result.amount,
-          result.method,
-        );
-      } catch (localErr) {
-        developer.log('Payment recording note: $localErr');
-      }
-
-      if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              'Payment of ${CurrencyUtils.formatINR(result.amount)} recorded!',
-            ),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadOrderDetails(orderId);
-      }
-    } catch (e) {
-      if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text('Error recording payment: $e'),
-            backgroundColor: AppTheme.alertRed,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _editOrder() async {
-    if (_order == null) return;
-
-    final initialPrice = (_order!['price'] as num?)?.toDouble() ?? 0.0;
-    final initialDueDate = _order!['deliveryDate'] != null
-        ? (DateTime.tryParse(_order!['deliveryDate']) ?? DateTime.now())
-        : DateTime.now();
-
-    final result = await showModalBottomSheet<_EditOrderResult>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.darkCard,
-      builder: (context) => _EditOrderBottomSheet(
-        initialPrice: initialPrice,
-        initialDueDate: initialDueDate,
-      ),
-    );
-
-    if (result == null) return;
-
-    final price = result.price;
-    final dueDate = result.dueDate;
-    final orderId = _order!['_id'] ?? _order!['id'];
-
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _isLoading = true);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
+    final db = await _localDb.database;
+    if (db == null) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    await db.transaction((txn) async {
+      await txn.update(
+        'garments',
+        {
+          'status': next,
+          if (next == 'delivered') 'delivered_at': nowMs,
+          'sync_status': 1,
+          'updated_at': nowMs,
         },
-        body: json.encode({
-          'price': price,
-          'deliveryDate': dueDate.toIso8601String(),
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      final mutId = _uuid.v4();
+      await txn.insert('mutation_outbox', {
+        'id': mutId,
+        'shop_id': _shopId,
+        'entity_type': 'garments',
+        'entity_id': id,
+        'operation': 'update',
+        'payload': jsonEncode({
+          'status': next,
+          if (next == 'delivered') 'delivered_at': nowIso,
         }),
-      );
-
-      if (response.statusCode == 200) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Order updated successfully'),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadOrderDetails(orderId);
-      } else {
-        throw Exception(
-          json.decode(response.body)['message'] ?? 'Failed to update order',
-        );
-      }
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error updating order: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
+        'base_version': (garment['version'] as num?)?.toInt() ?? 1,
+        'client_mutation_id': mutId,
+        'status': 'pending',
+        'retry_count': 0,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+    });
+    DatabaseService.orderSignal.add(null);
+    await _loadOrder();
   }
 
-  Future<void> _deleteOrder() async {
-    if (_order == null) return;
-    final orderId = _order!['_id'] ?? _order!['id'];
-
-    final confirm = await showDialog<bool>(
+  Future<void> _addMaapPhoto(Map<String, dynamic> garment) async {
+    final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppTheme.darkCard,
-        title: const Text(
-          'Delete Order',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-        ),
-        content: const Text(
-          'Are you sure you want to delete this order? This action cannot be undone.',
-          style: TextStyle(color: AppTheme.darkGrey),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text(
-              'Delete',
-              style: TextStyle(
-                color: AppTheme.alertRed,
-                fontWeight: FontWeight.bold,
-              ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Take photo'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
             ),
-          ),
-        ],
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from gallery'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
       ),
     );
+    if (source == null) return;
 
-    if (confirm != true) return;
+    final file = await _picker.pickImage(source: source, imageQuality: 75);
+    if (file == null) return;
 
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final nav = Navigator.of(context);
-    setState(() => _isLoading = true);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.delete(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
+    final gId = (garment['id'] ?? '').toString();
+    final db = await _localDb.database;
+    if (db == null || gId.isEmpty) return;
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final photoId = _uuid.v4();
+
+    await db.transaction((txn) async {
+      await txn.insert('garment_photos', {
+        'id': photoId,
+        'shop_id': _shopId,
+        'garment_id': gId,
+        'kind': 'sample',
+        'storage_path': file.path,
+        'local_path': file.path,
+        'version': 1,
+        'seq': 0,
+        'sync_status': 1,
+        'created_at': nowMs,
+        'updated_at': nowMs,
+      });
+      await txn.update(
+        'garments',
+        {'has_sample': 1, 'sync_status': 1, 'updated_at': nowMs},
+        where: 'id = ?',
+        whereArgs: [gId],
       );
+      final mutId = _uuid.v4();
+      await txn.insert('mutation_outbox', {
+        'id': mutId,
+        'shop_id': _shopId,
+        'entity_type': 'garment_photos',
+        'entity_id': photoId,
+        'operation': 'create',
+        'payload': jsonEncode({
+          'id': photoId,
+          'garment_id': gId,
+          'kind': 'sample',
+          'storage_path': file.path,
+        }),
+        'base_version': 1,
+        'client_mutation_id': mutId,
+        'status': 'pending',
+        'retry_count': 0,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+    });
 
-      if (response.statusCode == 200) {
-        await _localDb.deleteOrder(orderId);
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Order deleted successfully'),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        nav.pop(); // Go back to orders list
-      } else {
-        throw Exception(
-          json.decode(response.body)['message'] ?? 'Failed to delete order',
-        );
-      }
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error deleting order: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
+    await _loadOrder();
   }
 
-  Future<void> _sendWhatsAppStatusUpdate() async {
-    if (_order == null) return;
-    final String customerName = _order!['customerName'] ?? 'Customer';
-    final String customerPhone =
-        _order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '';
-    final String orderId = _order!['_id'] ?? _order!['id'] ?? '';
-    final String status = _order!['status'] ?? 'pending';
+  void _openPhotoViewer(String path) {
+    final isRemote = path.startsWith('http://') || path.startsWith('https://');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(AppSpacing.medium),
+        backgroundColor: Colors.black,
+        child: Stack(
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: MediaQuery.of(ctx).size.height * 0.72,
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 4,
+                child: Center(
+                  child: isRemote
+                      ? Image.network(
+                          path,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => const Text(
+                            'Could not load photo',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        )
+                      : Image.file(
+                          File(path),
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) => const Text(
+                            'Photo file not found on this phone',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                icon: const Icon(Icons.close, color: Colors.white, size: 28),
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-    if (customerPhone.isEmpty) {
+  String? _resolvePhotoPath(Map<String, dynamic> photo) {
+    final local = (photo['local_path'] ?? '').toString().trim();
+    if (local.isNotEmpty && File(local).existsSync()) return local;
+    final storage = (photo['storage_path'] ?? '').toString().trim();
+    if (storage.isEmpty) return null;
+    if (storage.startsWith('http://') || storage.startsWith('https://')) {
+      return storage;
+    }
+    if (File(storage).existsSync()) return storage;
+    return null;
+  }
+
+  Future<void> _shareInvoiceOnWhatsApp() async {
+    if (_order == null || _orderId == null) return;
+    if (_garments.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No phone number linked to this customer'),
-          backgroundColor: AppTheme.alertRed,
+          content: Text('Add at least one garment before sharing an invoice'),
+        ),
+      );
+      return;
+    }
+    final phone = (_order!['phone'] ?? '').toString().trim();
+    if (phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No phone number saved for this customer'),
         ),
       );
       return;
     }
 
-    String message =
-        "Hello $customerName, here is an update on your tailoring order #$orderId:\n\n"
-        "Status: *${status.toUpperCase()}*\n\n"
-        "We will notify you of further progress. Thank you!";
-
-    if (status.toLowerCase() == 'trial ready') {
-      message =
-          "Hello $customerName, friendly update: your tailoring order #$orderId is *READY FOR TRIAL*. Please drop by when convenient!\n\n"
-          "Thank you!";
-    } else if (status.toLowerCase() == 'ready' ||
-        status.toLowerCase() == 'ready to deliver') {
-      message =
-          "Hello $customerName, great news! Your tailoring order #$orderId is *READY FOR PICKUP*.\n\n"
-          "Thank you!";
-    }
-
-    final String cleanPhone = customerPhone.replaceAll(RegExp(r'\D'), '');
-    final String targetPhone =
-        cleanPhone.startsWith('91') || cleanPhone.length != 10
-        ? cleanPhone
-        : '91$cleanPhone';
-
-    final String url =
-        "https://wa.me/$targetPhone?text=${Uri.encodeComponent(message)}";
+    setState(() => _isSharingInvoice = true);
     try {
-      final uri = Uri.parse(url);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        throw Exception('Could not launch WhatsApp');
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error launching WhatsApp: $e'),
-            backgroundColor: AppTheme.alertRed,
-          ),
-        );
-      }
-    }
-  }
-
-  void _openInvoiceShare() {
-    if (_order == null) return;
-    final orderId = _order!['_id'] ?? _order!['id'] ?? '';
-    Navigator.pushNamed(context, '/invoice_details', arguments: orderId);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final String title = _order != null ? 'Order details' : 'Loading...';
-
-    return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: Text(title),
-        actions: _order != null
-            ? [
-                if (!_isPartnerJobFromOtherShop) ...[
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, color: Colors.white),
-                    onPressed: _editOrder,
-                    tooltip: 'Edit Order',
-                  ),
-                  IconButton(
-                    icon: const Icon(
-                      Icons.delete_outline,
-                      color: AppTheme.alertRed,
-                    ),
-                    onPressed: _deleteOrder,
-                    tooltip: 'Delete Order',
-                  ),
-                ],
-                PopupMenuButton<String>(
-                  color: AppTheme.darkCard,
-                  onSelected: _updateStatus,
-                  itemBuilder: (context) {
-                    return _statuses.map((status) {
-                      return PopupMenuItem<String>(
-                        value: status,
-                        child: Text(
-                          status,
-                          style: TextStyle(
-                            color: _order!['status'] == status
-                                ? AppTheme.brandPurple
-                                : Colors.white,
-                            fontWeight: _order!['status'] == status
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                        ),
-                      );
-                    }).toList();
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Center(
-                      child: Text(
-                        (_order!['status'] ?? 'Incoming')
-                            .toString()
-                            .toUpperCase(),
-                        style: const TextStyle(
-                          color: AppTheme.brandPurple,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ]
-            : null,
-      ),
-      body: _isLoading && _order == null
-          ? const Center(child: CircularProgressIndicator())
-          : _order == null
-          ? const Center(
-              child: Text(
-                'Failed to load order',
-                style: TextStyle(color: Colors.white),
-              ),
-            )
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Header Client Info NeoCard
-                  NeoCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_isPartnerJobFromOtherShop) ...[
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppTheme.brandPurple.withValues(
-                                alpha: 0.15,
-                              ),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: AppTheme.brandPurple.withValues(
-                                  alpha: 0.3,
-                                ),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.handshake_outlined,
-                                  color: AppTheme.brandPurple,
-                                  size: 16,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'Outsourced Job from: ${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Partner Tailor'}',
-                                    style: const TextStyle(
-                                      color: AppTheme.brandPurple,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _isPartnerJobFromOtherShop
-                                    ? 'Partner Tailor: ${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'Other Tailor'}'
-                                    : (_order!['customerName'] ??
-                                          'Walk-in Customer'),
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _getStatusColor(
-                                  _order!['status'] ?? 'pending',
-                                ).withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                (_order!['status'] ?? 'Incoming').toUpperCase(),
-                                style: TextStyle(
-                                  color: _getStatusColor(
-                                    _order!['status'] ?? 'pending',
-                                  ),
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const Divider(color: Colors.white10, height: 24),
-                        _infoRow(
-                          'Garment Category',
-                          _order!['garmentType'] ?? 'Custom Order',
-                        ),
-                        _infoRow(
-                          'Fabric details',
-                          _order!['fabric'] ?? 'Customer Provided',
-                        ),
-                        if (_order!['needsAster'] == true)
-                          _infoRow(
-                            'Lining / Aster Material',
-                            '${_order!['asterQuantity'] ?? 0}m (${_order!['asterItemName'] ?? 'Aster'})',
-                          ),
-                        _infoRow(
-                          'Due Date',
-                          _order!['deliveryDate'] != null
-                              ? '${DateFormat('dd MMM yyyy').format(DateTime.parse(_order!['deliveryDate']))}${_isPartnerJobFromOtherShop ? ' (Buffer: 1 Day Before Main Order)' : ''}'
-                              : 'N/A',
-                        ),
-                        if (_isOutsourcedToPartner)
-                          _infoRow(
-                            'Outsourced To',
-                            '${_order!['delegatedToShopName'] ?? _order!['delegated_to_shop_name'] ?? 'Partner'} (${(_order!['delegationStatus'] ?? _order!['delegation_status'] ?? 'assigned').toString().toUpperCase()})',
-                          ),
-                        if (_isPartnerJobFromOtherShop)
-                          _infoRow(
-                            'Originating Tailor',
-                            '${_order!['originShopName'] ?? _order!['origin_shop_name'] ?? 'External Shop'}',
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Outsource / Partner Tailor Action & Status Card
-                  if (!_isOrderCompleted ||
-                      _isOutsourcedToPartner ||
-                      _isPartnerJobFromOtherShop) ...[
-                    _buildOutsourcingSection(theme),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Interactive Production Stage Stepper
-                  _buildProductionStepper(theme),
-                  const SizedBox(height: 16),
-
-                  // Quick Action Bar (Call, WhatsApp, Invoice)
-                  _buildQuickActionBar(theme),
-                  const SizedBox(height: 16),
-
-                  // Measurements details if present
-                  if (_order!['measurements'] != null) ...[
-                    Text(
-                      'Measurements Snapshot',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.onSurface,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    NeoCard(
-                      child: Wrap(
-                        spacing: 24,
-                        runSpacing: 12,
-                        children: _buildMeasurementChips(
-                          _order!['measurements'],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Captured Images Section
-                  if ((_resolvedMaapUrl != null &&
-                          _resolvedMaapUrl!.isNotEmpty) ||
-                      (_resolvedFabricUrl != null &&
-                          _resolvedFabricUrl!.isNotEmpty)) ...[
-                    Text(
-                      'Captured Photos',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.onSurface,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    NeoCard(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            if (_resolvedMaapUrl != null &&
-                                _resolvedMaapUrl!.isNotEmpty) ...[
-                              _buildPhotoCard(
-                                'Sample (Namuna)',
-                                _resolvedMaapUrl!,
-                              ),
-                              const SizedBox(width: 16),
-                            ],
-                            if (_resolvedFabricUrl != null &&
-                                _resolvedFabricUrl!.isNotEmpty)
-                              _buildPhotoCard(
-                                'Fabric Specimen',
-                                _resolvedFabricUrl!,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Invoices & Payments summary
-                  if (_isPartnerJobFromOtherShop) ...[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Outsourcing Financial Terms',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: theme.colorScheme.onSurface,
-                            fontSize: 16,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.trustGreen.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: const Text(
-                            'Agreed B2B Rate',
-                            style: TextStyle(
-                              color: AppTheme.trustGreen,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    NeoCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _infoRow(
-                            'Agreed Stitching Charge',
-                            CurrencyUtils.formatINR(
-                              (_order!['delegatedCost'] ??
-                                      _order!['delegated_cost'] ??
-                                      _order!['price'] ??
-                                      0.0 as num)
-                                  .toDouble(),
-                            ),
-                          ),
-                          const Divider(color: Colors.white10, height: 20),
-                          _infoRow(
-                            'Payable by Main Tailor',
-                            (_order!['originShopName'] ??
-                                    _order!['origin_shop_name'] ??
-                                    'Originating Tailor')
-                                .toString(),
-                          ),
-                          _infoRow(
-                            'B2B Payment Settlement',
-                            'Direct Settlement with Origin Tailor',
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                  ] else ...[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Financial Summary',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: theme.colorScheme.onSurface,
-                            fontSize: 16,
-                          ),
-                        ),
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            foregroundColor: AppTheme.brandPurple,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                          ),
-                          onPressed: _openInvoiceShare,
-                          icon: const Icon(Icons.receipt_long, size: 16),
-                          label: const Text(
-                            'View Invoice',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    NeoCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // 1. Stitching Service Charge
-                          _infoRow(
-                            'Stitching Charge',
-                            CurrencyUtils.formatINR(_stitchingBasePrice),
-                          ),
-
-                          // 2. Inventory Material Additions (if any, matching invoice)
-                          if (_inventoryCharges.isNotEmpty) ...[
-                            const Divider(color: Colors.white10, height: 20),
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.inventory_2_outlined,
-                                  size: 15,
-                                  color: theme.colorScheme.primary,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'INVENTORY CHARGES INCLUDED:',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: theme.colorScheme.primary,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            ..._inventoryCharges.map(
-                              (inv) => Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.brandPurple.withValues(
-                                    alpha: 0.08,
-                                  ),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: AppTheme.brandPurple.withValues(
-                                      alpha: 0.2,
-                                    ),
-                                  ),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  inv.itemName,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w600,
-                                                    fontSize: 13,
-                                                  ),
-                                                ),
-                                              ),
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 6,
-                                                      vertical: 2,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: AppTheme.trustGreen
-                                                      .withValues(alpha: 0.15),
-                                                  borderRadius:
-                                                      BorderRadius.circular(4),
-                                                ),
-                                                child: const Text(
-                                                  'From Stock',
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.bold,
-                                                    color: AppTheme.trustGreen,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            '${inv.quantity} ${inv.unit} @ ${CurrencyUtils.formatINR(inv.rate, showDecimals: false)}/${inv.unit}',
-                                            style: const TextStyle(
-                                              color: AppTheme.darkGrey,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '+${CurrencyUtils.formatINR(inv.totalCharge)}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.trustGreen,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if (_totalInventoryCharges > 0)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: 4,
-                                  bottom: 2,
-                                ),
-                                child: _infoRow(
-                                  'Total Inventory Added',
-                                  '+${CurrencyUtils.formatINR(_totalInventoryCharges)}',
-                                ),
-                              ),
-                          ],
-
-                          const Divider(color: Colors.white10, height: 20),
-
-                          // 3. Total Bill Amount (Invoice Total)
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Total Amount (Invoice)',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: theme.colorScheme.onSurface,
-                                  fontSize: 15,
-                                ),
-                              ),
-                              Text(
-                                CurrencyUtils.formatINR(_effectiveBillTotal),
-                                style: TextStyle(
-                                  color: theme.colorScheme.onSurface,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 17,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-
-                          // 4. Paid Amount
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                'Total Paid',
-                                style: TextStyle(color: AppTheme.darkGrey),
-                              ),
-                              Text(
-                                CurrencyUtils.formatINR(_paidAmount),
-                                style: const TextStyle(
-                                  color: AppTheme.trustGreen,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 15,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-
-                          // 5. Balance Due
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                _balanceAmount <= 0.01
-                                    ? 'Balance (Fully Paid)'
-                                    : 'Balance Due',
-                                style: TextStyle(
-                                  color: theme.colorScheme.onSurface,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Text(
-                                CurrencyUtils.formatINR(_balanceAmount),
-                                style: TextStyle(
-                                  color: _balanceAmount <= 0.01
-                                      ? AppTheme.trustGreen
-                                      : AppTheme.alertRed,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 17,
-                                ),
-                              ),
-                            ],
-                          ),
-
-                          // 6. Record Payment Action
-                          if (_balanceAmount > 0.01) ...[
-                            const Divider(color: Colors.white10, height: 24),
-                            Center(
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.brandPurple,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 20,
-                                    vertical: 10,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                ),
-                                onPressed: _recordPayment,
-                                icon: const Icon(
-                                  Icons.payment,
-                                  color: Colors.white,
-                                  size: 18,
-                                ),
-                                label: const Text(
-                                  'Record Payment',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Notes Timeline Mapped from Backend
-                  Text(
-                    'Order Notes Timeline',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: theme.colorScheme.onSurface,
-                      fontSize: 16,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  NeoCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_order!['notes'] == null ||
-                            (_order!['notes'] as List).isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: Text(
-                              'No notes or timeline events recorded.',
-                              style: TextStyle(color: AppTheme.darkGrey),
-                            ),
-                          )
-                        else
-                          ListView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: (_order!['notes'] as List).length,
-                            itemBuilder: (context, index) {
-                              final note = _order!['notes'][index];
-                              final dateStr = note['date'] != null
-                                  ? DateFormat(
-                                      'dd MMM, hh:mm a',
-                                    ).format(DateTime.parse(note['date']))
-                                  : '';
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 8.0,
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Icon(
-                                      Icons.circle,
-                                      size: 10,
-                                      color: AppTheme.brandPurple,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            note['text'] ?? '',
-                                            style: TextStyle(
-                                              color:
-                                                  theme.colorScheme.onSurface,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            dateStr,
-                                            style: const TextStyle(
-                                              color: AppTheme.darkGrey,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        const Divider(color: Colors.white10, height: 24),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _noteController,
-                                style: TextStyle(
-                                  color: theme.colorScheme.onSurface,
-                                ),
-                                decoration: const InputDecoration(
-                                  hintText:
-                                      'Add instruction or timeline note...',
-                                  hintStyle: TextStyle(
-                                    color: AppTheme.darkGrey,
-                                  ),
-                                  border: InputBorder.none,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(
-                                Icons.send,
-                                color: AppTheme.brandPurple,
-                              ),
-                              onPressed: _addNote,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                ],
-              ),
-            ),
-      bottomNavigationBar: _order == null
-          ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: _buildPrimaryNextStageButton(theme),
-              ),
-            ),
-    );
-  }
-
-  Widget _buildPrimaryNextStageButton(ThemeData theme) {
-    final currentStatus = (_order!['status'] ?? 'Incoming').toString();
-    final stages = [
-      'Incoming',
-      'Measuring',
-      'Cutting',
-      'Stitching',
-      'Checking',
-      'Ready',
-      'Delivered',
-    ];
-    final currentIndex = stages.indexWhere(
-      (s) => s.toLowerCase() == currentStatus.toLowerCase(),
-    );
-    final nextStage = (currentIndex >= 0 && currentIndex < stages.length - 1)
-        ? stages[currentIndex + 1]
-        : null;
-
-    if (nextStage == null) {
-      return Container(
-        height: 52,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: AppTheme.trustGreen.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppTheme.trustGreen.withValues(alpha: 0.3)),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              Icons.check_circle,
-              color: AppTheme.trustGreen,
-              size: 22,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              currentStatus.toLowerCase() == 'delivered'
-                  ? 'Order Delivered & Complete'
-                  : 'Order $currentStatus',
-              style: const TextStyle(
-                color: AppTheme.trustGreen,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final isReadyNext = nextStage == 'Ready';
-    final isDeliveredNext = nextStage == 'Delivered';
-
-    return PrimaryNextAction(
-      label: isDeliveredNext
-          ? 'Mark Delivered'
-          : isReadyNext
-          ? 'Mark Ready for Pickup'
-          : 'Move to $nextStage',
-      icon: isDeliveredNext
-          ? Icons.task_alt
-          : isReadyNext
-          ? Icons.check_circle_outline
-          : Icons.arrow_forward_rounded,
-      backgroundColor: isDeliveredNext
-          ? AppTheme.trustGreen
-          : AppTheme.brandPurple,
-      isLoading: _isLoading,
-      onPressed: () => _updateStatus(nextStage),
-    );
-  }
-
-  Widget _buildProductionStepper(ThemeData theme) {
-    final currentStatus = (_order!['status'] ?? 'Incoming').toString();
-    final stages = [
-      'Incoming',
-      'Measuring',
-      'Cutting',
-      'Stitching',
-      'Checking',
-      'Ready',
-      'Delivered',
-    ];
-    final currentIndex = stages.indexWhere(
-      (s) => s.toLowerCase() == currentStatus.toLowerCase(),
-    );
-
-    return NeoCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Production Progress',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                'Tap stage to update',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: AppTheme.darkGrey,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: stages.asMap().entries.map((entry) {
-                final index = entry.key;
-                final stage = entry.value;
-                final isCurrent =
-                    currentIndex == index || (currentIndex == -1 && index == 0);
-                final isPassed = currentIndex >= 0 && index < currentIndex;
-
-                return GestureDetector(
-                  onTap: () async {
-                    final confirm = await showDialog<bool>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        backgroundColor: theme.cardTheme.color,
-                        title: Text(
-                          'Advance to $stage?',
-                          style: TextStyle(color: theme.colorScheme.onSurface),
-                        ),
-                        content: Text('Update order status to $stage?'),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx, false),
-                            child: const Text('Cancel'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(ctx, true),
-                            child: const Text('Update'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (confirm == true) {
-                      _updateStatus(stage);
-                    }
-                  },
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isCurrent
-                              ? AppTheme.brandPurple
-                              : isPassed
-                              ? AppTheme.trustGreen.withValues(alpha: 0.15)
-                              : theme.cardColor,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isCurrent
-                                ? AppTheme.brandPurple
-                                : isPassed
-                                ? AppTheme.trustGreen
-                                : AppTheme.darkGrey.withValues(alpha: 0.3),
-                            width: isCurrent ? 2 : 1,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (isPassed)
-                              const Icon(
-                                Icons.check,
-                                size: 14,
-                                color: AppTheme.trustGreen,
-                              )
-                            else if (isCurrent)
-                              const Icon(
-                                Icons.radio_button_checked,
-                                size: 12,
-                                color: Colors.white,
-                              ),
-                            if (isPassed || isCurrent) const SizedBox(width: 4),
-                            Text(
-                              stage,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: isCurrent
-                                    ? FontWeight.bold
-                                    : FontWeight.w500,
-                                color: isCurrent
-                                    ? Colors.white
-                                    : isPassed
-                                    ? AppTheme.trustGreen
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (index < stages.length - 1)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: Icon(
-                            Icons.chevron_right,
-                            size: 14,
-                            color: isPassed
-                                ? AppTheme.trustGreen
-                                : AppTheme.darkGrey.withValues(alpha: 0.4),
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  bool get _isOrderCompleted {
-    final status = (_order?['status'] ?? '').toString().toLowerCase();
-    return status == 'completed' ||
-        status == 'delivered' ||
-        status == 'ready' ||
-        status == 'cancelled';
-  }
-
-  bool get _isOutsourcedToPartner {
-    final name =
-        _order?['delegatedToShopName'] ?? _order?['delegated_to_shop_name'];
-    final status = _order?['delegationStatus'] ?? _order?['delegation_status'];
-    return name != null &&
-        name.toString().trim().isNotEmpty &&
-        status != 'revoked';
-  }
-
-  bool get _isPartnerJobFromOtherShop {
-    if (_order?['isPartnerJob'] == true ||
-        _order?['isOutsourcedToMe'] == true) {
-      return true;
-    }
-    final origin = _order?['originShopName'] ?? _order?['origin_shop_name'];
-    final delegatedTo =
-        _order?['delegatedToShopId'] ?? _order?['delegated_to_shop_id'];
-    if (origin != null && origin.toString().trim().isNotEmpty) {
-      if (_currentShopId != null &&
-          delegatedTo != null &&
-          delegatedTo.toString() == _currentShopId) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  List<_InventoryChargeItem> _getInventoryCharges(Map<String, dynamic> order) {
-    final List<_InventoryChargeItem> items = [];
-
-    final bool needsAster =
-        order['needsAster'] == true || order['astar_required'] == 1;
-    final double asterQty = (order['asterQuantity'] as num?)?.toDouble() ?? 0.0;
-    final double asterPrice =
-        (order['asterSellingPrice'] as num?)?.toDouble() ?? 0.0;
-    final double astarCost =
-        (order['astar_cost'] as num?)?.toDouble() ??
-        (order['material_cost'] as num?)?.toDouble() ??
-        0.0;
-
-    String itemName = 'Lining / Aster Material';
-    if (order['asterInventoryItem'] is Map) {
-      itemName =
-          order['asterInventoryItem']['itemName'] ??
-          order['asterInventoryItem']['name'] ??
-          itemName;
-    } else if (order['asterItemName'] is String &&
-        (order['asterItemName'] as String).isNotEmpty) {
-      itemName = order['asterItemName'] as String;
-    } else if (order['astar_source'] is String &&
-        (order['astar_source'] as String).isNotEmpty &&
-        order['astar_source'] != 'Customer') {
-      itemName = order['astar_source'] as String;
-    }
-
-    String unit = 'm';
-    if (order['asterInventoryItem'] is Map &&
-        order['asterInventoryItem']['unit'] != null) {
-      unit = order['asterInventoryItem']['unit'].toString();
-    }
-
-    if (needsAster) {
-      final double total = asterQty > 0 && asterPrice > 0
-          ? (asterQty * asterPrice)
-          : (astarCost > 0 ? astarCost : 0.0);
-
-      if (total > 0 || asterQty > 0) {
-        items.add(
-          _InventoryChargeItem(
-            itemName: itemName,
-            quantity: asterQty > 0 ? asterQty : 1.0,
-            unit: unit,
-            rate: asterPrice > 0 ? asterPrice : (total > 0 ? total : 0.0),
-            totalCharge: total,
-          ),
-        );
-      }
-    }
-
-    // Check sub-items in multi-item orders
-    if (order['items'] is List) {
-      for (final it in (order['items'] as List)) {
-        if (it is Map &&
-            (it['needsAster'] == true || it['astar_required'] == 1)) {
-          final q = (it['asterQuantity'] as num?)?.toDouble() ?? 0.0;
-          final p = (it['asterSellingPrice'] as num?)?.toDouble() ?? 0.0;
-          final name =
-              (it['asterItemName'] ??
-                      it['liningName'] ??
-                      'Lining (${it['name'] ?? it['apparelType'] ?? 'Item'})')
-                  .toString();
-          if (q > 0 || p > 0) {
-            items.add(
-              _InventoryChargeItem(
-                itemName: name,
-                quantity: q > 0 ? q : 1.0,
-                unit: 'm',
-                rate: p,
-                totalCharge: q * p,
-              ),
-            );
-          }
-        }
-      }
-    }
-
-    return items;
-  }
-
-  List<_InventoryChargeItem> get _inventoryCharges =>
-      _order != null ? _getInventoryCharges(_order!) : const [];
-
-  double get _totalInventoryCharges =>
-      _inventoryCharges.fold(0.0, (sum, i) => sum + i.totalCharge);
-
-  double get _rawOrderPrice {
-    if (_order == null) return 0.0;
-    return (_order!['price'] as num?)?.toDouble() ??
-        (_order!['total_amount'] as num?)?.toDouble() ??
-        0.0;
-  }
-
-  double get _stitchingBasePrice {
-    if (_order == null) return 0.0;
-    final raw = _rawOrderPrice;
-    final totalInv = _totalInventoryCharges;
-    final bool hasExplicitAster =
-        _order!['needsAster'] == true &&
-        _order!['asterQuantity'] != null &&
-        _order!['asterSellingPrice'] != null;
-
-    if (hasExplicitAster) {
-      return raw;
-    }
-    return (raw > totalInv && totalInv > 0) ? raw - totalInv : raw;
-  }
-
-  double get _effectiveBillTotal {
-    if (_order == null) return 0.0;
-    if (_order!['payment'] is Map &&
-        _order!['payment']['totalAmount'] != null) {
-      final t = (_order!['payment']['totalAmount'] as num).toDouble();
-      if (t > 0) return t;
-    }
-    return _stitchingBasePrice + _totalInventoryCharges;
-  }
-
-  double get _paidAmount {
-    if (_order == null) return 0.0;
-    return (_order!['payment']?['paidAmount'] as num?)?.toDouble() ??
-        (_order!['advance_amount'] as num?)?.toDouble() ??
-        (_order!['advancePaid'] as num?)?.toDouble() ??
-        0.0;
-  }
-
-  double get _balanceAmount {
-    return (_effectiveBillTotal - _paidAmount).clamp(0.0, double.infinity);
-  }
-
-  void _openOutsourceSheet() {
-    if (_order == null || _isOrderCompleted) return;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => OutsourceOrderSheet(
-        order: _order!,
-        onUpdated: (updatedOrder) {
-          setState(() {
-            _order = {..._order!, ...updatedOrder};
-          });
-          final id = _order!['_id'] ?? _order!['id'];
-          if (id != null) {
-            _loadOrderDetails(id.toString());
-          }
-        },
-      ),
-    );
-  }
-
-  Widget _buildOutsourcingSection(ThemeData theme) {
-    if (_isPartnerJobFromOtherShop) {
-      final originShop =
-          _order!['originShopName'] ??
-          _order!['origin_shop_name'] ??
-          'Another Tailor';
-      final originPhone =
-          _order!['originPhone'] ?? _order!['origin_phone'] ?? '';
-      final notes =
-          _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
-
-      return NeoCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.brandPurple.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.storefront_outlined,
-                    color: AppTheme.brandPurple,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Job from Another Shop',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      Text(
-                        originShop.toString(),
-                        style: const TextStyle(
-                          color: AppTheme.brandPurple,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (originPhone.toString().isNotEmpty)
-                  IconButton(
-                    icon: const Icon(
-                      Icons.phone,
-                      color: AppTheme.trustGreen,
-                      size: 20,
-                    ),
-                    tooltip: 'Call Originating Tailor',
-                    onPressed: () async {
-                      final uri = Uri.parse('tel:$originPhone');
-                      if (await canLaunchUrl(uri)) await launchUrl(uri);
-                    },
-                  ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-            if (notes.toString().isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Instructions: $notes',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.darkGrey,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(
-                  Icons.info_outline,
-                  size: 14,
-                  color: AppTheme.trustGreen,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Marking this order Ready will automatically notify $originShop via push notification.',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.trustGreen,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    if (_isOutsourcedToPartner) {
-      final partnerName =
-          _order!['delegatedToShopName'] ??
-          _order!['delegated_to_shop_name'] ??
-          'Partner Tailor';
-      final partnerPhone =
-          _order!['delegatedToPhone'] ?? _order!['delegated_to_phone'] ?? '';
-      final delStatus =
-          (_order!['delegationStatus'] ??
-                  _order!['delegation_status'] ??
-                  'assigned')
-              .toString()
-              .toUpperCase();
-      final notes =
-          _order!['delegatedNotes'] ?? _order!['delegated_notes'] ?? '';
-
-      return NeoCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.brandPurple.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.handshake_outlined,
-                    color: AppTheme.brandPurple,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Outsourced to Partner Tailor',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                        ),
-                      ),
-                      Text(
-                        partnerName.toString(),
-                        style: const TextStyle(
-                          color: AppTheme.brandPurple,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color:
-                        (delStatus == 'COMPLETED'
-                                ? AppTheme.trustGreen
-                                : AppTheme.brandPurple)
-                            .withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    delStatus,
-                    style: TextStyle(
-                      color: delStatus == 'COMPLETED'
-                          ? AppTheme.trustGreen
-                          : AppTheme.brandPurple,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-            if (notes.toString().isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Instructions: $notes',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppTheme.darkGrey,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                if (partnerPhone.toString().isNotEmpty)
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      icon: const Icon(Icons.phone, size: 16),
-                      label: const Text(
-                        'Call Partner',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      onPressed: () async {
-                        final uri = Uri.parse('tel:$partnerPhone');
-                        if (await canLaunchUrl(uri)) await launchUrl(uri);
-                      },
-                    ),
-                  ),
-                if (partnerPhone.toString().isNotEmpty && !_isOrderCompleted)
-                  const SizedBox(width: 10),
-                if (!_isOrderCompleted)
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.brandPurple,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      icon: const Icon(Icons.settings, size: 16),
-                      label: const Text(
-                        'Manage / Recall',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      onPressed: _openOutsourceSheet,
-                    ),
-                  ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    // Default: Not outsourced yet. If order is completed/delivered/ready/cancelled, do not show option to outsource
-    if (_isOrderCompleted) {
-      return const SizedBox.shrink();
-    }
-
-    return NeoCard(
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppTheme.brandPurple.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              Icons.handshake_outlined,
-              color: AppTheme.brandPurple,
-              size: 24,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Outsource Order',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                Text(
-                  'Assign this order as a job to another tailor',
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                    fontSize: 11,
-                  ),
-                ),
-                if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                        null &&
-                    ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                            as num) >
-                        0) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                    style: const TextStyle(
-                      color: AppTheme.trustGreen,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.brandPurple,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: _openOutsourceSheet,
-            child: const Text(
-              'Outsource',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildQuickActionBar(ThemeData theme) {
-    if (_isPartnerJobFromOtherShop) {
-      final originPhone =
-          (_order!['originPhone'] ?? _order!['origin_phone'] ?? '').toString();
-      final originShop =
-          (_order!['originShopName'] ??
-                  _order!['origin_shop_name'] ??
-                  'Partner Tailor')
-              .toString();
-
-      return NeoCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.handshake_outlined,
-                  color: AppTheme.brandPurple,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Partner Tailor Actions',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            if ((_order!['delegatedCost'] ?? _order!['delegated_cost']) !=
-                    null &&
-                ((_order!['delegatedCost'] ?? _order!['delegated_cost'])
-                        as num) >
-                    0) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Agreed Outsourced Rate: ₹${_order!['delegatedCost'] ?? _order!['delegated_cost']}',
-                style: const TextStyle(
-                  color: AppTheme.trustGreen,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Text(
-              'This order was outsourced from $originShop. Customer contact details and customer quick actions are restricted to protect merchant privacy.',
-              style: const TextStyle(color: AppTheme.darkGrey, fontSize: 12),
-            ),
-            if (originPhone.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.brandPurple,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: () async {
-                    final uri = Uri.parse('tel:$originPhone');
-                    if (await canLaunchUrl(uri)) await launchUrl(uri);
-                  },
-                  icon: const Icon(Icons.phone, size: 18, color: Colors.white),
-                  label: Text(
-                    'Call Origin Tailor ($originShop)',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
-    }
-
-    final customerPhone =
-        (_order!['customerPhone'] ?? _order!['customer']?['phone'] ?? '')
-            .toString();
-    final hasPhone = customerPhone.isNotEmpty;
-
-    return NeoCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Quick Actions',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              if (hasPhone) ...[
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor:
-                          theme.colorScheme.surfaceContainerHighest,
-                      foregroundColor: theme.colorScheme.onSurface,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 12,
-                        horizontal: 4,
-                      ),
-                    ),
-                    onPressed: () async {
-                      final uri = Uri.parse('tel:$customerPhone');
-                      if (await canLaunchUrl(uri)) await launchUrl(uri);
-                    },
-                    icon: const Icon(
-                      Icons.phone,
-                      size: 16,
-                      color: AppTheme.brandPurple,
-                    ),
-                    label: const Text(
-                      'Call',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF25D366),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 12,
-                      horizontal: 4,
-                    ),
-                  ),
-                  onPressed: _sendWhatsAppStatusUpdate,
-                  icon: const Icon(Icons.chat, size: 16, color: Colors.white),
-                  label: const Text(
-                    'WhatsApp',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 11.5,
-                      letterSpacing: -0.2,
-                    ),
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.brandPurple,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 12,
-                      horizontal: 4,
-                    ),
-                  ),
-                  onPressed: _openInvoiceShare,
-                  icon: const Icon(
-                    Icons.receipt_long,
-                    size: 16,
-                    color: Colors.white,
-                  ),
-                  label: const Text(
-                    'Invoice',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _infoRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: const TextStyle(color: AppTheme.darkGrey)),
-          Text(
-            value,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurface,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _buildMeasurementChips(Map<String, dynamic> measurements) {
-    final chips = <Widget>[];
-
-    void processMap(Map<dynamic, dynamic> map, {String prefix = ''}) {
-      map.forEach((key, val) {
-        if (val is Map) {
-          processMap(val, prefix: '${key.toString().toUpperCase()} ');
-        } else if (val != null && val is num && val > 0) {
-          chips.add(
-            Chip(
-              backgroundColor: AppTheme.lightGrey,
-              label: Text(
-                '$prefix${key.toString().toUpperCase()}: $val"',
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-              ),
+      final token = await _authService.getToken();
+      if (token == null || token.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Sign in and go online to create an invoice link'),
             ),
           );
         }
-      });
-    }
+        return;
+      }
 
-    processMap(measurements);
+      final resp = await http
+          .post(
+            Uri.parse('${AuthService.baseUrl}/orders/$_orderId/share-link'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
 
-    if (chips.isEmpty) {
-      chips.add(
-        const Text(
-          'No measurement values saved',
-          style: TextStyle(color: AppTheme.darkGrey),
-        ),
+      if (resp.statusCode != 200 && resp.statusCode != 201) {
+        final msg = resp.statusCode == 404
+            ? 'Sync this order online first to create a public invoice link'
+            : 'Could not create invoice link. Check your internet connection.';
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(msg)),
+          );
+        }
+        return;
+      }
+
+      final decoded = jsonDecode(resp.body);
+      final data = (decoded is Map && decoded['data'] is Map)
+          ? decoded['data'] as Map
+          : const {};
+      var publicUrl = (data['url'] ?? '').toString().trim();
+      final shareToken = (data['token'] ?? '').toString().trim();
+      if ((publicUrl.isEmpty || publicUrl.startsWith('/')) &&
+          shareToken.isNotEmpty) {
+        final base = AppEnv.webInvoiceUrl.trim().replaceAll(RegExp(r'/$'), '');
+        if (base.isNotEmpty) {
+          publicUrl = '$base/invoice/$shareToken';
+        }
+      }
+
+      if (publicUrl.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Invoice link URL is not configured yet'),
+            ),
+          );
+        }
+        return;
+      }
+
+      final customer = (_order!['customer_name'] ?? 'Customer').toString();
+      final orderNo = (_order!['order_number'] ?? 'Order').toString();
+      final totalPaise = (_order!['total_paise'] as num?)?.toInt() ?? 0;
+      final balanceLine = _balancePaise > 0
+          ? 'Balance due: ${CurrencyUtils.formatINR(_balancePaise / 100.0)}'
+          : 'Status: Paid';
+
+      final message = [
+        'Namaste $customer,',
+        'Here is your invoice from $_shopName for $orderNo.',
+        'Total: ${CurrencyUtils.formatINR(totalPaise / 100.0)}',
+        balanceLine,
+        'View invoice: $publicUrl',
+      ].join('\n');
+
+      await WhatsAppService().openWhatsApp(
+        phoneNumber: phone,
+        message: message,
       );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not share invoice link. Try again online.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSharingInvoice = false);
     }
-    return chips;
   }
 
-  Color _getStatusColor(String status) {
-    final s = status.toLowerCase();
-    if (s.contains('pending') || s.contains('incoming')) {
-      return AppTheme.safetyOrange;
-    } else if (s.contains('progress') ||
-        s.contains('stitching') ||
-        s.contains('cutting') ||
-        s.contains('measuring')) {
-      return AppTheme.brandPurple;
-    } else if (s.contains('ready') ||
-        s.contains('completed') ||
-        s.contains('checking')) {
-      return AppTheme.trustGreen;
-    } else if (s.contains('delivered')) {
-      return AppTheme.brandPurple;
-    }
-    return AppTheme.darkGrey;
-  }
+  Future<void> _recordPaymentSheet() async {
+    if (_order == null || _balancePaise <= 0) return;
+    final amountCtrl = TextEditingController(
+      text: (_balancePaise / 100.0)
+          .toStringAsFixed(_balancePaise % 100 == 0 ? 0 : 2),
+    );
+    String method = 'cash';
+    String? errorText;
 
-  Widget _buildPhotoCard(String title, String url) {
-    return GestureDetector(
-      onTap: () {
-        showDialog(
-          context: context,
-          builder: (ctx) => Dialog(
-            backgroundColor: Colors.transparent,
-            insetPadding: const EdgeInsets.all(12),
-            child: Stack(
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) => Padding(
+            padding: EdgeInsets.only(
+              left: AppSpacing.medium,
+              right: AppSpacing.medium,
+              top: AppSpacing.medium,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.medium,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: InteractiveViewer(
-                      panEnabled: true,
-                      minScale: 0.8,
-                      maxScale: 4.0,
-                      child: Image.network(url, fit: BoxFit.contain),
-                    ),
+                Text(
+                  'Record payment',
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                const SizedBox(height: AppSpacing.xSmall),
+                Text(
+                  'Balance: ${CurrencyUtils.formatINR(_balancePaise / 100.0)}',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: AppSpacing.medium),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Amount (₹)',
+                    errorText: errorText,
                   ),
                 ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: CircleAvatar(
-                    backgroundColor: Colors.black54,
-                    child: IconButton(
-                      icon: const Icon(Icons.close, color: Colors.white),
-                      onPressed: () => Navigator.pop(ctx),
+                const SizedBox(height: AppSpacing.insideCard),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Cash'),
+                        selected: method == 'cash',
+                        onSelected: (_) =>
+                            setSheetState(() => method = 'cash'),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: AppSpacing.small),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('UPI'),
+                        selected: method == 'upi',
+                        onSelected: (_) => setSheetState(() => method = 'upi'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.medium),
+                PrimaryButton(
+                  text: 'Save payment',
+                  onPressed: () async {
+                    final rupees = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                    final paise = (rupees * 100).round();
+                    if (paise <= 0) {
+                      setSheetState(() => errorText = 'Enter an amount > 0');
+                      return;
+                    }
+                    if (paise > _balancePaise) {
+                      setSheetState(() =>
+                          errorText = 'Amount cannot be more than balance');
+                      return;
+                    }
+
+                    final db = await _localDb.database;
+                    if (db != null) {
+                      final nowMs = DateTime.now().millisecondsSinceEpoch;
+                      final nowIso = DateTime.now().toUtc().toIso8601String();
+                      final dayIso = IstDate.todayIso();
+                      final id = _uuid.v4();
+                      await db.transaction((txn) async {
+                        await txn.insert('payments', {
+                          'id': id,
+                          'shop_id': _shopId,
+                          'order_id': _orderId,
+                          'kind': 'payment',
+                          'amount_paise': paise,
+                          'method': method,
+                          'paid_at': '${dayIso}T${nowIso.substring(11)}',
+                          'version': 1,
+                          'seq': 0,
+                          'sync_status': 1,
+                          'created_at': nowMs,
+                          'updated_at': nowMs,
+                        });
+                        final mutId = _uuid.v4();
+                        await txn.insert('mutation_outbox', {
+                          'id': mutId,
+                          'shop_id': _shopId,
+                          'entity_type': 'payments',
+                          'entity_id': id,
+                          'operation': 'create',
+                          'payload': jsonEncode({
+                            'id': id,
+                            'order_id': _orderId,
+                            'kind': 'payment',
+                            'amount_paise': paise,
+                            'method': method,
+                            'paid_at': '${dayIso}T${nowIso.substring(11)}',
+                          }),
+                          'base_version': 1,
+                          'client_mutation_id': mutId,
+                          'status': 'pending',
+                          'retry_count': 0,
+                          'created_at': nowIso,
+                          'updated_at': nowIso,
+                        });
+                      });
+                      DatabaseService.orderSignal.add(null);
+                    }
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  },
                 ),
               ],
             ),
           ),
         );
       },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              color: AppTheme.darkGrey,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
+    );
+
+    Future.delayed(const Duration(milliseconds: 400), () {
+      amountCtrl.dispose();
+    });
+    if (saved == true) await _loadOrder();
+  }
+
+  Future<void> _sendReadyWhatsApp() async {
+    if (_order == null) return;
+    final phone = (_order!['phone'] ?? '').toString();
+    if (phone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('No phone number saved for this customer')),
+      );
+      return;
+    }
+    final name = (_order!['customer_name'] ?? 'Customer').toString();
+    final orderNo = (_order!['order_number'] ?? 'Order').toString();
+    final balText = _balancePaise > 0
+        ? ' Pending balance: ${CurrencyUtils.formatINR(_balancePaise / 100.0)}.'
+        : '';
+    await WhatsAppService().openWhatsApp(
+      phoneNumber: phone,
+      message: 'Namaste $name, your order $orderNo is ready for pickup!$balText',
+    );
+  }
+
+  Future<void> _showEditOrderSheet() async {
+    if (_order == null || _orderId == null) return;
+
+    final notesCtrl = TextEditingController(
+      text: (_order!['notes'] ?? '').toString(),
+    );
+    final garmentDrafts = _garments.map((g) {
+      final pricePaise = (g['price_paise'] as num?)?.toInt() ?? 0;
+      final liningPaise = (g['lining_paise'] as num?)?.toInt() ?? 0;
+      return {
+        'id': (g['id'] ?? '').toString(),
+        'version': (g['version'] as num?)?.toInt() ?? 1,
+        'type': (g['garment_type'] ?? 'Garment').toString(),
+        'tag_no': g['tag_no'],
+        'due_date': (g['due_date'] ?? IstDate.todayIso()).toString(),
+        'urgent': (g['urgent'] as num?)?.toInt() == 1 || g['urgent'] == true,
+        'priceCtrl': TextEditingController(
+          text: (pricePaise / 100.0)
+              .toStringAsFixed(pricePaise % 100 == 0 ? 0 : 2),
+        ),
+        'liningCtrl': TextEditingController(
+          text: (liningPaise / 100.0)
+              .toStringAsFixed(liningPaise % 100 == 0 ? 0 : 2),
+        ),
+        'noteCtrl': TextEditingController(
+          text: (g['notes'] ?? '').toString(),
+        ),
+      };
+    }).toList();
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
+          return ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.88,
             ),
-          ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              width: 180,
-              height: 180,
-              color: Colors.white.withValues(alpha: 0.05),
-              child: Stack(
-                fit: StackFit.expand,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.medium,
+                AppSpacing.medium,
+                AppSpacing.medium,
+                bottomInset + AppSpacing.medium,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    loadingBuilder: (context, child, loadingProgress) {
-                      if (loadingProgress == null) return child;
-                      return const Center(child: CircularProgressIndicator());
-                    },
-                    errorBuilder: (context, error, stackTrace) {
-                      return const Center(
-                        child: Icon(
-                          Icons.broken_image_outlined,
-                          color: AppTheme.alertRed,
-                          size: 36,
-                        ),
-                      );
-                    },
-                  ),
-                  Positioned(
-                    bottom: 6,
-                    right: 6,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Edit order',
+                        style: Theme.of(ctx).textTheme.titleMedium,
                       ),
-                      child: const Icon(
-                        Icons.zoom_in,
-                        color: Colors.white,
-                        size: 18,
+                      IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => Navigator.pop(ctx, false),
+                      ),
+                    ],
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: notesCtrl,
+                            maxLines: 2,
+                            decoration: const InputDecoration(
+                              labelText: 'Order notes',
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.medium),
+                          for (final d in garmentDrafts) ...[
+                            Container(
+                              margin: const EdgeInsets.only(
+                                  bottom: AppSpacing.small),
+                              padding:
+                                  const EdgeInsets.all(AppSpacing.insideCard),
+                              decoration: BoxDecoration(
+                                color: Theme.of(ctx).colorScheme.surface,
+                                borderRadius:
+                                    BorderRadius.circular(AppRadii.card),
+                                border: Border.all(
+                                    color: Theme.of(ctx).colorScheme.outline),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${d['type']} • Tag #${d['tag_no'] ?? '-'}',
+                                    style: Theme.of(ctx)
+                                        .textTheme
+                                        .bodyLarge
+                                        ?.copyWith(
+                                            fontWeight: FontWeight.w600),
+                                  ),
+                                  const SizedBox(height: AppSpacing.small),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: d['priceCtrl']
+                                              as TextEditingController,
+                                          keyboardType: const TextInputType
+                                              .numberWithOptions(decimal: true),
+                                          decoration: const InputDecoration(
+                                            labelText: 'Price (₹)',
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: AppSpacing.small),
+                                      Expanded(
+                                        child: TextField(
+                                          controller: d['liningCtrl']
+                                              as TextEditingController,
+                                          keyboardType: const TextInputType
+                                              .numberWithOptions(decimal: true),
+                                          decoration: const InputDecoration(
+                                            labelText: 'Lining (₹)',
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: AppSpacing.small),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          icon: const Icon(
+                                              Icons.calendar_today_outlined,
+                                              size: 16),
+                                          label: Text(
+                                            'Due ${IstDate.formatIndianDisplay(d['due_date'] as String)}',
+                                          ),
+                                          onPressed: () async {
+                                            final current = DateTime.tryParse(
+                                                    d['due_date'] as String) ??
+                                                DateTime.now();
+                                            final picked = await showDatePicker(
+                                              context: ctx,
+                                              initialDate: current,
+                                              firstDate: DateTime.now()
+                                                  .subtract(const Duration(
+                                                      days: 365)),
+                                              lastDate: DateTime.now().add(
+                                                  const Duration(days: 365)),
+                                            );
+                                            if (picked != null) {
+                                              setSheetState(() {
+                                                d['due_date'] =
+                                                    IstDate.formatIso(picked);
+                                              });
+                                            }
+                                          },
+                                        ),
+                                      ),
+                                      const SizedBox(width: AppSpacing.small),
+                                      FilterChip(
+                                        label: const Text('Urgent'),
+                                        selected: d['urgent'] == true,
+                                        onSelected: (v) => setSheetState(
+                                            () => d['urgent'] = v),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: AppSpacing.small),
+                                  TextField(
+                                    controller:
+                                        d['noteCtrl'] as TextEditingController,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Fabric / garment note',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
+                  ),
+                  const SizedBox(height: AppSpacing.medium),
+                  PrimaryButton(
+                    text: 'Save changes',
+                    onPressed: () async {
+                      final db = await _localDb.database;
+                      if (db == null) return;
+                      final nowMs = DateTime.now().millisecondsSinceEpoch;
+                      final nowIso = DateTime.now().toUtc().toIso8601String();
+                      final newNotes = notesCtrl.text.trim();
+                      int newTotalPaise = 0;
+
+                      await db.transaction((txn) async {
+                        for (final d in garmentDrafts) {
+                          final gId = d['id'] as String;
+                          final priceRupees = double.tryParse(
+                                (d['priceCtrl'] as TextEditingController)
+                                    .text
+                                    .trim(),
+                              ) ??
+                              0;
+                          final liningRupees = double.tryParse(
+                                (d['liningCtrl'] as TextEditingController)
+                                    .text
+                                    .trim(),
+                              ) ??
+                              0;
+                          final pricePaise = (priceRupees * 100).round();
+                          final liningPaise = (liningRupees * 100).round();
+                          final dueDate = d['due_date'] as String;
+                          final urgent = d['urgent'] == true;
+                          final gNote =
+                              (d['noteCtrl'] as TextEditingController)
+                                  .text
+                                  .trim();
+
+                          newTotalPaise += pricePaise + liningPaise;
+
+                          await txn.update(
+                            'garments',
+                            {
+                              'price_paise': pricePaise < 0 ? 0 : pricePaise,
+                              'lining_paise':
+                                  liningPaise < 0 ? 0 : liningPaise,
+                              'due_date': dueDate,
+                              'urgent': urgent ? 1 : 0,
+                              'notes': gNote.isEmpty ? null : gNote,
+                              'sync_status': 1,
+                              'updated_at': nowMs,
+                            },
+                            where: 'id = ?',
+                            whereArgs: [gId],
+                          );
+
+                          final gMutId = _uuid.v4();
+                          await txn.insert('mutation_outbox', {
+                            'id': gMutId,
+                            'shop_id': _shopId,
+                            'entity_type': 'garments',
+                            'entity_id': gId,
+                            'operation': 'update',
+                            'payload': jsonEncode({
+                              'price_paise': pricePaise < 0 ? 0 : pricePaise,
+                              'lining_paise':
+                                  liningPaise < 0 ? 0 : liningPaise,
+                              'due_date': dueDate,
+                              'urgent': urgent,
+                              'notes': gNote.isEmpty ? null : gNote,
+                            }),
+                            'base_version': d['version'] as int,
+                            'client_mutation_id': gMutId,
+                            'status': 'pending',
+                            'retry_count': 0,
+                            'created_at': nowIso,
+                            'updated_at': nowIso,
+                          });
+                        }
+
+                        await txn.update(
+                          'orders',
+                          {
+                            'total_paise': newTotalPaise,
+                            'notes': newNotes.isEmpty ? null : newNotes,
+                            'sync_status': 1,
+                            'updated_at': nowMs,
+                          },
+                          where: 'id = ?',
+                          whereArgs: [_orderId],
+                        );
+
+                        final oMutId = _uuid.v4();
+                        await txn.insert('mutation_outbox', {
+                          'id': oMutId,
+                          'shop_id': _shopId,
+                          'entity_type': 'orders',
+                          'entity_id': _orderId,
+                          'operation': 'update',
+                          'payload': jsonEncode({
+                            'total_paise': newTotalPaise,
+                            'notes': newNotes.isEmpty ? null : newNotes,
+                          }),
+                          'base_version':
+                              (_order!['version'] as num?)?.toInt() ?? 1,
+                          'client_mutation_id': oMutId,
+                          'status': 'pending',
+                          'retry_count': 0,
+                          'created_at': nowIso,
+                          'updated_at': nowIso,
+                        });
+                      });
+
+                      DatabaseService.orderSignal.add(null);
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    },
                   ),
                 ],
               ),
             ),
+          );
+        },
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 400), () {
+      notesCtrl.dispose();
+      for (final d in garmentDrafts) {
+        (d['priceCtrl'] as TextEditingController).dispose();
+        (d['liningCtrl'] as TextEditingController).dispose();
+        (d['noteCtrl'] as TextEditingController).dispose();
+      }
+    });
+
+    if (saved == true) await _loadOrder();
+  }
+
+  Future<void> _confirmCancelOrDelete({required bool delete}) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(delete ? 'Delete order?' : 'Cancel order?'),
+        content: Text(
+          delete
+              ? 'This order will be hidden and can be recovered later.'
+              : 'All open garments in this order will be marked cancelled.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('No'),
           ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(delete ? 'Delete' : 'Cancel order'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || _orderId == null) return;
+
+    final db = await _localDb.database;
+    if (db != null) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final orderVersion = (_order?['version'] as num?)?.toInt() ?? 1;
+
+      await db.transaction((txn) async {
+        if (delete) {
+          await txn.update(
+            'orders',
+            {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
+            where: 'id = ?',
+            whereArgs: [_orderId],
+          );
+          await txn.update(
+            'garments',
+            {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
+            where: 'order_id = ?',
+            whereArgs: [_orderId],
+          );
+          final oMutId = _uuid.v4();
+          await txn.insert('mutation_outbox', {
+            'id': oMutId,
+            'shop_id': _shopId,
+            'entity_type': 'orders',
+            'entity_id': _orderId,
+            'operation': 'delete',
+            'payload': jsonEncode({'id': _orderId}),
+            'base_version': orderVersion,
+            'client_mutation_id': oMutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          });
+          for (final g in _garments) {
+            final gId = (g['id'] ?? '').toString();
+            if (gId.isEmpty) continue;
+            final gMutId = _uuid.v4();
+            await txn.insert('mutation_outbox', {
+              'id': gMutId,
+              'shop_id': _shopId,
+              'entity_type': 'garments',
+              'entity_id': gId,
+              'operation': 'delete',
+              'payload': jsonEncode({'id': gId}),
+              'base_version': (g['version'] as num?)?.toInt() ?? 1,
+              'client_mutation_id': gMutId,
+              'status': 'pending',
+              'retry_count': 0,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+            });
+          }
+        } else {
+          await txn.update(
+            'orders',
+            {'cancelled_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
+            where: 'id = ?',
+            whereArgs: [_orderId],
+          );
+          await txn.update(
+            'garments',
+            {'status': 'cancelled', 'sync_status': 1, 'updated_at': nowMs},
+            where: "order_id = ? AND status IN ('pending', 'stitching', 'ready')",
+            whereArgs: [_orderId],
+          );
+          final oMutId = _uuid.v4();
+          await txn.insert('mutation_outbox', {
+            'id': oMutId,
+            'shop_id': _shopId,
+            'entity_type': 'orders',
+            'entity_id': _orderId,
+            'operation': 'update',
+            'payload': jsonEncode({'cancelled_at': nowIso}),
+            'base_version': orderVersion,
+            'client_mutation_id': oMutId,
+            'status': 'pending',
+            'retry_count': 0,
+            'created_at': nowIso,
+            'updated_at': nowIso,
+          });
+          for (final g in _garments) {
+            final st = (g['status'] ?? '').toString().toLowerCase();
+            if (st != 'pending' && st != 'stitching' && st != 'ready') continue;
+            final gId = (g['id'] ?? '').toString();
+            if (gId.isEmpty) continue;
+            final gMutId = _uuid.v4();
+            await txn.insert('mutation_outbox', {
+              'id': gMutId,
+              'shop_id': _shopId,
+              'entity_type': 'garments',
+              'entity_id': gId,
+              'operation': 'update',
+              'payload': jsonEncode({'status': 'cancelled'}),
+              'base_version': (g['version'] as num?)?.toInt() ?? 1,
+              'client_mutation_id': gMutId,
+              'status': 'pending',
+              'retry_count': 0,
+              'created_at': nowIso,
+              'updated_at': nowIso,
+            });
+          }
+        }
+      });
+      DatabaseService.orderSignal.add(null);
+    }
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  Future<void> _alterGarment(Map<String, dynamic> garment) async {
+    final newDue = IstDate.formatIso(
+      IstDate.nowIst().add(const Duration(days: 3)),
+    );
+    final db = await _localDb.database;
+    if (db == null) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final gId = (garment['id'] ?? '').toString();
+    final count = ((garment['alteration_count'] as num?)?.toInt() ?? 0) + 1;
+    await db.transaction((txn) async {
+      await txn.update(
+        'garments',
+        {
+          'status': 'pending',
+          'due_date': newDue,
+          'alteration_count': count,
+          'sync_status': 1,
+          'updated_at': nowMs,
+        },
+        where: 'id = ?',
+        whereArgs: [gId],
+      );
+      final mutId = _uuid.v4();
+      await txn.insert('mutation_outbox', {
+        'id': mutId,
+        'shop_id': _shopId,
+        'entity_type': 'garments',
+        'entity_id': gId,
+        'operation': 'update',
+        'payload': jsonEncode({
+          'status': 'pending',
+          'due_date': newDue,
+          'alteration_count': count,
+        }),
+        'base_version': (garment['version'] as num?)?.toInt() ?? 1,
+        'client_mutation_id': mutId,
+        'status': 'pending',
+        'retry_count': 0,
+        'created_at': nowIso,
+        'updated_at': nowIso,
+      });
+    });
+    DatabaseService.orderSignal.add(null);
+    await _loadOrder();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final lateColor = isDark ? AppColors.darkLate : AppColors.late;
+    final doneColor = isDark ? AppColors.darkDone : AppColors.done;
+
+    if (_isLoading) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Order')),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_order == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Order')),
+        body: const Center(child: Text('Order not found on this phone')),
+      );
+    }
+
+    final o = _order!;
+    final orderNo = (o['order_number'] ?? 'Order').toString();
+    final customer = (o['customer_name'] ?? 'Customer').toString();
+    final family = (o['family_name'] ?? '').toString();
+    final totalPaise = (o['total_paise'] as num?)?.toInt() ?? 0;
+    final anyReady = _garments.any(
+      (g) => (g['status'] ?? '').toString().toLowerCase() == 'ready',
+    );
+
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      appBar: AppBar(
+        title: Text(orderNo),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (value) {
+              if (value == 'edit') {
+                _showEditOrderSheet();
+              } else if (value == 'cancel') {
+                _confirmCancelOrDelete(delete: false);
+              } else if (value == 'delete') {
+                _confirmCancelOrDelete(delete: true);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit order')),
+              PopupMenuItem(value: 'cancel', child: Text('Cancel order')),
+              PopupMenuItem(value: 'delete', child: Text('Delete order')),
+            ],
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(AppSpacing.medium),
+        children: [
+          // Header card
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.insideCard),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(AppRadii.card),
+              border: Border.all(color: theme.colorScheme.outline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  family.isNotEmpty && family != customer
+                      ? '$customer ($family)'
+                      : customer,
+                  style: theme.textTheme.titleMedium,
+                ),
+                const SizedBox(height: AppSpacing.small),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Total', style: theme.textTheme.bodyMedium),
+                    Text(
+                      CurrencyUtils.formatINR(totalPaise / 100.0),
+                      style: AppTypography.financialFigures,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Balance', style: theme.textTheme.bodyMedium),
+                    Text(
+                      CurrencyUtils.formatINR(_balancePaise / 100.0),
+                      style: AppTypography.financialFigures.copyWith(
+                        color: _balancePaise > 0 ? lateColor : doneColor,
+                      ),
+                    ),
+                  ],
+                ),
+                if (o['notes'] != null &&
+                    o['notes'].toString().trim().isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.small),
+                  Text(
+                    o['notes'].toString(),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.medium),
+
+          // Secondary actions: Record payment & Share invoice via WhatsApp
+          Wrap(
+            spacing: AppSpacing.small,
+            runSpacing: AppSpacing.small,
+            children: [
+              if (_balancePaise > 0)
+                OutlinedButton.icon(
+                  onPressed: _recordPaymentSheet,
+                  icon: const Icon(Icons.payments_outlined),
+                  label: const Text('Record payment'),
+                ),
+              OutlinedButton.icon(
+                onPressed: _isSharingInvoice ? null : _shareInvoiceOnWhatsApp,
+                icon: _isSharingInvoice
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.receipt_long_outlined),
+                label: const Text('Share invoice'),
+              ),
+              if (anyReady)
+                OutlinedButton.icon(
+                  onPressed: _sendReadyWhatsApp,
+                  icon: const Icon(Icons.chat_outlined),
+                  label: const Text('WhatsApp ready'),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.large),
+
+          // One card per physical garment
+          Text('Garments (${_garments.length})',
+              style: theme.textTheme.titleMedium),
+          const SizedBox(height: AppSpacing.small),
+          for (final g in _garments) ...[
+            _buildGarmentCard(theme, g),
+            const SizedBox(height: AppSpacing.small),
+          ],
+
+          if (_payments.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.large),
+            Text('Payments', style: theme.textTheme.titleMedium),
+            const SizedBox(height: AppSpacing.small),
+            for (final p in _payments) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: AppSpacing.small),
+                padding: const EdgeInsets.all(AppSpacing.insideCard),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface,
+                  borderRadius: BorderRadius.circular(AppRadii.card),
+                  border: Border.all(color: theme.colorScheme.outline),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '${(p['method'] ?? 'cash').toString().toUpperCase()} • ${IstDate.formatIndianDisplay((p['paid_at'] ?? '').toString())}',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    Text(
+                      CurrencyUtils.formatINR(
+                        ((p['amount_paise'] as num?)?.toInt() ?? 0) / 100.0,
+                      ),
+                      style: AppTypography.financialFigures
+                          .copyWith(color: doneColor),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
         ],
       ),
     );
   }
 
-  Map<String, dynamic> _mapSqliteOrderToBackend(
-    Map<String, dynamic> m, {
-    List<Map<String, dynamic>> liningItems = const [],
-  }) {
-    final Map<String, dynamic> data = {};
-    data['_id'] = m['id'];
-    data['id'] = m['id'];
-    data['customerName'] = m['customer_name'] ?? 'Walk-in Customer';
+  Widget _buildGarmentCard(ThemeData theme, Map<String, dynamic> g) {
+    final gId = (g['id'] ?? '').toString();
+    final status = (g['status'] ?? 'pending').toString();
+    final due = (g['due_date'] ?? '').toString();
+    final isLate = IstDate.isLate(due, status);
+    final price = ((g['price_paise'] as num?)?.toInt() ?? 0) +
+        ((g['lining_paise'] as num?)?.toInt() ?? 0);
+    final isDone = status.toLowerCase() == 'delivered' ||
+        status.toLowerCase() == 'cancelled';
+    final photos = _photosByGarment[gId] ?? const [];
+    final isDark = theme.brightness == Brightness.dark;
+    final pendingColor = isDark ? AppColors.darkPending : AppColors.pending;
 
-    // Resolve customer object
-    data['customer'] = {
-      '_id': m['customer_id'] ?? '',
-      'id': m['customer_id'] ?? '',
-      'name': m['customer_name'] ?? 'Walk-in Customer',
-    };
-
-    // Status
-    data['status'] = m['status'] ?? 'Incoming';
-
-    // Price
-    data['price'] = (m['total_amount'] as num?)?.toDouble() ?? 0.0;
-    data['total_amount'] = data['price'];
-    data['advance_amount'] = (m['advance_amount'] as num?)?.toDouble() ?? 0.0;
-    data['advancePaid'] = data['advance_amount'];
-
-    // Lining & Aster inventory fields from SQLite
-    data['astar_required'] = m['astar_required'];
-    data['astar_source'] = m['astar_source'];
-    data['astar_cost'] = (m['astar_cost'] as num?)?.toDouble() ?? 0.0;
-    data['material_cost'] = (m['material_cost'] as num?)?.toDouble() ?? 0.0;
-
-    double inventoryTotal = 0.0;
-    if (liningItems.isNotEmpty) {
-      final firstLining = liningItems.first;
-      data['needsAster'] = true;
-      final q = (firstLining['quantity'] as num?)?.toDouble() ?? 1.0;
-      final p = (firstLining['unit_price'] as num?)?.toDouble() ?? 0.0;
-      data['asterQuantity'] = q;
-      data['asterSellingPrice'] = p;
-      data['asterItemName'] = firstLining['material_type'] ?? 'Lining Stock';
-      inventoryTotal = q * p;
-    } else if (m['astar_required'] == 1 || (m['astar_cost'] as num? ?? 0) > 0) {
-      data['needsAster'] = true;
-      data['asterQuantity'] = 1.0;
-      data['asterSellingPrice'] = (m['astar_cost'] as num?)?.toDouble() ?? 0.0;
-      data['asterItemName'] =
-          (m['astar_source'] != null && m['astar_source'] != 'Customer')
-          ? m['astar_source']
-          : 'Lining Material';
-      inventoryTotal = data['asterSellingPrice'];
-    }
-
-    final rawPrice = (m['total_amount'] as num?)?.toDouble() ?? 0.0;
-    final totalBill = rawPrice + inventoryTotal;
-    final advancePaid = (m['advance_amount'] as num?)?.toDouble() ?? 0.0;
-
-    // Payment mock including inventory costs
-    data['payment'] = {
-      'totalAmount': totalBill,
-      'paidAmount': advancePaid,
-      'balanceAmount': (totalBill - advancePaid).clamp(0.0, double.infinity),
-    };
-
-    // Default empty lists for relation population
-    data['assignedKarigar'] = null;
-    data['assignedMachine'] = null;
-    data['asterInventoryItem'] = null;
-    data['notes'] = [];
-
-    // Outsourcing / Delegation fields
-    data['delegatedToShopId'] = m['delegated_to_shop_id'];
-    data['delegatedToShopName'] = m['delegated_to_shop_name'];
-    data['delegatedToPhone'] = m['delegated_to_phone'];
-    data['delegationStatus'] = m['delegation_status'];
-    data['delegatedNotes'] = m['delegated_notes'];
-    data['originShopName'] = m['origin_shop_name'];
-    data['originPhone'] = m['origin_phone'];
-    data['delegatedCost'] = (m['delegated_cost'] as num?)?.toDouble() ?? 0.0;
-    data['delegated_cost'] = data['delegatedCost'];
-
-    // Try to parse style attributes
-    if (m['style_attributes_json'] != null) {
-      try {
-        data['styleAttributes'] = jsonDecode(m['style_attributes_json']);
-      } catch (e) {
-        data['styleAttributes'] = {};
-      }
-    }
-
-    return data;
-  }
-}
-
-class _EditOrderResult {
-  final double price;
-  final DateTime dueDate;
-
-  const _EditOrderResult({required this.price, required this.dueDate});
-}
-
-class _EditOrderBottomSheet extends StatefulWidget {
-  final double initialPrice;
-  final DateTime initialDueDate;
-
-  const _EditOrderBottomSheet({
-    required this.initialPrice,
-    required this.initialDueDate,
-  });
-
-  @override
-  State<_EditOrderBottomSheet> createState() => _EditOrderBottomSheetState();
-}
-
-class _EditOrderBottomSheetState extends State<_EditOrderBottomSheet> {
-  late final TextEditingController _priceController;
-  late DateTime _dueDate;
-
-  @override
-  void initState() {
-    super.initState();
-    _priceController = TextEditingController(
-      text: widget.initialPrice > 0
-          ? widget.initialPrice.toStringAsFixed(0)
-          : '0',
-    );
-    _dueDate = widget.initialDueDate;
-  }
-
-  @override
-  void dispose() {
-    _priceController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        MediaQuery.of(context).viewInsets.bottom + 24,
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.insideCard),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        border: Border.all(color: theme.colorScheme.outline),
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Edit Order Details',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Price
-            TextField(
-              controller: _priceController,
-              keyboardType: TextInputType.number,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(labelText: 'Total Price (₹)'),
-            ),
-            const SizedBox(height: 12),
-
-            // Due Date Selector
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Delivery Date',
-                style: TextStyle(color: AppTheme.darkGrey, fontSize: 12),
-              ),
-              subtitle: Text(
-                DateFormat('dd MMMM yyyy (EEEE)').format(_dueDate),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${g['garment_type'] ?? 'Garment'} • Tag #${g['tag_no'] ?? '-'}',
+                  style: theme.textTheme.bodyLarge
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
-              trailing: const Icon(
-                Icons.calendar_today,
-                color: AppTheme.brandPurple,
-              ),
-              onTap: () async {
-                final picked = await showDatePicker(
-                  context: context,
-                  initialDate: _dueDate,
-                  firstDate: DateTime.now().subtract(const Duration(days: 365)),
-                  lastDate: DateTime.now().add(const Duration(days: 365)),
-                );
-                if (picked != null) {
-                  setState(() => _dueDate = picked);
-                }
-              },
-            ),
-            const SizedBox(height: 24),
+              StatusBadge(status: status, isLate: isLate),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Due ${IstDate.formatIndianDisplay(due)} • ${CurrencyUtils.formatINR(price / 100.0)}',
+            style: theme.textTheme.bodySmall,
+          ),
+          if (g['notes'] != null && g['notes'].toString().trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(g['notes'].toString(), style: theme.textTheme.bodySmall),
+          ],
+          const SizedBox(height: AppSpacing.small),
 
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.brandPurple,
+          // Maap / sample photo section
+          if (photos.isNotEmpty) ...[
+            SizedBox(
+              height: 88,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: photos.length + 1,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(width: AppSpacing.small),
+                itemBuilder: (_, idx) {
+                  if (idx == photos.length) {
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(AppRadii.control),
+                      onTap: () => _addMaapPhoto(g),
+                      child: Container(
+                        width: 80,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(AppRadii.control),
+                          border: Border.all(color: theme.colorScheme.outline),
+                        ),
+                        child: const Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.add_a_photo_outlined),
+                            SizedBox(height: 4),
+                            Text('Add', style: TextStyle(fontSize: 14)),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  final resolved = _resolvePhotoPath(photos[idx]);
+                  final isRemote = resolved != null &&
+                      (resolved.startsWith('http://') ||
+                          resolved.startsWith('https://'));
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(AppRadii.control),
+                    onTap: resolved != null
+                        ? () => _openPhotoViewer(resolved)
+                        : null,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(AppRadii.control),
+                      child: Container(
+                        width: 88,
+                        height: 88,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: theme.colorScheme.outline),
+                        ),
+                        child: resolved == null
+                            ? const Center(
+                                child: Icon(Icons.broken_image_outlined),
+                              )
+                            : isRemote
+                                ? Image.network(resolved, fit: BoxFit.cover)
+                                : Image.file(
+                                    File(resolved),
+                                    fit: BoxFit.cover,
+                                  ),
+                      ),
+                    ),
+                  );
+                },
               ),
-              onPressed: () {
-                final parsed = double.tryParse(_priceController.text) ?? 0.0;
-                Navigator.pop(
-                  context,
-                  _EditOrderResult(price: parsed, dueDate: _dueDate),
-                );
-              },
-              child: const Text(
-                'Save Changes',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
+            ),
+          ] else ...[
+            Row(
+              children: [
+                Text(
+                  'Maap photo missing',
+                  style:
+                      theme.textTheme.bodySmall?.copyWith(color: pendingColor),
                 ),
-              ),
+                const SizedBox(width: AppSpacing.small),
+                TextButton.icon(
+                  onPressed: () => _addMaapPhoto(g),
+                  icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                  label: const Text('Add photo'),
+                ),
+              ],
             ),
           ],
-        ),
+
+          const SizedBox(height: AppSpacing.small),
+          Row(
+            children: [
+              if (!isDone)
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => _advanceGarment(g),
+                    child: Text(_nextStepLabel(status)),
+                  ),
+                ),
+              if (status.toLowerCase() == 'delivered')
+                TextButton.icon(
+                  onPressed: () => _alterGarment(g),
+                  icon: const Icon(Icons.build_outlined),
+                  label: const Text('Alteration'),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

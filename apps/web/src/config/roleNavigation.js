@@ -2,7 +2,6 @@ export const ROLE = {
   OWNER: 'owner',
   MANAGER: 'manager',
   STAFF: 'staff',
-  KARIGAR: 'karigar',
   TAILOR: 'tailor',
 };
 
@@ -19,7 +18,7 @@ export const canAccessPath = (role, pathname) => {
       !pathname.startsWith('/account');
   }
 
-  if (normalized === ROLE.KARIGAR || normalized === ROLE.TAILOR) {
+  if (normalized === ROLE.TAILOR) {
     return pathname === '/dashboard' ||
       pathname === '/profile' ||
       pathname === '/orders' ||
@@ -29,17 +28,15 @@ export const canAccessPath = (role, pathname) => {
   if (normalized === ROLE.STAFF) {
     return pathname === '/dashboard' ||
       pathname === '/profile' ||
+      pathname === '/families' ||
+      pathname.startsWith('/families/') ||
       pathname === '/customers' ||
       pathname.startsWith('/customers/') ||
       pathname === '/orders' ||
       pathname.startsWith('/orders/') ||
       pathname === '/new-order' ||
-      pathname === '/deliveries' ||
       pathname === '/payments' ||
-      pathname === '/inventory' ||
-      pathname === '/invoices' ||
-      pathname.startsWith('/invoices/') ||
-      pathname === '/notifications';
+      pathname === '/catalog';
   }
 
   return false;

@@ -3,15 +3,32 @@ import { sanitizeSyncPayload, isShopUpdateAllowed } from '../../config/syncPolic
 import { apiError } from '../../config/validation.js';
 import { sendJsonError } from '../../config/apiError.js';
 
-const ENTITY_TABLES = new Set(['garments', 'orders', 'customers', 'payments']);
+const ENTITY_TABLES = new Set([
+  'households',
+  'garment_catalog',
+  'garments',
+  'garment_photos',
+  'orders',
+  'customers',
+  'measurements',
+  'payments',
+  'expenses',
+]);
 const ALLOWED_FIELDS = {
+  households: ['family_name', 'phone', 'address', 'area'],
+  garment_catalog: ['name', 'default_price_paise', 'measurement_fields', 'sample_image_path'],
   garments: [
     'order_id', 'tag_no', 'garment_type', 'due_date', 'status', 'urgent',
     'price_paise', 'lining_paise', 'has_sample', 'sample_returned_at', 'delivered_at',
+    'alteration_count', 'notes',
   ],
-  orders: ['customer_id', 'total_paise', 'notes', 'ordered_on'],
-  customers: ['name', 'phone', 'email', 'notes'],
-  payments: ['order_id', 'kind', 'amount_paise', 'method', 'paid_at'],
+  garment_photos: ['garment_id', 'kind', 'storage_path'],
+  // total_paise is strictly server-derived from garment line items via DB trigger.
+  orders: ['customer_id', 'notes', 'ordered_on', 'cancelled_at', 'cancel_resolution', 'cancel_note', 'order_number', 'tag_no', 'measurements_snapshot'],
+  customers: ['household_id', 'name', 'phone', 'email', 'address', 'notes'],
+  measurements: ['customer_id', 'garment_type', 'values', 'taken_on'],
+  payments: ['order_id', 'kind', 'amount_paise', 'method', 'paid_at', 'idempotency_key'],
+  expenses: ['title', 'category', 'amount_paise', 'spent_on', 'payment_method', 'notes'],
 };
 
 const restrictFields = (payload, fields) => {
@@ -78,22 +95,107 @@ export const pushMutations = async (req, res) => {
         .select('mutation_id')
         .single();
       if (recorded.error && recorded.error.message && /duplicate|unique/i.test(recorded.error.message)) {
-        results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
-        continue;
+        const { data: existingMut } = await client
+          .from('sync_mutations')
+          .select('response')
+          .eq('shop_id', shop.id)
+          .eq('mutation_id', String(mutationId))
+          .maybeSingle();
+        if (existingMut?.response?.applied === true) {
+          // Verify target row still exists so we never falsely report success for missing rows.
+          const resolvedId = existingMut.response.entityId || entityId;
+          const currentRow = resolvedId ? await fetchCurrent(client, entity, resolvedId, shop.id) : null;
+          if (op !== 'delete' && resolvedId && (!currentRow || currentRow.deleted_at)) {
+            results.push({
+              clientMutationId: mutationId,
+              entity,
+              entityId: resolvedId,
+              status: 'rejected',
+              code: 'ROW_NO_LONGER_EXISTS',
+              error: 'Previously applied record no longer exists on server',
+            });
+            continue;
+          }
+          results.push({ clientMutationId: mutationId, entity, entityId: resolvedId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+          continue;
+        }
+        // Previous attempt did not succeed (response is null or rejected) — allow retry!
+      } else if (recorded.error) {
+        throw recorded.error;
       }
-      if (recorded.error) throw recorded.error;
     } catch (recordError) {
       if (recordError.message && /duplicate|unique/i.test(recordError.message)) {
-        results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
-        continue;
+        const { data: existingMut } = await client
+          .from('sync_mutations')
+          .select('response')
+          .eq('shop_id', shop.id)
+          .eq('mutation_id', String(mutationId))
+          .maybeSingle();
+        if (existingMut?.response?.applied === true) {
+          // Verify target row still exists so we never falsely report success for missing rows.
+          const resolvedId = existingMut.response.entityId || entityId;
+          const currentRow = resolvedId ? await fetchCurrent(client, entity, resolvedId, shop.id) : null;
+          if (op !== 'delete' && resolvedId && (!currentRow || currentRow.deleted_at)) {
+            results.push({
+              clientMutationId: mutationId,
+              entity,
+              entityId: resolvedId,
+              status: 'rejected',
+              code: 'ROW_NO_LONGER_EXISTS',
+              error: 'Previously applied record no longer exists on server',
+            });
+            continue;
+          }
+          results.push({ clientMutationId: mutationId, entity, entityId: resolvedId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+          continue;
+        }
+      } else {
+        throw recordError;
       }
-      throw recordError;
     }
 
     try {
       if (op === 'create') {
-        const created = await client.from(entity).insert({ shop_id: shop.id, ...fieldsPayload }).select().single();
-        if (created.error) throw created.error;
+        if (entity === 'payments') {
+          const { data: payData, error: payError } = await client.rpc('record_payment_atomic', {
+            p_shop_id: shop.id,
+            p_order_id: fieldsPayload.order_id,
+            p_kind: fieldsPayload.kind || 'payment',
+            p_amount_paise: Number(fieldsPayload.amount_paise),
+            p_method: fieldsPayload.method || null,
+            p_idempotency_key: fieldsPayload.idempotency_key || String(mutationId),
+            p_payment_id: entityId || null,
+            p_paid_at: fieldsPayload.paid_at || null,
+          });
+          if (payError) throw payError;
+          const savedId = payData?.payment?.id || entityId;
+          await client.from('sync_mutations').update({ response: { applied: true, entityId: savedId } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+          results.push({ clientMutationId: mutationId, entity, entityId: savedId, status: 'applied' });
+          continue;
+        }
+        const insertPayload = {
+          ...(entityId ? { id: entityId } : {}),
+          shop_id: shop.id,
+          ...fieldsPayload,
+        };
+        const created = await client.from(entity).insert(insertPayload).select().single();
+        if (created.error) {
+          if (/duplicate key value.*pkey/i.test(created.error.message || '')) {
+            const current = entityId ? await fetchCurrent(client, entity, entityId, shop.id) : null;
+            await client.from('sync_mutations').update({ response: { conflict: current, reason: 'ALREADY_EXISTS' } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+            results.push({
+              clientMutationId: mutationId,
+              entity,
+              entityId,
+              status: 'conflict',
+              code: 'RECORD_ALREADY_EXISTS',
+              error: 'Record already exists on server; resolve conflict instead of dropping local changes',
+              serverRow: current,
+            });
+            continue;
+          }
+          throw created.error;
+        }
         await client.from('sync_mutations').update({ response: { applied: true, entityId: created.data.id } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
         results.push({ clientMutationId: mutationId, entity, entityId: created.data.id, status: 'applied' });
       } else if (op === 'update') {
@@ -144,7 +246,13 @@ export const pushMutations = async (req, res) => {
         results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'INVALID_OPERATION', error: `Unsupported op ${op}` });
       }
     } catch (applyError) {
-      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'APPLY_FAILED', error: applyError.message });
+      console.error('[sync/push] apply failed:', { entity, op, entityId, message: applyError?.message, details: applyError?.details, code: applyError?.code });
+      await client
+        .from('sync_mutations')
+        .update({ response: { rejected: applyError?.message || 'APPLY_FAILED', code: applyError?.code || null } })
+        .eq('mutation_id', String(mutationId))
+        .eq('shop_id', shop.id);
+      results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: applyError?.code || 'APPLY_FAILED', error: applyError.message });
     }
   }
 
@@ -157,7 +265,17 @@ export const listChanges = async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 500, 1), 1000);
   const shop = await getShop(client);
 
-  const tables = ['garments', 'orders', 'customers', 'payments'];
+  const tables = [
+    'households',
+    'garment_catalog',
+    'garments',
+    'garment_photos',
+    'orders',
+    'customers',
+    'measurements',
+    'payments',
+    'expenses',
+  ];
   const changes = [];
   for (const table of tables) {
     const { data, error } = await client

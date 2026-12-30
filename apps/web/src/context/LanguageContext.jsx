@@ -6,7 +6,7 @@ const LanguageContext = createContext();
 export const LanguageProvider = ({ children }) => {
   const [language, setLanguage] = useState(() => {
     const saved = localStorage.getItem('stitchcraft_language');
-    return saved === 'gu' || saved === 'hi' ? saved : 'en';
+    return saved === 'en' || saved === 'gu' || saved === 'hi' ? saved : 'gu';
   });
 
   const changeLanguage = (langCode) => {

@@ -1,15 +1,13 @@
 /* lib/core/config/sync_registry.dart */
 
-/// Policies governing entity synchronization semantics (Phase 5, 9.1)
+/// Policies governing entity synchronization semantics (StitchCraft v2)
 enum SyncPolicy {
   versionedRecord,
   versionedChild,
-  versionedShopMember,
   immutableEvent,
-  transactionalMovement,
 }
 
-/// Dynamic registry entry per entity
+/// Registry entry per v2 entity matching /v1/sync/push & /v1/sync/changes
 class SyncRegistryEntry {
   final String entityType;
   final String localTableName;
@@ -34,7 +32,9 @@ class SyncRegistryEntry {
   });
 }
 
-/// Central Sync Registry specifying upload precedence and dependencies (Phase 5, 9.1 & 9.2)
+/// Central Sync Registry specifying upload precedence and dependencies:
+/// shop -> households -> customers -> measurements / garment_catalog
+/// -> orders -> garments -> garment_photos / payments
 class SyncRegistry {
   static const Map<String, SyncRegistryEntry> registry = {
     'shop': SyncRegistryEntry(
@@ -48,10 +48,10 @@ class SyncRegistry {
       policy: SyncPolicy.versionedRecord,
       supportedOperations: ['read'],
     ),
-    'customers': SyncRegistryEntry(
-      entityType: 'customers',
-      localTableName: 'customers',
-      cloudCollectionName: 'customers',
+    'households': SyncRegistryEntry(
+      entityType: 'households',
+      localTableName: 'households',
+      cloudCollectionName: 'households',
       primaryKey: 'id',
       tenantKey: 'shop_id',
       priority: 2,
@@ -59,16 +59,16 @@ class SyncRegistry {
       policy: SyncPolicy.versionedRecord,
       supportedOperations: ['create', 'update', 'delete'],
     ),
-    'karigars': SyncRegistryEntry(
-      entityType: 'karigars',
-      localTableName: 'users',
-      cloudCollectionName: 'karigars',
+    'customers': SyncRegistryEntry(
+      entityType: 'customers',
+      localTableName: 'customers',
+      cloudCollectionName: 'customers',
       primaryKey: 'id',
       tenantKey: 'shop_id',
-      priority: 2,
-      dependencies: ['shop'],
-      policy: SyncPolicy.versionedShopMember,
-      supportedOperations: ['create', 'update'],
+      priority: 3,
+      dependencies: ['households'],
+      policy: SyncPolicy.versionedRecord,
+      supportedOperations: ['create', 'update', 'delete'],
     ),
     'measurements': SyncRegistryEntry(
       entityType: 'measurements',
@@ -76,20 +76,20 @@ class SyncRegistry {
       cloudCollectionName: 'measurements',
       primaryKey: 'id',
       tenantKey: 'shop_id',
-      priority: 3,
+      priority: 4,
       dependencies: ['customers'],
       policy: SyncPolicy.versionedChild,
-      supportedOperations: ['create', 'update'],
+      supportedOperations: ['create', 'update', 'delete'],
     ),
-    'inventory': SyncRegistryEntry(
-      entityType: 'inventory',
-      localTableName: 'inventory',
-      cloudCollectionName: 'inventory',
+    'garment_catalog': SyncRegistryEntry(
+      entityType: 'garment_catalog',
+      localTableName: 'garment_catalog',
+      cloudCollectionName: 'garment_catalog',
       primaryKey: 'id',
       tenantKey: 'shop_id',
-      priority: 3,
+      priority: 4,
       dependencies: ['shop'],
-      policy: SyncPolicy.transactionalMovement,
+      policy: SyncPolicy.versionedRecord,
       supportedOperations: ['create', 'update', 'delete'],
     ),
     'orders': SyncRegistryEntry(
@@ -98,54 +98,43 @@ class SyncRegistry {
       cloudCollectionName: 'orders',
       primaryKey: 'id',
       tenantKey: 'shop_id',
-      priority: 4,
-      dependencies: ['customers', 'karigars', 'measurements', 'inventory'],
-      policy: SyncPolicy.versionedRecord,
-      supportedOperations: ['create', 'update', 'delete'],
-    ),
-    'repair_jobs': SyncRegistryEntry(
-      entityType: 'repair_jobs',
-      localTableName: 'repair_jobs',
-      cloudCollectionName: 'repairs',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
-      priority: 4,
+      priority: 5,
       dependencies: ['customers'],
       policy: SyncPolicy.versionedRecord,
-      supportedOperations: ['create', 'update'],
-    ),
-    'order_payments': SyncRegistryEntry(
-      entityType: 'order_payments',
-      localTableName: 'order_payments',
-      cloudCollectionName: 'transactions',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
-      priority: 5,
-      dependencies: ['orders'],
-      policy: SyncPolicy.immutableEvent,
-      supportedOperations: ['create', 'payment', 'refund'],
-    ),
-    'expenses': SyncRegistryEntry(
-      entityType: 'expenses',
-      localTableName: 'expenses',
-      cloudCollectionName: 'ledger_entries',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
-      priority: 5,
-      dependencies: ['shop'],
-      policy: SyncPolicy.versionedRecord,
       supportedOperations: ['create', 'update', 'delete'],
     ),
-    'inventory_movements': SyncRegistryEntry(
-      entityType: 'inventory_movements',
-      localTableName: 'inventory_movements',
-      cloudCollectionName: 'inventory_movements',
+    'garments': SyncRegistryEntry(
+      entityType: 'garments',
+      localTableName: 'garments',
+      cloudCollectionName: 'garments',
       primaryKey: 'id',
       tenantKey: 'shop_id',
       priority: 6,
-      dependencies: ['inventory'],
+      dependencies: ['orders'],
+      policy: SyncPolicy.versionedChild,
+      supportedOperations: ['create', 'update', 'delete'],
+    ),
+    'garment_photos': SyncRegistryEntry(
+      entityType: 'garment_photos',
+      localTableName: 'garment_photos',
+      cloudCollectionName: 'garment_photos',
+      primaryKey: 'id',
+      tenantKey: 'shop_id',
+      priority: 7,
+      dependencies: ['garments'],
+      policy: SyncPolicy.versionedChild,
+      supportedOperations: ['create', 'delete'],
+    ),
+    'payments': SyncRegistryEntry(
+      entityType: 'payments',
+      localTableName: 'payments',
+      cloudCollectionName: 'payments',
+      primaryKey: 'id',
+      tenantKey: 'shop_id',
+      priority: 7,
+      dependencies: ['orders'],
       policy: SyncPolicy.immutableEvent,
-      supportedOperations: ['create', 'movement'],
+      supportedOperations: ['create'],
     ),
   };
 
@@ -155,9 +144,10 @@ class SyncRegistry {
     return entry?.priority ?? 99;
   }
 
-  /// Sort mutations by strict upload order precedence:
-  /// Shop -> Customers/Karigars -> Measurements/Inventory -> Orders/Repairs -> Payments/Expenses -> Deliveries/Movements
-  static List<Map<String, dynamic>> sortMutations(List<Map<String, dynamic>> mutations) {
+  /// Sort mutations by strict upload order precedence
+  static List<Map<String, dynamic>> sortMutations(
+    List<Map<String, dynamic>> mutations,
+  ) {
     final sorted = List<Map<String, dynamic>>.from(mutations);
     sorted.sort((a, b) {
       final typeA = (a['entity_type'] ?? a['table_name'] ?? '').toString();

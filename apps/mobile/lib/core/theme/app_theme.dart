@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 
 class AppTheme {
@@ -168,15 +168,15 @@ class AppTheme {
   }) {
     final isLight = brightness == Brightness.light;
     final primary = isLight ? AppColors.action : AppColors.darkAction;
-    final onPrimary = isLight ? Colors.white : AppColors.darkBackground;
+    final onPrimary = isLight ? Colors.white : AppColors.darkOnAction;
     final colorScheme = ColorScheme(
       brightness: brightness,
       primary: primary,
       onPrimary: onPrimary,
       secondary: text,
       onSecondary: isLight ? Colors.white : AppColors.ink,
-      error: AppColors.late,
-      onError: Colors.white,
+      error: isLight ? AppColors.late : AppColors.darkLate,
+      onError: isLight ? Colors.white : AppColors.darkBackground,
       surface: surface,
       onSurface: text,
       onSurfaceVariant: muted,

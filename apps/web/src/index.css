@@ -40,7 +40,7 @@
   --color-color-accent-amber: var(--color-color-accent-amber);
 
   --shadow-card: var(--shadow-card);
-  --font-sans: "Outfit", "Inter", sans-serif;
+  --font-sans: "Inter", "Noto Sans Gujarati", "Noto Sans Devanagari", sans-serif;
 }
 
 
@@ -52,7 +52,7 @@
   body {
     background-color: var(--color-bg-primary);
     color: var(--color-text-main);
-    font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-family: "Inter", "Noto Sans Gujarati", "Noto Sans Devanagari", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     overflow-x: hidden;
   }
 
@@ -396,19 +396,26 @@ textarea {
   border-color: var(--color-accent-purple) !important;
 }
 
-/* Native datepicker indicator theme color invert */
-input[type="date"]::-webkit-calendar-picker-indicator {
+/* Native datepicker indicator theme styling.
+   With color-scheme: dark, Chrome renders a light icon natively (do NOT invert it). */
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator {
   cursor: pointer;
-  filter: invert(1);
-  opacity: 0.5;
-  transition: opacity 0.2s;
-}
-
-.light-theme input[type="date"]::-webkit-calendar-picker-indicator {
-  filter: invert(0);
-  opacity: 0.6;
-}
-
-input[type="date"]::-webkit-calendar-picker-indicator:hover {
+  filter: none;
   opacity: 0.9;
+  transition: opacity 0.2s ease;
+}
+
+.light-theme input[type="date"]::-webkit-calendar-picker-indicator,
+.light-theme input[type="datetime-local"]::-webkit-calendar-picker-indicator,
+.light-theme input[type="time"]::-webkit-calendar-picker-indicator {
+  filter: none;
+  opacity: 0.8;
+}
+
+input[type="date"]::-webkit-calendar-picker-indicator:hover,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover,
+input[type="time"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
 }

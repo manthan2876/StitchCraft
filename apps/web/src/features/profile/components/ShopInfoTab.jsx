@@ -30,7 +30,7 @@ export const ShopInfoTab = ({
         </div>
 
         {shopsLoading ? (
-          <div className="text-center py-8 text-xs text-text-muted">{t('syncing')}</div>
+          <div className="text-center py-8 text-xs text-text-muted">{t('loadingShops')}</div>
         ) : shops.length === 0 ? (
           <div className="text-center py-8 text-xs text-text-muted">{t('noRecords')}</div>
         ) : (

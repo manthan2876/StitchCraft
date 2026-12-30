@@ -8,12 +8,13 @@ import { api } from '../../../services/api';
 import supabase from '../../../services/supabase';
 import { unwrapData } from '../../../services/v1Adapters';
 import { uploadToPrivateBucket, getSignedUrl } from '../../../services/storage';
-import { validateMinLength, validatePhone, validateRequired, validatePassword } from '../../../utils/formValidators';
+import { useLocalizedValidators } from '../../../hooks/useLocalizedValidators';
 
 export const useProfile = () => {
   const { user, logout, updateUser } = useAuth();
   const navigate = useNavigate();
   const { language, changeLanguage, t } = useLanguage();
+  const { validateMinLength, validatePhone, validateRequired, validatePassword } = useLocalizedValidators();
   const { theme, toggleTheme } = useTheme();
 
   const [activeTab, setActiveTab] = useState('Profile');
@@ -83,7 +84,6 @@ export const useProfile = () => {
       showStatsCards: true,
       showRecentOrders: true,
       showWeeklyStitching: true,
-      showPerformanceTracking: true,
       showCalendar: true,
       showReminders: true,
     };
@@ -159,6 +159,7 @@ export const useProfile = () => {
     setShopModalLoading(true);
     try {
       const path = await uploadToPrivateBucket('profile-images', file);
+      await api.patch('/me', { avatar: path });
       updateUser({ avatar: path });
       const freshUrl = await getSignedUrl('profile-images', path);
       setAvatarUrl(freshUrl || null);
@@ -293,18 +294,25 @@ export const useProfile = () => {
     reader.readAsText(file);
   };
 
-  const performImport = async (resolutionsMap) => {
+  const performImport = async (onDuplicate = 'skip') => {
     setReasonLoading(true);
     try {
-      await api.post('/auth/account/import-data', {
-        password: privacyPassword,
+      const response = await api.post('/account/import', {
+        dryRun: false,
+        onDuplicate: onDuplicate === 'overwrite' ? 'overwrite' : 'skip',
         data: importJsonData,
-        resolutions: resolutionsMap
       });
+      const result = unwrapData(response);
       setIsConflictModalOpen(false);
+      setIsPrivacyModalOpen(false);
       setPrivacyPassword('');
       setImportJsonData(null);
-      alert('All shop records have been successfully imported and merged.');
+      const errCount = Array.isArray(result?.errors) ? result.errors.length : 0;
+      alert(
+        errCount > 0
+          ? `Import completed with ${errCount} warning(s). Check console for details.`
+          : 'All shop records have been successfully imported.',
+      );
       window.location.reload();
     } catch (err) {
       alert(err.message || 'Import failed.');
@@ -341,7 +349,32 @@ export const useProfile = () => {
         setDeletionReason('');
         setIsReasonModalOpen(true);
       } else if (privacyAction === 'IMPORT') {
-        setPrivacyError('JSON import is not available in v1.');
+        if (!importJsonData) {
+          setPrivacyError('Please select a valid StitchCraft JSON backup file.');
+          return;
+        }
+        // Step 1: Dry-run preview against /v1/account/import
+        const previewRes = await api.post('/account/import', {
+          dryRun: true,
+          onDuplicate: 'skip',
+          data: importJsonData,
+        });
+        const preview = unwrapData(previewRes);
+        const summary = preview?.summary || {};
+        const totalInsert = Object.values(summary).reduce((s, t) => s + Number(t?.wouldInsert || 0), 0);
+        const totalDupes = Object.values(summary).reduce((s, t) => s + Number(t?.duplicates || 0), 0);
+        const errCount = Array.isArray(preview?.errors) ? preview.errors.length : 0;
+
+        const proceed = window.confirm(
+          `Dry-run preview:\n` +
+          `• New records to insert: ${totalInsert}\n` +
+          `• Existing duplicates: ${totalDupes}\n` +
+          `• Validation warnings: ${errCount}\n\n` +
+          `Proceed with import (skipping duplicates)?`,
+        );
+        if (!proceed) return;
+
+        await performImport('skip');
       }
     } catch (err) {
       setPrivacyError(err.message || 'Request failed. Please try again.');
@@ -394,6 +427,18 @@ export const useProfile = () => {
     setPasswordFieldErrors({});
     setPasswordLoading(true);
     try {
+      // Re-authenticate current password before allowing password change.
+      if (!user?.email) {
+        throw new Error('Unable to verify account email. Please sign in again.');
+      }
+      const { error: verifyError } = await supabase.auth.signInWithPassword({
+        email: user.email,
+        password: passwordForm.currentPassword,
+      });
+      if (verifyError) {
+        throw new Error('Current password is incorrect.');
+      }
+
       const { error } = await supabase.auth.updateUser({
         password: passwordForm.newPassword,
       });

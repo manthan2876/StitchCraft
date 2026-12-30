@@ -182,5 +182,18 @@
   "my_jobs": "My Jobs",
   "assigned_to_me": "Assigned to Me",
   "mark_ready": "Mark Ready",
-  "no_assigned_jobs": "No jobs assigned currently"
+  "no_assigned_jobs": "No jobs assigned currently",
+  "client_settings": "Client Settings",
+  "existing_client": "Existing Client",
+  "new_profile": "New Profile",
+  "garments_in_order": "Garments in Order",
+  "add_garment": "Add Garment",
+  "delivery_and_payment": "Delivery & Payment",
+  "remaining_dues": "REMAINING DUES",
+  "create_order_lock_ledger": "Create Order & Lock to Ledger",
+  "order_placed": "Order Placed!",
+  "saved_offline": "Saved Offline!",
+  "send_whatsapp_confirmation": "Send WhatsApp Confirmation",
+  "start_stitching": "Start Stitching",
+  "deliver": "Deliver"
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/widgets/voice_text_field.dart';
@@ -20,6 +20,13 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _passwordController = TextEditingController(text: '');
   final _authService = AuthService();
   bool _isLoading = false;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
 
   Future<void> _handleLogin() async {
     setState(() => _isLoading = true);
@@ -175,7 +182,9 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         );
                       } catch (e) {
-                        setDialogState(() => isSending = false);
+                        if (dialogCtx.mounted) {
+                          setDialogState(() => isSending = false);
+                        }
                         if (!mounted) return;
                         messenger.showSnackBar(
                           SnackBar(

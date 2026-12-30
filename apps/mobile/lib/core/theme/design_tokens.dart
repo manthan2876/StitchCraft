@@ -1,27 +1,33 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 abstract final class AppColors {
-  static const action = Color(0xFF2B3A67);
-  static const darkAction = Color(0xFFA9B6DD);
+  // Exact palette from docs/StitchCraft mobile app build document.md
+  static const action = Color(0xFF2C3A66);
+  static const darkAction = Color(0xFFAEBBE8);
+  static const darkOnAction = Color(0xFF17203F);
   static const paper = Color(0xFFF6F2EA);
   static const ticket = Color(0xFFFFFFFF);
   static const hairline = Color(0xFFE2DBCD);
-  static const ink = Color(0xFF1F1B16);
-  static const late = Color(0xFFB3372B);
-  static const done = Color(0xFF2F6B4F);
-  static const pending = Color(0xFFA8741A);
+  static const ink = Color(0xFF1E1B16);
+  static const late = Color(0xFFA8322A);
+  static const done = Color(0xFF216347);
+  static const pending = Color(0xFF8A5A00);
 
   static const darkBackground = Color(0xFF1C1A17);
-  static const darkTicket = Color(0xFF27241F);
+  static const darkTicket = Color(0xFF28251F);
   static const darkHairline = Color(0xFF4A443A);
-  static const darkText = Color(0xFFF6F2EA);
-  static const darkMutedText = Color(0xFFC2B9A8);
-  static const mutedText = Color(0xFF5C625F);
+  static const darkText = Color(0xFFF4F0E8);
+  static const darkMutedText = Color(0xFFC4BDB0);
+  static const darkDone = Color(0xFF7FD0A8);
+  static const darkPending = Color(0xFFF0C36A);
+  static const darkLate = Color(0xFFFF9A90);
+  static const mutedText = Color(0xFF5E584E);
 }
 
 abstract final class AppSpacing {
   static const double xSmall = 4;
   static const double small = 8;
+  static const double insideCard = 12;
   static const double medium = 16;
   static const double large = 24;
 }
@@ -65,7 +71,7 @@ abstract final class AppTypography {
   static const double bodySmallSize = 14;
   static const double labelLargeSize = 16;
   static const double labelMediumSize = 14;
-  static const double labelSmallSize = 12;
+  static const double labelSmallSize = 14;
 
   static TextStyle style({
     required double size,

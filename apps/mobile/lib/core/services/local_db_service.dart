@@ -84,16 +84,17 @@ class LocalDatabaseService {
     return key;
   }
 
+  static const int _dbVersion = 1;
+
   Future<Database> _initDatabase() async {
-    final path = p.join(await getDatabasesPath(), 'stitchcraft_v1.db');
+    final path = p.join(await getDatabasesPath(), 'stitchcraft_v2.db');
     final secureKey = await _getOrGenerateDatabaseKey();
 
     try {
       final db = await openDatabase(
         path,
         password: secureKey,
-            version:
-            10, // Incremented to 10 for garment tables and photo sync (P1)
+        version: _dbVersion, // Clean v2 schema: households, garment_catalog, paise-only ints
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onConfigure: (db) async {
@@ -135,8 +136,7 @@ class LocalDatabaseService {
         final recoveredDb = await openDatabase(
           path,
           password: secureKey,
-          version:
-              9, // Incremented to 9 for mutation outbox and sync durability (P0-04)
+          version: _dbVersion,
           onCreate: _onCreate,
           onUpgrade: _onUpgrade,
           onConfigure: (db) async {
@@ -203,18 +203,111 @@ class LocalDatabaseService {
 
   Future<void> _ensureAllRequiredColumns(Database db) async {
     try {
-      // 1. Ensure order_payments and mutation_outbox tables exist (Phase 2, 6.2)
+      // 1. Ensure core v2 tables exist for upgraded installs
       await db.execute('''
-        CREATE TABLE IF NOT EXISTS order_payments (
+        CREATE TABLE IF NOT EXISTS users (
           id TEXT PRIMARY KEY,
-          order_id TEXT NOT NULL,
-          amount REAL NOT NULL,
-          payment_method TEXT,
-          date INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          phone TEXT NOT NULL,
+          role TEXT NOT NULL,
           shop_id TEXT,
-          version INTEGER DEFAULT 1,
-          sync_status INTEGER DEFAULT 1,
+          sync_status INTEGER NOT NULL DEFAULT 1,
           updated_at INTEGER NOT NULL
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS households (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          family_name TEXT NOT NULL,
+          phone TEXT,
+          address TEXT,
+          area TEXT,
+          version INTEGER NOT NULL DEFAULT 1,
+          seq INTEGER NOT NULL DEFAULT 0,
+          sync_status INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0,
+          deleted_at INTEGER
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS garment_catalog (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          default_price_paise INTEGER NOT NULL DEFAULT 0,
+          measurement_fields_json TEXT NOT NULL DEFAULT '[]',
+          sample_image_path TEXT,
+          version INTEGER NOT NULL DEFAULT 1,
+          seq INTEGER NOT NULL DEFAULT 0,
+          sync_status INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0,
+          deleted_at INTEGER
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS payments (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          order_id TEXT NOT NULL,
+          kind TEXT NOT NULL DEFAULT 'payment',
+          amount_paise INTEGER NOT NULL,
+          method TEXT,
+          paid_at TEXT NOT NULL,
+          reverses_id TEXT,
+          version INTEGER NOT NULL DEFAULT 1,
+          seq INTEGER NOT NULL DEFAULT 0,
+          sync_status INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS garments (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          order_id TEXT NOT NULL,
+          tag_no INTEGER NOT NULL DEFAULT 0,
+          garment_type TEXT NOT NULL DEFAULT '',
+          due_date TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending',
+          urgent INTEGER NOT NULL DEFAULT 0,
+          price_paise INTEGER NOT NULL DEFAULT 0,
+          lining_paise INTEGER NOT NULL DEFAULT 0,
+          alteration_count INTEGER NOT NULL DEFAULT 0,
+          has_sample INTEGER NOT NULL DEFAULT 0,
+          sample_returned_at INTEGER,
+          delivered_at INTEGER,
+          notes TEXT,
+          version INTEGER NOT NULL DEFAULT 1,
+          seq INTEGER NOT NULL DEFAULT 0,
+          sync_status INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0,
+          deleted_at INTEGER
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS garment_photos (
+          id TEXT PRIMARY KEY,
+          shop_id TEXT NOT NULL,
+          garment_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          storage_path TEXT NOT NULL,
+          local_path TEXT,
+          version INTEGER NOT NULL DEFAULT 1,
+          seq INTEGER NOT NULL DEFAULT 0,
+          sync_status INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL DEFAULT 0,
+          deleted_at INTEGER
         )
       ''');
 
@@ -226,149 +319,72 @@ class LocalDatabaseService {
           entity_id TEXT NOT NULL,
           operation TEXT NOT NULL,
           payload TEXT NOT NULL,
-          base_version INTEGER DEFAULT 1,
+          base_version INTEGER NOT NULL DEFAULT 1,
           client_mutation_id TEXT NOT NULL UNIQUE,
           status TEXT NOT NULL DEFAULT 'pending',
           retry_count INTEGER NOT NULL DEFAULT 0,
           last_error TEXT,
+          conflict_server_json TEXT,
           created_at TEXT NOT NULL,
-          updated_at TEXT NOT NULL,
-          -- Backward compatibility aliases
-          table_name TEXT,
-          record_id TEXT,
-          action TEXT,
-          idempotency_key TEXT,
-          attempts INTEGER DEFAULT 0,
-          max_attempts INTEGER DEFAULT 5,
-          next_retry INTEGER,
-          conflict_state TEXT DEFAULT 'none'
+          updated_at TEXT NOT NULL
         )
       ''');
 
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS inventory_movements (
-          id TEXT PRIMARY KEY,
-          shop_id TEXT NOT NULL,
-          inventory_item_id TEXT NOT NULL,
-          order_id TEXT,
-          movement_type TEXT NOT NULL,
-          quantity REAL NOT NULL,
-          previous_balance REAL NOT NULL,
-          new_balance REAL NOT NULL,
-          reference TEXT,
-          reason TEXT,
-          recorded_by TEXT,
-          created_at TEXT NOT NULL,
-          sync_status INTEGER DEFAULT 1,
-          updated_at INTEGER NOT NULL
-        )
-      ''');
+      // 2. Ensure v2 columns on customers
+      await _ensureColumnExists(db, 'customers', 'shop_id', 'TEXT');
+      await _ensureColumnExists(db, 'customers', 'household_id', 'TEXT');
+      await _ensureColumnExists(db, 'customers', 'address', 'TEXT');
+      await _ensureColumnExists(db, 'customers', 'notes', 'TEXT');
+      await _ensureColumnExists(db, 'customers', 'version', 'INTEGER DEFAULT 1');
+      await _ensureColumnExists(db, 'customers', 'seq', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'customers', 'created_at', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'customers', 'deleted_at', 'INTEGER');
 
-      // Ensure versioning columns for optimistic concurrency (Phase 2, 6.3)
-      await _ensureColumnExists(
-        db,
-        'customers',
-        'version',
-        'INTEGER DEFAULT 1',
-      );
+      // 3. Ensure v2 columns on orders (including cancelled_at, order_number, total_paise)
+      await _ensureColumnExists(db, 'orders', 'shop_id', 'TEXT');
+      await _ensureColumnExists(db, 'orders', 'order_number', 'TEXT');
+      await _ensureColumnExists(db, 'orders', 'tag_no', 'INTEGER');
+      await _ensureColumnExists(db, 'orders', 'ordered_on', 'TEXT');
+      await _ensureColumnExists(db, 'orders', 'total_paise', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'orders', 'notes', 'TEXT');
+      await _ensureColumnExists(db, 'orders', 'measurements_snapshot_json', 'TEXT');
+      await _ensureColumnExists(db, 'orders', 'cancelled_at', 'INTEGER');
       await _ensureColumnExists(db, 'orders', 'version', 'INTEGER DEFAULT 1');
-      await _ensureColumnExists(
-        db,
-        'inventory',
-        'version',
-        'INTEGER DEFAULT 1',
-      );
-      await _ensureColumnExists(db, 'expenses', 'version', 'INTEGER DEFAULT 1');
-      await _ensureColumnExists(
-        db,
-        'order_payments',
-        'version',
-        'INTEGER DEFAULT 1',
-      );
+      await _ensureColumnExists(db, 'orders', 'seq', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'orders', 'created_at', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'orders', 'deleted_at', 'INTEGER');
 
-      // Ensure mutation_outbox schema columns
+      // 4. Ensure v2 columns on garments
+      await _ensureColumnExists(db, 'garments', 'notes', 'TEXT');
+      await _ensureColumnExists(db, 'garments', 'version', 'INTEGER DEFAULT 1');
+      await _ensureColumnExists(db, 'garments', 'seq', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'garments', 'created_at', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'garments', 'deleted_at', 'INTEGER');
+
+      // 5. Ensure v2 columns on measurements
+      await _ensureColumnExists(db, 'measurements', 'shop_id', 'TEXT');
+      await _ensureColumnExists(db, 'measurements', 'garment_type', 'TEXT');
+      await _ensureColumnExists(db, 'measurements', 'taken_on', 'TEXT');
+      await _ensureColumnExists(db, 'measurements', 'version', 'INTEGER DEFAULT 1');
+      await _ensureColumnExists(db, 'measurements', 'seq', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'measurements', 'created_at', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'measurements', 'deleted_at', 'INTEGER');
+
+      // 6. Ensure v2 columns on garment_photos
+      await _ensureColumnExists(db, 'garment_photos', 'local_path', 'TEXT');
+      await _ensureColumnExists(db, 'garment_photos', 'version', 'INTEGER DEFAULT 1');
+      await _ensureColumnExists(db, 'garment_photos', 'seq', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'garment_photos', 'created_at', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'garment_photos', 'deleted_at', 'INTEGER');
+
+      // 7. Ensure mutation_outbox schema columns
       await _ensureColumnExists(db, 'mutation_outbox', 'shop_id', 'TEXT');
       await _ensureColumnExists(db, 'mutation_outbox', 'entity_type', 'TEXT');
       await _ensureColumnExists(db, 'mutation_outbox', 'entity_id', 'TEXT');
       await _ensureColumnExists(db, 'mutation_outbox', 'operation', 'TEXT');
-      await _ensureColumnExists(
-        db,
-        'mutation_outbox',
-        'client_mutation_id',
-        'TEXT',
-      );
-      await _ensureColumnExists(
-        db,
-        'mutation_outbox',
-        'retry_count',
-        'INTEGER DEFAULT 0',
-      );
-
-      // 2. Ensure shop_id on all tenant-isolated tables
-      await _ensureColumnExists(db, 'orders', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'customers', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'expenses', 'shop_id', 'TEXT');
-      await _ensureColumnExists(
-        db,
-        'expenses',
-        'type',
-        "TEXT DEFAULT 'expense'",
-      );
-      await _ensureColumnExists(db, 'order_payments', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'inventory', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'repair_jobs', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'measurements', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'lining_items', 'shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'gallery_items', 'shop_id', 'TEXT');
-
-      // 3. Ensure order delegation & styling columns
-      await _ensureColumnExists(db, 'orders', 'delegated_to_shop_id', 'TEXT');
-      await _ensureColumnExists(db, 'orders', 'delegated_to_shop_name', 'TEXT');
-      await _ensureColumnExists(db, 'orders', 'delegated_to_phone', 'TEXT');
-      await _ensureColumnExists(
-        db,
-        'orders',
-        'delegation_status',
-        "TEXT DEFAULT 'none'",
-      );
-      await _ensureColumnExists(db, 'orders', 'origin_shop_name', 'TEXT');
-      await _ensureColumnExists(db, 'orders', 'origin_phone', 'TEXT');
-      await _ensureColumnExists(db, 'orders', 'delegated_notes', 'TEXT');
-      await _ensureColumnExists(
-        db,
-        'orders',
-        'delegated_cost',
-        'REAL DEFAULT 0.0',
-      );
-      await _ensureColumnExists(db, 'orders', 'fabric_photo_url', 'TEXT');
-      await _ensureColumnExists(
-        db,
-        'orders',
-        'astar_required',
-        'INTEGER DEFAULT 0',
-      );
-      await _ensureColumnExists(db, 'orders', 'astar_source', 'TEXT');
-      await _ensureColumnExists(db, 'orders', 'astar_cost', 'REAL DEFAULT 0.0');
-
-      // 4. Ensure customer physical and preference columns
-      await _ensureColumnExists(db, 'customers', 'physical_attributes', 'TEXT');
-      await _ensureColumnExists(db, 'customers', 'soft_preferences', 'TEXT');
-      await _ensureColumnExists(db, 'customers', 'ltv', 'REAL DEFAULT 0.0');
-
-      // 5. Ensure measurement columns
-      await _ensureColumnExists(
-        db,
-        'measurements',
-        'measurement_mode',
-        'TEXT DEFAULT "body"',
-      );
-      await _ensureColumnExists(db, 'measurements', 'garment_type', 'TEXT');
-      await _ensureColumnExists(
-        db,
-        'measurements',
-        'stretch_factor',
-        'INTEGER DEFAULT 0',
-      );
+      await _ensureColumnExists(db, 'mutation_outbox', 'client_mutation_id', 'TEXT');
+      await _ensureColumnExists(db, 'mutation_outbox', 'retry_count', 'INTEGER DEFAULT 0');
+      await _ensureColumnExists(db, 'mutation_outbox', 'conflict_server_json', 'TEXT');
     } catch (e) {
       developer.log(
         'Warning: _ensureAllRequiredColumns encountered an error: $e',
@@ -644,7 +660,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'customers',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
       );
     }
@@ -731,18 +747,22 @@ class LocalDatabaseService {
       final List<dynamic> whereArgs;
       if (shopId != null && shopId.isNotEmpty) {
         whereClause =
-            'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = \'\' OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
-        whereArgs = [shopId, shopId];
+            'WHERE orders.deleted_at IS NULL AND orders.sync_status != 2 AND orders.shop_id = ?';
+        whereArgs = [shopId];
       } else {
-        whereClause = 'WHERE orders.sync_status != 2';
+        whereClause =
+            'WHERE orders.deleted_at IS NULL AND orders.sync_status != 2';
         whereArgs = [];
       }
       final results = await db!.rawQuery('''
-        SELECT orders.*, customers.phone AS customer_phone 
-        FROM orders 
-        LEFT JOIN customers ON orders.customer_id = customers.id 
-        $whereClause 
-        ORDER BY orders.order_date DESC
+        SELECT
+          orders.*,
+          customers.name AS customer_name,
+          customers.phone AS customer_phone
+        FROM orders
+        LEFT JOIN customers ON orders.customer_id = customers.id
+        $whereClause
+        ORDER BY orders.ordered_on DESC, orders.created_at DESC
       ''', whereArgs);
       return results.map((row) {
         final map = Map<String, dynamic>.from(row);
@@ -752,37 +772,7 @@ class LocalDatabaseService {
         return map;
       }).toList();
     } catch (e) {
-      final msg = e.toString().toLowerCase();
-      if (msg.contains('no such column')) {
-        await _ensureAllRequiredColumns(db!);
-        try {
-          final String whereClause;
-          final List<dynamic> whereArgs;
-          if (shopId != null && shopId.isNotEmpty) {
-            whereClause =
-                'WHERE orders.sync_status != 2 AND (orders.shop_id IS NULL OR orders.shop_id = \'\' OR orders.shop_id = ? OR orders.delegated_to_shop_id = ?)';
-            whereArgs = [shopId, shopId];
-          } else {
-            whereClause = 'WHERE orders.sync_status != 2';
-            whereArgs = [];
-          }
-          final retryResults = await db.rawQuery('''
-            SELECT orders.*, customers.phone AS customer_phone 
-            FROM orders 
-            LEFT JOIN customers ON orders.customer_id = customers.id 
-            $whereClause 
-            ORDER BY orders.order_date DESC
-          ''', whereArgs);
-          return retryResults.map((row) {
-            final map = Map<String, dynamic>.from(row);
-            if (map['phone'] == null || (map['phone'] as String).isEmpty) {
-              map['phone'] = map['customer_phone'] ?? '';
-            }
-            return map;
-          }).toList();
-        } catch (_) {}
-      }
-      return getRecords('orders', orderBy: 'order_date DESC');
+      return getRecords('orders', orderBy: 'ordered_on DESC, created_at DESC');
     }
   }
 
@@ -795,7 +785,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'expenses',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
         orderBy: 'date DESC',
       );
@@ -818,7 +808,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'repair_jobs',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
         orderBy: 'created_date DESC',
       );
@@ -844,7 +834,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'gallery_items',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
         orderBy: 'updated_at DESC',
       );
@@ -860,7 +850,7 @@ class LocalDatabaseService {
     if (shopId != null && shopId.isNotEmpty) {
       return getRecords(
         'inventory',
-        where: 'shop_id IS NULL OR shop_id = "" OR shop_id = ?',
+        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
         whereArgs: [shopId],
       );
     }
@@ -894,7 +884,7 @@ class LocalDatabaseService {
         return await db!.query(
           'order_payments',
           where:
-              'sync_status != 2 AND (shop_id IS NULL OR shop_id = "" OR shop_id = ?)',
+              'sync_status != 2 AND (shop_id IS NULL OR shop_id = \'\' OR shop_id = ?)',
           whereArgs: [shopId],
           orderBy: 'date DESC',
         );
@@ -928,8 +918,11 @@ class LocalDatabaseService {
     final tables = [
       'orders',
       'order_payments',
+      'payments',
       'expenses',
       'customers',
+      'households',
+      'garment_catalog',
       'measurements',
       'inventory',
       'repair_jobs',
@@ -940,6 +933,9 @@ class LocalDatabaseService {
       'shop_settings',
       'garments',
       'garment_photos',
+      'notifications',
+      'mutation_outbox',
+      'sync_lock',
     ];
     for (final table in tables) {
       try {

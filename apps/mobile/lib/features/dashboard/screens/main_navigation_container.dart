@@ -1,13 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/features/dashboard/screens/dashboard_screen.dart';
 import 'package:stitchcraft/features/orders/screens/order_list_screen.dart';
-import 'package:stitchcraft/features/khata/screens/khata_screen.dart';
 import 'package:stitchcraft/features/orders/screens/customer_list_screen.dart';
-import 'package:stitchcraft/features/dashboard/screens/more_hub_screen.dart';
+import 'package:stitchcraft/features/khata/screens/khata_screen.dart';
 
 class MainNavigationContainer extends StatefulWidget {
   const MainNavigationContainer({super.key});
@@ -31,7 +30,6 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
       const OrderListScreen(title: 'Orders', statusFilter: 'all', isTab: true),
       const CustomerListScreen(isTab: true),
       const KhataScreen(initialTabIndex: 0, isTab: true),
-      const MoreHubScreen(),
     ];
   }
 
@@ -118,31 +116,23 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
                   theme,
                 ),
               ),
-              Expanded(
-                child: _buildNavItem(
-                  2,
-                  Icons.people_outline,
-                  context.loc.customers,
-                  theme,
-                ),
-              ),
               SizedBox(
                 width: AppSizes.minTouchTarget,
                 child: _buildMiddleActionButton(),
               ),
               Expanded(
                 child: _buildNavItem(
-                  3,
-                  Icons.account_balance_wallet_outlined,
-                  context.loc.udhar_ledger,
+                  2,
+                  Icons.groups_outlined,
+                  context.loc.customers,
                   theme,
                 ),
               ),
               Expanded(
                 child: _buildNavItem(
-                  4,
-                  Icons.more_horiz,
-                  context.loc.more,
+                  3,
+                  Icons.account_balance_wallet_outlined,
+                  context.loc.payments,
                   theme,
                 ),
               ),
@@ -215,7 +205,7 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
           color: colorScheme.onPrimary,
           size: AppSizes.iconMedium,
         ),
-        onPressed: () => Navigator.pushNamed(context, '/create_order_customer'),
+        onPressed: () => Navigator.pushNamed(context, '/create_order'),
       ),
     );
   }

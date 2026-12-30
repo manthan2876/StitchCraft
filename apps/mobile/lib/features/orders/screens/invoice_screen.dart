@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
@@ -97,7 +97,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                       if (_searchQuery.isNotEmpty) {
                         setState(() => _searchQuery = '');
                       } else {
-                        Navigator.pushNamed(context, '/create_order_customer');
+                        Navigator.pushNamed(context, '/create_order');
                       }
                     },
                   )

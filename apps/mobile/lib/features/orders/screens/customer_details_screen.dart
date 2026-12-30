@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/neo_card.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
+import 'package:stitchcraft/core/services/whatsapp_service.dart';
 import 'package:stitchcraft/core/utils/phone_utils.dart';
 import 'package:stitchcraft/core/widgets/state_views.dart';
 import 'package:stitchcraft/features/orders/widgets/add_measurements_bottom_sheet.dart';
@@ -43,8 +44,13 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_customerData == null) {
-      final customerId = ModalRoute.of(context)!.settings.arguments as String;
-      _loadCustomerDetails(customerId);
+      final args = ModalRoute.of(context)?.settings.arguments;
+      final customerId = args is String
+          ? args
+          : (args is Map ? (args['id'] ?? args['customerId'] ?? '').toString() : '');
+      if (customerId.isNotEmpty) {
+        _loadCustomerDetails(customerId);
+      }
     }
   }
 
@@ -53,48 +59,81 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
 
     Map<String, dynamic>? profile;
 
-    // 1. Attempt loading from backend REST API
+    // 1. Offline-first: read local SQLite immediately with zero network wait.
     try {
-      final token = await _authService.getToken();
-      if (token != null) {
-        final response = await http.get(
-          Uri.parse('${AuthService.baseUrl}/customers/$customerId'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        ).timeout(const Duration(seconds: 8));
-
-        if (response.statusCode == 200) {
-          final decoded = json.decode(response.body);
-          if (decoded is Map<String, dynamic>) {
-            profile = decoded;
+      final localCust = await _localDb.getRecordById('customers', customerId);
+      if (localCust != null) {
+        profile = Map<String, dynamic>.from(localCust);
+      } else {
+        // Look up by clean phone if customerId is a phone number
+        final allCust = await _localDb.getCustomers();
+        final cleanArg = PhoneUtils.sanitizePhoneNumber(customerId);
+        for (final c in allCust) {
+          if (PhoneUtils.sanitizePhoneNumber(c['phone'] ?? '') == cleanArg) {
+            profile = Map<String, dynamic>.from(c);
+            break;
           }
         }
       }
-    } catch (e) {
-      developer.log("Remote customer fetch note: $e");
+    } catch (localErr) {
+      developer.log("Local customer fetch note: $localErr");
     }
 
-    // 2. Offline / local fallback if remote profile is null
+    // 2. Fallback to backend REST API only when not found locally.
     if (profile == null) {
       try {
-        final localCust = await _localDb.getRecordById('customers', customerId);
-        if (localCust != null) {
-          profile = Map<String, dynamic>.from(localCust);
-        } else {
-          // Look up by clean phone if customerId is a phone number
-          final allCust = await _localDb.getCustomers();
-          final cleanArg = PhoneUtils.sanitizePhoneNumber(customerId);
-          for (final c in allCust) {
-            if (PhoneUtils.sanitizePhoneNumber(c['phone'] ?? '') == cleanArg) {
-              profile = Map<String, dynamic>.from(c);
-              break;
+        final token = await _authService.getToken();
+        if (token != null) {
+          final response = await http.get(
+            Uri.parse('${AuthService.baseUrl}/customers/$customerId'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          ).timeout(const Duration(seconds: 8));
+
+          if (response.statusCode == 200) {
+            final decoded = json.decode(response.body);
+            if (decoded is Map<String, dynamic>) {
+              final dataMap = decoded['data'] is Map<String, dynamic>
+                  ? decoded['data'] as Map<String, dynamic>
+                  : decoded;
+              final custObj = dataMap['customer'] is Map<String, dynamic>
+                  ? Map<String, dynamic>.from(
+                      dataMap['customer'] as Map<String, dynamic>,
+                    )
+                  : Map<String, dynamic>.from(dataMap);
+
+              if (dataMap['orders'] is List && custObj['orders'] == null) {
+                custObj['orders'] = dataMap['orders'];
+              }
+              profile = custObj;
+
+              // Cache locally (never overwriting pending edits)
+              final cid = (custObj['id'] ?? custObj['_id'] ?? '').toString();
+              if (cid.isNotEmpty &&
+                  !await _localDb.hasPendingMutation('customers', cid)) {
+                try {
+                  final nowMs = DateTime.now().millisecondsSinceEpoch;
+                  await _localDb.insertRecord('customers', {
+                    'id': cid,
+                    'shop_id': (custObj['shop_id'] ?? '').toString(),
+                    'name': (custObj['name'] ?? 'Customer').toString(),
+                    'phone': (custObj['phone'] ?? '').toString(),
+                    'email': (custObj['email'] ?? '').toString(),
+                    'version': (custObj['version'] as num?)?.toInt() ?? 1,
+                    'seq': (custObj['seq'] as num?)?.toInt() ?? 0,
+                    'sync_status': 0,
+                    'created_at': nowMs,
+                    'updated_at': nowMs,
+                  }, fromRepository: true);
+                } catch (_) {}
+              }
             }
           }
         }
-      } catch (localErr) {
-        developer.log("Local customer fetch note: $localErr");
+      } catch (e) {
+        developer.log("Remote customer fetch note: $e");
       }
     }
 
@@ -147,7 +186,7 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
             'price': (lo['total_amount'] as num?)?.toDouble() ?? 0.0,
             'total_amount': (lo['total_amount'] as num?)?.toDouble() ?? 0.0,
             'advance_amount': (lo['advance_amount'] as num?)?.toDouble() ?? 0.0,
-            'status': lo['status'] ?? 'Incoming',
+            'status': lo['status'] ?? 'Pending',
             'garmentType': lo['item_types'] ?? lo['description'] ?? 'Custom Order',
             'apparelType': lo['item_types'] ?? lo['description'] ?? 'Custom Order',
             'date': lo['order_date'] != null
@@ -171,7 +210,81 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
 
     profile['orders'] = existingOrders;
 
-    // 4. Local Measurements Retrieval fallback if empty
+    // 4. Remote /v1 Measurements retrieval (single 'profile' record merged with any legacy rows)
+    try {
+      final token = await _authService.getToken();
+      if (token != null && token.isNotEmpty) {
+        final resolvedCustId = (profile['_id'] ?? profile['id'] ?? customerId).toString();
+        final measRes = await http
+            .get(
+              Uri.parse('${AuthService.baseUrl}/customers/$resolvedCustId/measurements'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 8));
+        if (measRes.statusCode == 200) {
+          final decoded = json.decode(measRes.body);
+          final data = decoded is Map ? (decoded['data'] ?? decoded) : null;
+          final rows = data is Map && data['measurements'] is List
+              ? data['measurements'] as List
+              : const [];
+          if (rows.isNotEmpty) {
+            final Map<String, dynamic> merged = {};
+            for (final row in rows.reversed) {
+              if (row is Map && row['garment_type']?.toString().toLowerCase() != 'profile') {
+                final vals = row['values'];
+                if (vals is Map) {
+                  vals.forEach((k, v) {
+                    if (v != null && v.toString().trim().isNotEmpty) {
+                      merged[k.toString()] = v;
+                    }
+                  });
+                }
+              }
+            }
+            for (final row in rows) {
+              if (row is Map && row['garment_type']?.toString().toLowerCase() == 'profile') {
+                final vals = row['values'];
+                if (vals is Map) {
+                  vals.forEach((k, v) {
+                    if (v != null && v.toString().trim().isNotEmpty) {
+                      merged[k.toString()] = v;
+                    }
+                  });
+                }
+              }
+            }
+
+            final Map<String, dynamic> shirtMap = {};
+            final Map<String, dynamic> pantMap = {};
+            const pantKeys = {'inseam', 'thigh', 'rise', 'bottom', 'knee'};
+            merged.forEach((k, v) {
+              if (k == 'notes') return;
+              if (pantKeys.contains(k.toLowerCase())) {
+                pantMap[k] = v;
+              } else {
+                shirtMap[k] = v;
+              }
+            });
+            if (merged.containsKey('waist')) pantMap['waist'] = merged['waist'];
+            if (merged.containsKey('hips')) pantMap['hips'] = merged['hips'];
+            if (merged.containsKey('length')) pantMap['length'] = merged['length'];
+
+            profile['measurements'] = {
+              'profile': merged,
+              'shirt': shirtMap,
+              'pant': pantMap,
+            };
+          }
+        }
+      }
+    } catch (e) {
+      developer.log("Remote /v1 measurements note: $e");
+    }
+
+    // 5. Local Measurements Retrieval fallback if empty
     if (profile['measurements'] == null ||
         ((profile['measurements']['shirt'] == null || (profile['measurements']['shirt'] as Map).isEmpty) &&
          (profile['measurements']['pant'] == null || (profile['measurements']['pant'] as Map).isEmpty))) {
@@ -183,7 +296,8 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
         final Map<String, dynamic> pantMap = {};
 
         for (final m in localMeasures) {
-          final type = (m['item_type'] ?? '').toString().toLowerCase();
+          final type =
+              (m['garment_type'] ?? m['item_type'] ?? '').toString().toLowerCase();
           final rawJson = m['measurements_json'] as String?;
           if (rawJson != null && rawJson.isNotEmpty) {
             try {
@@ -237,13 +351,6 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
     return hasShirt || hasPant;
   }
 
-  bool _hasVal(dynamic val) {
-    if (val == null) return false;
-    if (val is num) return val > 0;
-    if (val is String) return val.trim().isNotEmpty && val != '0' && val != '0.0';
-    return false;
-  }
-
   void _openMeasurementSheet({String initialType = 'shirt'}) {
     if (_customerData == null) return;
     final customerId = (_customerData!['_id'] ?? _customerData!['id'] ?? '').toString();
@@ -289,7 +396,7 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
                 final custPhone = (_customerData!['phone'] ?? '').toString();
                 Navigator.pushNamed(
                   context,
-                  '/create_order_step1',
+                  '/create_order',
                   arguments: {
                     'customerId': custId,
                     'customerName': custName,
@@ -403,16 +510,20 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
                                       foregroundColor: Colors.white,
                                       iconColor: Colors.white,
                                       onTap: () async {
-                                        final clean = _customerData!['phone']
-                                            .toString()
-                                            .replaceAll(RegExp(r'\D'), '');
-                                        final target = clean.startsWith('91') || clean.length != 10
-                                            ? clean
-                                            : '91$clean';
-                                        final uri = Uri.parse('https://wa.me/$target');
-                                        if (await canLaunchUrl(uri)) {
-                                          await launchUrl(uri,
-                                              mode: LaunchMode.externalApplication);
+                                        final launched = await WhatsAppService().openWhatsApp(
+                                          phoneNumber: _customerData!['phone'].toString(),
+                                          message: WhatsAppService.buildGreetingMessage(
+                                            customerName: _customerData!['name']?.toString(),
+                                            languageCode: Localizations.localeOf(context).languageCode,
+                                          ),
+                                        );
+                                        if (!launched && context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(
+                                              content: Text('Could not open WhatsApp. Please check the phone number and ensure WhatsApp is installed.'),
+                                              backgroundColor: AppTheme.alertRed,
+                                            ),
+                                          );
                                         }
                                       },
                                     ),
@@ -427,7 +538,7 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
                               onPressed: () {
                                 Navigator.pushNamed(
                                   context,
-                                  '/create_order_step1',
+                                  '/create_order',
                                   arguments: {
                                     'customer': _customerData,
                                     'measurements': _customerData?['measurements'],
@@ -478,6 +589,8 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
                       ),
                       const SizedBox(height: 8),
                       Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: theme.cardTheme.color ?? AppTheme.darkCard,
                           borderRadius: BorderRadius.circular(12),
@@ -485,34 +598,105 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
                             color: theme.colorScheme.outline.withValues(alpha: 0.3),
                           ),
                         ),
-                        child: Column(
-                          children: [
-                            TabBar(
-                              controller: _tabController,
-                              indicatorColor: AppTheme.brandPurple,
-                              labelColor: theme.colorScheme.primary,
-                              unselectedLabelColor: AppTheme.darkGrey,
-                              tabs: const [
-                                Tab(text: 'Shirt (શર્ટ / कुर्ता)'),
-                                Tab(text: 'Pant (પેન્ટ / सलवार)'),
-                              ],
-                            ),
-                            SizedBox(
-                              height: 250,
-                              child: TabBarView(
-                                controller: _tabController,
-                                children: [
-                                  _buildShirtTab(
-                                    _customerData!['measurements']?['shirt'] ?? {},
-                                  ),
-                                  _buildPantTab(
-                                    _customerData!['measurements']?['pant'] ?? {},
-                                  ),
-                                ],
+                        child: (() {
+                          final mRoot = _customerData?['measurements'];
+                          final Map<String, dynamic> combined = {};
+                          if (mRoot is Map) {
+                            if (mRoot['profile'] is Map) {
+                              (mRoot['profile'] as Map).forEach((k, v) {
+                                if (k != 'notes' && v != null && v.toString().trim().isNotEmpty) {
+                                  combined[k.toString()] = v;
+                                }
+                              });
+                            } else {
+                              for (final key in ['shirt', 'pant']) {
+                                if (mRoot[key] is Map) {
+                                  (mRoot[key] as Map).forEach((k, v) {
+                                    if (k != 'notes' && v != null && v.toString().trim().isNotEmpty) {
+                                      combined[k.toString()] = v;
+                                    }
+                                  });
+                                }
+                              }
+                            }
+                          }
+                          final notesVal = (mRoot is Map && mRoot['profile'] is Map)
+                              ? (mRoot['profile']['notes']?.toString() ?? '')
+                              : '';
+
+                          if (combined.isEmpty && notesVal.trim().isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              child: Center(
+                                child: Text(
+                                  'No measurements saved yet.',
+                                  style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
+                            );
+                          }
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (combined.isNotEmpty)
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: combined.entries.map((e) {
+                                    final label = e.key
+                                        .replaceAllMapped(RegExp(r'([A-Z])'), (m) => ' ${m[1]}')
+                                        .trim();
+                                    return Container(
+                                      width: 98,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: theme.scaffoldBackgroundColor,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: theme.colorScheme.outline.withValues(alpha: 0.25),
+                                        ),
+                                      ),
+                                      child: Column(
+                                        children: [
+                                          Text(
+                                            label.toUpperCase(),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppTheme.darkGrey,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            '${e.value}"',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w800,
+                                              color: theme.colorScheme.onSurface,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                              if (notesVal.trim().isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Notes: $notesVal',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontStyle: FontStyle.italic,
+                                    color: AppTheme.darkGrey,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          );
+                        })(),
                       ),
                       const SizedBox(height: 24),
 
@@ -630,231 +814,39 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
     required Color iconColor,
     required VoidCallback onTap,
   }) {
-    return Expanded(
-      child: SizedBox(
-        height: 42,
-        child: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: backgroundColor,
-            foregroundColor: foregroundColor,
-            elevation: 0,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onPressed: onTap,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 16, color: iconColor),
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: foregroundColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
+    return SizedBox(
+      height: 42,
+      child: ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: backgroundColor,
+          foregroundColor: foregroundColor,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildShirtTab(Map<String, dynamic> shirt) {
-    final hasShirtData = shirt.values.any((v) => _hasVal(v));
-    if (!hasShirtData) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
+        onPressed: onTap,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.straighten, color: AppTheme.darkGrey, size: 30),
-              const SizedBox(height: 8),
-              const Text(
-                'No shirt measurements saved',
-                style: TextStyle(color: AppTheme.darkGrey),
-              ),
-              const SizedBox(height: 10),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.brandPurple.withValues(alpha: 0.15),
-                  foregroundColor: AppTheme.brandPurple,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                onPressed: () => _openMeasurementSheet(initialType: 'shirt'),
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text(
-                  '+ Add Shirt Measurements',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+              Icon(icon, size: 16, color: iconColor),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: foregroundColor,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
                 ),
               ),
             ],
           ),
         ),
-      );
-    }
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 10,
-          children: [
-            if (_hasVal(shirt['neck'])) _mItem('Neck', shirt['neck']),
-            if (_hasVal(shirt['chest'])) _mItem('Chest', shirt['chest']),
-            if (_hasVal(shirt['waist'])) _mItem('Waist', shirt['waist']),
-            if (_hasVal(shirt['hips'])) _mItem('Hips', shirt['hips']),
-            if (_hasVal(shirt['shoulder'])) _mItem('Shoulder', shirt['shoulder']),
-            if (_hasVal(shirt['sleeves'])) _mItem('Sleeves', shirt['sleeves']),
-            if (_hasVal(shirt['length'])) _mItem('Length', shirt['length']),
-          ],
-        ),
-        if (shirt['notes'] != null && shirt['notes'].toString().isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            'Notes: ${shirt['notes']}',
-            style: const TextStyle(
-              color: AppTheme.darkGrey,
-              fontSize: 13,
-              fontStyle: FontStyle.italic,
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: AppTheme.brandPurple,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            ),
-            onPressed: () => _openMeasurementSheet(initialType: 'shirt'),
-            icon: const Icon(Icons.edit_outlined, size: 16),
-            label: const Text(
-              'Edit Shirt Measurements',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPantTab(Map<String, dynamic> pant) {
-    final hasPantData = pant.values.any((v) => _hasVal(v));
-    if (!hasPantData) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.straighten, color: AppTheme.darkGrey, size: 30),
-              const SizedBox(height: 8),
-              const Text(
-                'No pant measurements saved',
-                style: TextStyle(color: AppTheme.darkGrey),
-              ),
-              const SizedBox(height: 10),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.brandPurple.withValues(alpha: 0.15),
-                  foregroundColor: AppTheme.brandPurple,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                onPressed: () => _openMeasurementSheet(initialType: 'pant'),
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text(
-                  '+ Add Pant Measurements',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 10,
-          children: [
-            if (_hasVal(pant['length'])) _mItem('Length', pant['length']),
-            if (_hasVal(pant['waist'])) _mItem('Waist', pant['waist']),
-            if (_hasVal(pant['hips'])) _mItem('Hips', pant['hips']),
-            if (_hasVal(pant['inseam'])) _mItem('Inseam', pant['inseam']),
-            if (_hasVal(pant['thigh'])) _mItem('Thigh', pant['thigh']),
-            if (_hasVal(pant['rise'])) _mItem('Rise', pant['rise']),
-            if (_hasVal(pant['bottom'])) _mItem('Bottom', pant['bottom']),
-          ],
-        ),
-        if (pant['notes'] != null && pant['notes'].toString().isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Text(
-            'Notes: ${pant['notes']}',
-            style: const TextStyle(
-              color: AppTheme.darkGrey,
-              fontSize: 13,
-              fontStyle: FontStyle.italic,
-            ),
-          ),
-        ],
-        const SizedBox(height: 14),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: AppTheme.brandPurple,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            ),
-            onPressed: () => _openMeasurementSheet(initialType: 'pant'),
-            icon: const Icon(Icons.edit_outlined, size: 16),
-            label: const Text(
-              'Edit Pant Measurements',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _mItem(String label, dynamic val) {
-    String formatted;
-    if (val is num) {
-      formatted = val % 1 == 0 ? val.toInt().toString() : val.toString();
-    } else {
-      formatted = val?.toString() ?? '0';
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppTheme.lightGrey,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        '$label: $formatted"',
-        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
       ),
     );
   }

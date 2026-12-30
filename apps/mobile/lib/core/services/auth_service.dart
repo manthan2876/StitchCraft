@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:developer' as developer;
 import 'package:stitchcraft/core/models/user_model.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
+import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
 import 'package:stitchcraft/core/config/api_config.dart';
 
@@ -314,7 +315,7 @@ class AuthService {
         }
         await prefs.setString('userName', userName);
         await prefs.setString('userRole', role);
-        final String? avatar = profile['avatar'] ?? null;
+        final String? avatar = profile['avatar'] as String?;
         if (avatar != null && avatar.isNotEmpty) {
           await prefs.setString('userAvatar', avatar);
         } else {
@@ -334,9 +335,30 @@ class AuthService {
     }
   }
 
-  // Logout cleanly from both Supabase Auth and Local Session
-  Future<void> logout() async {
+  /// Returns the count of pending/failed/conflict mutations in the local outbox.
+  Future<int> getPendingUnsyncedCount() async {
     try {
+      final db = await LocalDatabaseService().database;
+      if (db == null) return 0;
+      final rows = await db.rawQuery(
+        "SELECT COUNT(*) AS cnt FROM mutation_outbox WHERE status IN ('pending', 'failed', 'conflict')",
+      );
+      return (rows.first['cnt'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  // Logout cleanly from both Supabase Auth and Local Session
+  Future<void> logout({bool force = false}) async {
+    try {
+      if (!force) {
+        final unsynced = await getPendingUnsyncedCount();
+        if (unsynced > 0) {
+          throw Exception('UNSYNCED_CHANGES:$unsynced');
+        }
+      }
+
       await Supabase.instance.client.auth.signOut();
       await _secureStorage.delete(key: _tokenKey);
       final prefs = await SharedPreferences.getInstance();
@@ -348,6 +370,16 @@ class AuthService {
       await prefs.remove('userRole');
       await prefs.remove('userAvatar');
       await prefs.remove('shopId');
+      await prefs.remove('shopName');
+      await prefs.remove('shopPhone');
+      await prefs.remove('shopAddress');
+      await prefs.remove('shopUpi');
+      await prefs.remove('shopUpiId');
+      await prefs.remove('shopGstin');
+      await prefs.remove('cached_notifications');
+      await prefs.remove('alerted_notification_ids');
+      await prefs.remove('sync_last_seq_v2');
+      await prefs.remove('lastSyncTime');
 
       // Clear local database so no tailor's data leaks to another tailor on this device
       await _dbService.clearAllData();
@@ -436,15 +468,18 @@ class AuthService {
               : secureToken != null && session.accessToken == secureToken);
       if (session != null && isMatchingSession) {
         if (session.isExpired) {
-          developer.log(
-            'Supabase token expired. Refreshing session...',
-            name: 'AuthService',
-          );
-          final response = await Supabase.instance.client.auth.refreshSession();
-          final newToken = response.session?.accessToken;
-          if (newToken != null && newToken.isNotEmpty) {
-            await _secureStorage.write(key: _tokenKey, value: newToken);
-            return newToken;
+          final refreshTok = session.refreshToken;
+          if (refreshTok != null && refreshTok.isNotEmpty) {
+            developer.log(
+              'Supabase token expired. Refreshing session...',
+              name: 'AuthService',
+            );
+            final response = await Supabase.instance.client.auth.refreshSession();
+            final newToken = response.session?.accessToken;
+            if (newToken != null && newToken.isNotEmpty) {
+              await _secureStorage.write(key: _tokenKey, value: newToken);
+              return newToken;
+            }
           }
         } else {
           final token = session.accessToken;
@@ -469,6 +504,11 @@ class AuthService {
   // Force refresh active session token
   Future<String?> refreshToken() async {
     try {
+      final session = Supabase.instance.client.auth.currentSession;
+      final refreshTok = session?.refreshToken;
+      if (refreshTok == null || refreshTok.isEmpty) {
+        return null;
+      }
       final response = await Supabase.instance.client.auth.refreshSession();
       final newToken = response.session?.accessToken;
       if (newToken != null && newToken.isNotEmpty) {

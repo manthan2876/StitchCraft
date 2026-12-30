@@ -35,7 +35,7 @@ export const ShopModal = ({
           {mode === 'create' ? t('createShopDesc') : t('editShopDetailsDesc')}
         </p>
 
-        <form onSubmit={handleShopFormSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleShopFormSubmit} noValidate className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
             <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('shopName')} *</label>
             <input

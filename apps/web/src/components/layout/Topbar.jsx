@@ -6,6 +6,7 @@ import {
   MdReceipt, MdLocalShipping, MdPerson
 } from 'react-icons/md';
 import { useLanguage } from '../../context/LanguageContext';
+import Dropdown from '../common/Dropdown';
 import { useTheme } from '../../context/ThemeContext';
 import { useState, useEffect } from 'react';
 import { getSignedUrl } from '../../services/storage';
@@ -146,24 +147,32 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
     setSearchError('');
     setSearchSubmitted(true);
     try {
-      const [customersRes, ordersRes] = await Promise.all([
+      const [householdsRes, customersRes, ordersRes] = await Promise.all([
+        api.get(`/households?q=${encodeURIComponent(query)}`).catch(() => ({ data: { households: [] } })),
         api.get(`/customers?q=${encodeURIComponent(query)}`),
         api.get('/orders'),
       ]);
+      const households = unwrapData(householdsRes)?.households || [];
       const customers = (unwrapData(customersRes)?.customers || []).map(normalizeCustomer);
       const orders = (unwrapData(ordersRes)?.orders || []).map((o) => normalizeOrder(o));
       const orderMatches = (Array.isArray(orders) ? orders : []).filter(order => {
-        const haystack = [order.orderId, order.customerName, order.apparelType]
+        const haystack = [order.orderId, order.orderNumber, order.tagNo, order.customerName, order.apparelType]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
         return haystack.includes(query.toLowerCase());
       });
       const results = [
+        ...(Array.isArray(households) ? households : []).slice(0, 4).map(family => ({
+          id: `family-${family.id}`,
+          label: family.family_name,
+          detail: family.area ? `Family • ${family.area}` : 'Family',
+          path: `/families/${family.id}`,
+        })),
         ...(Array.isArray(customers) ? customers : []).slice(0, 4).map(customer => ({
           id: customer._id,
           label: customer.name,
-          detail: 'Customer',
+          detail: 'Member',
           path: `/customers/${customer._id}`,
         })),
         ...orderMatches.slice(0, 4).map(order => ({
@@ -200,7 +209,7 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
 
       {/* Center Search bar */}
       <div className="hidden sm:block w-full max-w-[200px] md:max-w-[380px] mx-4 relative">
-        <form onSubmit={submitSearch} role="search">
+        <form onSubmit={submitSearch} noValidate role="search">
           <label htmlFor="global-record-search" className="sr-only">Search customers and orders</label>
           <input
             id="global-record-search"
@@ -228,7 +237,7 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
         {(searchSubmitted || searchLoading) && (
           <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-50 rounded-xl border border-border-medium bg-bg-modal shadow-2xl p-2">
             {searchLoading ? (
-              <p className="px-3 py-4 text-xs text-text-muted text-center">Searching customers and orders...</p>
+              <p className="px-3 py-4 text-xs text-text-muted text-center">{t('searchingCustomersOrders')}</p>
             ) : searchError ? (
               <p role="alert" className="px-3 py-4 text-xs text-color-accent-pink text-center">{searchError}</p>
             ) : searchResults.length === 0 ? (
@@ -256,17 +265,20 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
       {/* Right widgets */}
       <div className="flex items-center gap-1.5 sm:gap-6">
         {/* Language Switcher */}
-        <div className="flex items-center gap-1 bg-bg-primary border border-border-subtle rounded-xl px-2 py-1 sm:px-2.5 sm:py-1.5 shadow-sm">
-          <select
-            value={language}
-            onChange={(e) => changeLanguage(e.target.value)}
-            className="bg-transparent text-[10px] sm:text-xs font-bold text-text-main outline-none cursor-pointer"
-          >
-            <option value="en" className="bg-bg-card">{isMobile ? 'EN' : 'English (EN)'}</option>
-            <option value="gu" className="bg-bg-card">{isMobile ? 'GU' : 'ગુજરાતી (GU)'}</option>
-            <option value="hi" className="bg-bg-card">{isMobile ? 'HI' : 'हिन्दी (HI)'}</option>
-          </select>
-        </div>
+        <Dropdown
+          value={language}
+          onChange={changeLanguage}
+          size="sm"
+          align="right"
+          ariaLabel="Language"
+          minMenuWidth={145}
+          triggerClassName="!bg-bg-primary !border-border-subtle !rounded-xl !font-bold shadow-sm"
+          options={[
+            { value: 'en', label: isMobile ? 'EN' : 'English (EN)' },
+            { value: 'gu', label: isMobile ? 'GU' : 'ગુજરાતી (GU)' },
+            { value: 'hi', label: isMobile ? 'HI' : 'हिन्दी (HI)' },
+          ]}
+        />
 
         {/* Theme Toggle Button */}
         <button
@@ -280,126 +292,6 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
             <MdNightsStay className="w-5 h-5 text-purple-400" />
           )}
         </button>
-
-        {/* Notifications Icon & Dropdown */}
-        <div id="notification-dropdown-container" className="relative flex items-center">
-          <button
-            onClick={() => setShowDropdown(prev => !prev)}
-            className="w-9 h-9 rounded-xl hover:bg-bg-hover flex items-center justify-center border border-border-subtle text-text-muted hover:text-text-main transition-all cursor-pointer bg-bg-primary shadow-sm relative"
-            title="Notifications"
-          >
-            <MdNotifications className={`w-5 h-5 ${unreadCount > 0 ? 'text-color-accent-pink animate-pulse' : ''}`} />
-            {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-4 h-4 bg-color-accent-pink text-white-forced rounded-full text-[9px] font-black flex items-center justify-center px-1 border border-bg-secondary shadow-md">
-                {unreadCount}
-              </span>
-            )}
-          </button>
-
-          {showDropdown && (
-            <div className="absolute right-[-60px] sm:right-0 top-11 w-[290px] sm:w-[360px] bg-bg-modal border border-border-medium rounded-2xl shadow-2xl z-50 overflow-hidden text-left flex flex-col transition-all duration-200">
-              {/* Header */}
-              <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between bg-bg-secondary/30">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs sm:text-sm font-black text-text-main">Notifications</span>
-                  {unreadCount > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-color-accent-purple/15 text-color-accent-purple text-[9px] font-black">
-                      {unreadCount} New
-                    </span>
-                  )}
-                </div>
-                {unreadCount > 0 && (
-                  <button
-                    onClick={handleMarkAllRead}
-                    className="text-[10px] sm:text-xs font-bold text-color-accent-purple hover:underline cursor-pointer flex items-center gap-1"
-                  >
-                    <MdDrafts className="w-3.5 h-3.5" />
-                    <span>Mark all read</span>
-                  </button>
-                )}
-              </div>
-
-              {/* List */}
-              <div className="max-h-72 overflow-y-auto divide-y divide-border-subtle">
-                {loadingNotifications && notifications.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-text-muted font-semibold">
-                    Loading updates...
-                  </div>
-                ) : notificationError ? (
-                  <div className="py-8 px-4 flex flex-col items-center text-center">
-                    <MdInfo className="w-7 h-7 text-color-accent-pink mb-2" />
-                    <p className="text-xs font-bold text-text-main">Could not load notifications</p>
-                    <p className="mt-1 text-[10px] text-text-muted">{notificationError}</p>
-                    <button
-                      type="button"
-                      onClick={() => fetchNotifications(true)}
-                      className="mt-3 px-3 py-1.5 rounded-lg border border-border-medium text-xs font-bold text-text-main"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                ) : notifications.length === 0 ? (
-                  <div className="py-10 flex flex-col items-center justify-center text-center px-4">
-                    <MdNotifications className="w-8 h-8 text-text-muted/40 mb-2" />
-                    <p className="text-xs font-bold text-text-main">All caught up!</p>
-                    <p className="text-[10px] text-text-muted mt-0.5">No notifications recorded.</p>
-                  </div>
-                ) : (
-                  notifications.slice(0, 5).map(n => (
-                    <div
-                      key={n._id}
-                      onClick={() => {
-                        if (!n.read) handleMarkSingleRead(n._id, { stopPropagation: () => { } });
-                      }}
-                      className={`p-3 sm:p-4 hover:bg-bg-hover/40 transition-colors flex items-start gap-3 cursor-pointer ${n.read ? 'opacity-70' : 'bg-color-accent-purple/5'
-                        }`}
-                    >
-                      <div className="p-2 rounded-xl bg-bg-secondary border border-border-subtle flex items-center justify-center shrink-0">
-                        {getNotificationIcon(n.message)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-start justify-between gap-2">
-                          <p className={`text-xs leading-normal ${n.read ? 'text-text-muted' : 'text-text-main font-bold'}`}>
-                            {n.message}
-                          </p>
-                          {!n.read && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-color-accent-pink shrink-0 mt-1.5" />
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 mt-1.5">
-                          <span className="text-[9px] text-text-muted font-bold">
-                            {getRelativeTime(n.createdAt)}
-                          </span>
-                          {!n.read && (
-                            <button
-                              onClick={(e) => handleMarkSingleRead(n._id, e)}
-                              className="text-[9px] text-color-accent-purple font-bold hover:underline"
-                            >
-                              Mark read
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              {/* Footer */}
-              <div className="p-2 bg-bg-secondary/20 border-t border-border-subtle text-center">
-                <button
-                  onClick={() => {
-                    setShowDropdown(false);
-                    navigate('/notifications');
-                  }}
-                  className="w-full py-1.5 text-xs font-bold text-color-accent-purple hover:bg-bg-hover rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1 border-0 outline-none"
-                >
-                  <span>See all notifications</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
 
         {/* Divider */}
         <div className="h-6 sm:h-8 w-[1px] bg-border-subtle" />

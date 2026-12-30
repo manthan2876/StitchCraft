@@ -563,4 +563,40 @@ class AppLocalizationsGu extends AppLocalizations {
 
   @override
   String get no_assigned_jobs => 'હાલમાં કોઈ કામ સોંપાયેલ નથી';
+
+  @override
+  String get client_settings => 'ગ્રાહક સેટિંગ્સ';
+
+  @override
+  String get existing_client => 'હાલના ગ્રાહક';
+
+  @override
+  String get new_profile => 'નવી પ્રોફાઇલ';
+
+  @override
+  String get garments_in_order => 'ઓર્ડરમાં કપડાં';
+
+  @override
+  String get delivery_and_payment => 'ડિલિવરી અને ચુકવણી';
+
+  @override
+  String get remaining_dues => 'બાકી રકમ';
+
+  @override
+  String get create_order_lock_ledger => 'ઓર્ડર બનાવો અને ખાતામાં ઉમેરો';
+
+  @override
+  String get order_placed => 'ઓર્ડર મુકાઈ ગયો!';
+
+  @override
+  String get saved_offline => 'ઓફલાઇન સાચવ્યો!';
+
+  @override
+  String get send_whatsapp_confirmation => 'WhatsApp પુષ્ટિ મોકલો';
+
+  @override
+  String get start_stitching => 'સિલાઈ શરૂ કરો';
+
+  @override
+  String get deliver => 'ડિલિવર કરો';
 }

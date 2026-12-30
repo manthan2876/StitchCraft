@@ -1,6 +1,7 @@
 /* src/pages/PublicInvoice.jsx */
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
 import { api } from '../services/api';
 import { normalizePublicInvoice } from '../services/v1Adapters';
 import Card from '../components/common/Card';
@@ -12,6 +13,29 @@ import {
   MdReceipt as InvoiceIcon,
   MdErrorOutline,
 } from 'react-icons/md';
+
+const LocalQrCode = ({ value, className, alt = 'UPI QR Code' }) => {
+  const [dataUrl, setDataUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!value) {
+      setDataUrl('');
+      return () => { active = false; };
+    }
+    QRCode.toDataURL(value, { width: 160, margin: 1 })
+      .then((url) => {
+        if (active) setDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setDataUrl('');
+      });
+    return () => { active = false; };
+  }, [value]);
+
+  if (!dataUrl) return null;
+  return <img src={dataUrl} alt={alt} className={className} />;
+};
 
 export const PublicInvoice = () => {
   const { id } = useParams();
@@ -59,6 +83,21 @@ export const PublicInvoice = () => {
   };
 
   useEffect(() => {
+    const referrerMeta = document.createElement('meta');
+    referrerMeta.name = 'referrer';
+    referrerMeta.content = 'no-referrer';
+    const robotsMeta = document.createElement('meta');
+    robotsMeta.name = 'robots';
+    robotsMeta.content = 'noindex, nofollow';
+    document.head.appendChild(referrerMeta);
+    document.head.appendChild(robotsMeta);
+    return () => {
+      document.head.removeChild(referrerMeta);
+      document.head.removeChild(robotsMeta);
+    };
+  }, []);
+
+  useEffect(() => {
     fetchPublicInvoice();
   }, [id]);
 
@@ -66,7 +105,7 @@ export const PublicInvoice = () => {
     return (
       <div className="w-screen h-screen flex flex-col items-center justify-center bg-bg-primary gap-4 text-xs font-semibold text-text-muted">
         <div className="w-10 h-10 rounded-full border-4 border-color-accent-purple border-t-transparent animate-spin"></div>
-        <span>{tf('syncing', 'Syncing invoice receipt...')}</span>
+        <span>{tf('loadingInvoice', 'Loading invoice...')}</span>
       </div>
     );
   }
@@ -344,8 +383,8 @@ export const PublicInvoice = () => {
 
               {balanceDue > 0 && upiPaymentUri && (
                 <div className="mt-3 p-3 bg-bg-primary/50 border border-border-subtle rounded-xl flex items-center gap-3">
-                  <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(upiPaymentUri)}`}
+                  <LocalQrCode
+                    value={upiPaymentUri}
                     alt="UPI QR Code"
                     className="w-16 h-16 rounded-lg border border-border-medium bg-white p-1"
                   />

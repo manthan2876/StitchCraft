@@ -23,6 +23,7 @@ export const getPhotoUrl = async (req, res) => {
     .select('storage_path,kind')
     .eq('id', id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (photo.error) throw new Error(photo.error.message);
   if (!photo.data) {
@@ -54,6 +55,7 @@ export const attachPhoto = async (req, res) => {
     .select('id')
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (garmentError) throw new Error(garmentError.message);
   if (!garment) {
@@ -91,20 +93,31 @@ export const deletePhoto = async (req, res) => {
 
   const photo = await client
     .from('garment_photos')
-    .select('storage_path')
+    .select('id,storage_path')
     .eq('id', id)
     .eq('shop_id', shop.id)
+    .is('deleted_at', null)
     .maybeSingle();
   if (photo.error) throw new Error(photo.error.message);
   if (!photo.data) {
     return res.status(404).json({ error: { code: 'PHOTO_NOT_FOUND', message: 'Photo not found', details: [], requestId: req.requestId } });
   }
 
-  const { error } = await supabase.storage.from(PHOTO_BUCKET).remove([photo.data.storage_path]);
-  if (error) throw new Error(error.message);
+  // Soft-delete row first so bump_seq triggers and other devices pull the tombstone via /v1/sync/changes.
+  const { error: softDeleteError } = await client
+    .from('garment_photos')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('shop_id', shop.id);
+  if (softDeleteError) throw new Error(softDeleteError.message);
 
-  await client.from('garment_photos').delete().eq('id', id).eq('shop_id', shop.id);
-  return res.json({ data: { message: 'Photo removed' }, requestId: req.requestId });
+  // Best-effort storage cleanup after tombstone is persisted.
+  const { error: storageError } = await supabase.storage.from(PHOTO_BUCKET).remove([photo.data.storage_path]);
+  if (storageError) {
+    console.warn('[photos/delete] storage cleanup failed:', { id, path: photo.data.storage_path, message: storageError.message });
+  }
+
+  return res.json({ data: { message: 'Photo removed', deleted: true }, requestId: req.requestId });
 };
 
 export default { getPhotoUrl, deletePhoto, attachPhoto };

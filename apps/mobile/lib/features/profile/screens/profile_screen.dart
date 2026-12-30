@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -104,10 +104,12 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (!mounted) return;
       if (profile != null) {
         final prefs = await SharedPreferences.getInstance();
-        if (profile['name'] != null)
+        if (profile['name'] != null) {
           await prefs.setString('userName', profile['name']);
-        if (profile['role'] != null)
+        }
+        if (profile['role'] != null) {
           await prefs.setString('userRole', profile['role']);
+        }
         if (profile['avatar'] != null) {
           await prefs.setString('userAvatar', profile['avatar']);
         } else {
@@ -121,12 +123,15 @@ class _ProfileScreenState extends State<ProfileScreen>
             orElse: () => null,
           );
           if (activeShop != null) {
-            if (activeShop['shopName'] != null)
+            if (activeShop['shopName'] != null) {
               await prefs.setString('shopName', activeShop['shopName']);
-            if (activeShop['upiId'] != null)
+            }
+            if (activeShop['upiId'] != null) {
               await prefs.setString('shopUpi', activeShop['upiId']);
-            if (activeShop['gstin'] != null)
+            }
+            if (activeShop['gstin'] != null) {
               await prefs.setString('shopGstin', activeShop['gstin']);
+            }
           }
         }
 
@@ -332,28 +337,33 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   Future<void> _logout() async {
-    final confirm = await showDialog<bool>(
+    final unsyncedCount = await _authService.getPendingUnsyncedCount();
+    if (!mounted) return;
+
+    final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(context).cardColor,
-        title: const Text(
-          'Logout',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        title: Text(
+          unsyncedCount > 0 ? 'Unsynced Changes' : 'Logout',
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
         ),
-content: Text(
-          'Are you sure you want to logout?',
+        content: Text(
+          unsyncedCount > 0
+              ? 'You have $unsyncedCount unsynced change(s). Logging out now will delete them from this device.'
+              : 'Are you sure you want to logout?',
           style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx, 'cancel'),
             child: const Text('Cancel', style: TextStyle(color: Colors.white)),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text(
-              'Logout',
-              style: TextStyle(
+            onPressed: () => Navigator.pop(ctx, unsyncedCount > 0 ? 'force' : 'logout'),
+            child: Text(
+              unsyncedCount > 0 ? 'Logout & Lose Data' : 'Logout',
+              style: const TextStyle(
                 color: AppTheme.alertRed,
                 fontWeight: FontWeight.bold,
               ),
@@ -363,11 +373,11 @@ content: Text(
       ),
     );
 
-    if (confirm != true) return;
+    if (action != 'logout' && action != 'force') return;
     if (!mounted) return;
 
     try {
-      await _authService.logout();
+      await _authService.logout(force: action == 'force');
       if (!mounted) return;
       Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
     } catch (e) {
@@ -392,14 +402,73 @@ content: Text(
   }
 
   Future<void> _deleteAccount() async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Account deletion request queued. 14-day recovery window active.',
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(context).cardColor,
+        title: const Text(
+          'Delete Account',
+          style: TextStyle(color: AppTheme.alertRed, fontWeight: FontWeight.bold),
         ),
-        backgroundColor: AppTheme.alertRed,
+        content: Text(
+          'Your login will be locked immediately and all invoice links revoked. '
+          'All shop data and photos will be permanently purged after a 30-day grace period.',
+          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Delete Account',
+              style: TextStyle(
+                color: AppTheme.alertRed,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
       ),
     );
+    if (confirm != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final token = await _authService.getToken();
+      final response = await http
+          .delete(
+            Uri.parse('${AuthService.baseUrl}/account'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: json.encode({'confirm': 'DELETE'}),
+          )
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode == 200) {
+        await _authService.logout(force: true);
+        if (!mounted) return;
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Account locked. 30-day recovery window active before permanent deletion.'),
+            backgroundColor: AppTheme.alertRed,
+          ),
+        );
+        Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
+      } else {
+        throw Exception('Server returned ${response.statusCode}');
+      }
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Account deletion failed: $e'),
+          backgroundColor: AppTheme.alertRed,
+        ),
+      );
+    }
   }
 
   Future<void> _addShop(
@@ -774,12 +843,13 @@ content: Text(
                         shops: _shops,
                         activeShopId: _userProfile?['shopId'] as String?,
                         onSwitchShop: (shopId) async {
+                          final messenger = ScaffoldMessenger.of(context);
                           try {
                             await _profileService.switchShop(shopId);
                             await _loadProfile();
                           } catch (e) {
                             if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            messenger.showSnackBar(
                               SnackBar(
                                 content: Text('Could not switch shops: $e'),
                                 backgroundColor: AppTheme.alertRed,

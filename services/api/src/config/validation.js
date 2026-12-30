@@ -18,6 +18,7 @@ export const GARMENT_CREATE_FIELDS = [
   'pricePaise',
   'liningPaise',
   'hasSample',
+  'notes',
 ];
 
 export const GARMENT_UPDATE_FIELDS = [
@@ -26,6 +27,7 @@ export const GARMENT_UPDATE_FIELDS = [
   'urgent',
   'hasSample',
   'pricePaise',
+  'notes',
   'liningPaise',
   'sampleReturnedAt',
   'deliveredAt',

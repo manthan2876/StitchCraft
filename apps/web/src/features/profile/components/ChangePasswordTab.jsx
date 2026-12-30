@@ -24,7 +24,7 @@ export const ChangePasswordTab = ({
         <p className="text-xs text-text-muted mt-0.5">{t('changePasswordSub')}</p>
       </div>
 
-      <form onSubmit={handlePasswordSubmit} className="flex flex-col gap-5">
+      <form onSubmit={handlePasswordSubmit} noValidate className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t('currentPassword')}</label>
           <div className="relative">

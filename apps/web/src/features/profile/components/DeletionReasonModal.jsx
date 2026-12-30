@@ -30,7 +30,7 @@ export const DeletionReasonModal = ({
           {t('deleteReasonDesc')}
         </p>
 
-        <form onSubmit={handleDeletionReasonSubmit} className="flex flex-col gap-4">
+        <form onSubmit={handleDeletionReasonSubmit} noValidate className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
             <textarea
               value={deletionReason}

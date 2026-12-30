@@ -34,7 +34,7 @@ export const DeleteOrderModal = ({
             disabled={deleteLoading}
             className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white-forced rounded-xl font-bold text-sm shadow-lg transition-all cursor-pointer disabled:opacity-50"
           >
-            {deleteLoading ? tf('saving', 'Saving...') : tf('deleteOrder', 'Delete Order')}
+            {deleteLoading ? tf('deleting', 'Deleting...') : tf('deleteOrder', 'Delete Order')}
           </button>
         </div>
       </Modal>
