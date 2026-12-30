@@ -24,9 +24,25 @@ class LedgerRepository {
         ).timeout(const Duration(seconds: 10));
 
         if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          if (data is List) {
-            return data.cast<Map<String, dynamic>>();
+          final decoded = json.decode(response.body);
+          final list = decoded is List
+              ? decoded
+              : (decoded is Map &&
+                      decoded['data'] is Map &&
+                      decoded['data']['expenses'] is List
+                  ? decoded['data']['expenses'] as List
+                  : null);
+          if (list != null) {
+            return list.map((item) {
+              final map = Map<String, dynamic>.from(item as Map);
+              // Normalize v2 fields for local/UI compatibility
+              if (!map.containsKey('amount') && map['amount_paise'] != null) {
+                map['amount'] = ((map['amount_paise'] as num).toDouble()) / 100.0;
+              }
+              map.putIfAbsent('description', () => map['title'] ?? '');
+              map.putIfAbsent('date', () => map['spent_on']);
+              return map;
+            }).toList();
           }
         }
       }
@@ -63,10 +79,20 @@ class LedgerRepository {
       'updated_at': now,
     };
 
+    final amountPaise = (amount * 100).round();
+    final title = (description != null && description.trim().isNotEmpty)
+        ? description.trim()
+        : category;
+    final spentOn = effectiveDate.toUtc().toIso8601String().split('T').first;
+
     final payload = {
       'id': id,
+      'title': title,
       'category': category,
-      'amount': amount,
+      'amountPaise': amountPaise,
+      'amount_paise': amountPaise,
+      'spentOn': spentOn,
+      'spent_on': spentOn,
       'description': description ?? '',
       'date': effectiveDate.toUtc().toIso8601String(),
       'shopId': shopId,

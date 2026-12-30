@@ -29,12 +29,14 @@ export const recordPayment = async (req, res) => {
   }
 
   const shop = await getShop(client);
+  const idempotencyKey = req.get('Idempotency-Key') || body.idempotencyKey || null;
   const { data, error } = await client.rpc('record_payment_atomic', {
     p_shop_id: shop.id,
     p_order_id: orderId,
     p_kind: body.kind,
     p_amount_paise: Number(body.amountPaise),
     p_method: body.method || null,
+    p_idempotency_key: idempotencyKey,
   });
   if (error) {
     const msg = error.message || 'Payment failed';
@@ -50,8 +52,12 @@ export const recordPayment = async (req, res) => {
     throw apiError('PAYMENT_CREATE_FAILED', msg, 400);
   }
 
-  return res.status(201).json({
-    data: { payment: data?.payment, balancePaise: Number(data?.balancePaise ?? 0) },
+  return res.status(data?.idempotentReplay ? 200 : 201).json({
+    data: {
+      payment: data?.payment,
+      balancePaise: Number(data?.balancePaise ?? 0),
+      idempotentReplay: Boolean(data?.idempotentReplay),
+    },
     requestId: req.requestId,
   });
 };
@@ -95,22 +101,33 @@ export const listShopPayments = async (req, res) => {
     paymentsQuery = paymentsQuery.gte('paid_at', from);
   }
 
-  const [{ data: payments, error: paymentsError }, { data: activeOrders, error: ordersError }] = await Promise.all([
+  const [{ data: payments, error: paymentsError }, { data: allOrders, error: ordersError }] = await Promise.all([
     paymentsQuery,
     client
       .from('orders')
-      .select('id')
-      .eq('shop_id', shop.id)
-      .is('deleted_at', null),
+      .select('id,deleted_at,cancelled_at,cancel_resolution,order_number')
+      .eq('shop_id', shop.id),
   ]);
 
   if (paymentsError) throw apiError('PAYMENTS_LIST_FAILED', paymentsError.message, 500);
   if (ordersError) throw apiError('ORDERS_LOOKUP_FAILED', ordersError.message, 500);
 
-  const activeOrderIds = new Set((activeOrders || []).map((o) => o.id));
-  const filteredPayments = (payments || []).filter((p) => activeOrderIds.has(p.order_id));
+  // Never hide received cash: keep payments from deleted/cancelled orders visible and annotate them.
+  const orderMap = new Map((allOrders || []).map((o) => [o.id, o]));
+  const annotatedPayments = (payments || []).map((p) => {
+    const order = orderMap.get(p.order_id);
+    return {
+      ...p,
+      order_number: order?.order_number || null,
+      order_deleted: Boolean(order?.deleted_at),
+      order_deleted_at: order?.deleted_at || null,
+      order_cancelled: Boolean(order?.cancelled_at),
+      order_cancelled_at: order?.cancelled_at || null,
+      cancel_resolution: order?.cancel_resolution || null,
+    };
+  });
 
-  return res.json({ data: { payments: filteredPayments }, requestId: req.requestId });
+  return res.json({ data: { payments: annotatedPayments }, requestId: req.requestId });
 };
 
 export default { recordPayment, listPayments, listShopPayments };

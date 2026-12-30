@@ -487,29 +487,58 @@ class OrderRepository {
   }
 
   Future<void> addOrderNote(String orderId, String noteText) async {
+    final trimmed = noteText.trim();
+    if (trimmed.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = prefs.getString('shopId') ?? '';
+    final existing = await _localDb.getRecordById('orders', orderId);
+    final version = (existing?['version'] as int?) ?? 1;
+    final existingNotes = existing?['notes']?.toString() ?? '';
+    final combinedNotes =
+        existingNotes.isEmpty ? trimmed : '$existingNotes\n$trimmed';
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    final entityData = Map<String, dynamic>.from(existing ?? {'id': orderId});
+    entityData['id'] = orderId;
+    entityData['notes'] = combinedNotes;
+    entityData['version'] = version + 1;
+    entityData['sync_status'] = 1;
+    entityData['updated_at'] = now;
+
+    final mutationId = await _localDb.executeAtomicMutation(
+      shopId: shopId,
+      entityType: 'orders',
+      entityId: orderId,
+      operation: 'update',
+      entityData: entityData,
+      payload: {'notes': combinedNotes},
+      baseVersion: version,
+      clientMutationId: 'mut_note_${orderId}_$now',
+    );
+    DatabaseService.orderSignal.add(null);
+
     final token = await _authService.getToken();
     if (token == null || token.isEmpty) return;
 
-    final current = await getOrderById(orderId);
-    final order = current?['order'] is Map<String, dynamic>
-        ? current!['order'] as Map<String, dynamic>
-        : current;
-    final version = (order?['version'] as int?) ?? 1;
-    final existingNotes = order?['notes']?.toString() ?? '';
-    final combinedNotes = existingNotes.isEmpty ? noteText : '$existingNotes\n$noteText';
+    try {
+      final response = await http.patch(
+        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: json.encode({'notes': combinedNotes, 'version': version}),
+      ).timeout(const Duration(seconds: 10));
 
-    final response = await http.patch(
-      Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-      body: json.encode({'notes': combinedNotes, 'version': version}),
-    ).timeout(const Duration(seconds: 10));
-
-    if (response.statusCode != 200 && response.statusCode != 201) {
-      final err = json.decode(response.body);
-      throw Exception(err['error']?['message'] ?? err['message'] ?? 'Failed to add note');
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        await _localDb.markMutationSuccess(mutationId);
+        await _localDb.updateSyncStatus('orders', orderId, 0);
+      } else if (response.statusCode == 409) {
+        await _localDb.markMutationConflict(mutationId, 'Order note version conflict');
+      }
+    } catch (e) {
+      developer.log('Order note offline, queued in outbox: $e', name: 'OrderRepository');
     }
   }
 }

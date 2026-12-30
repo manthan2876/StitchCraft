@@ -567,8 +567,10 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               });
 
               if (g.samplePhotoPath != null) {
+                final photoId = _uuid.v4();
+                final pMutId = 'mut_photo_$photoId';
                 await txn.insert('garment_photos', {
-                  'id': _uuid.v4(),
+                  'id': photoId,
                   'shop_id': _shopId,
                   'garment_id': gId,
                   'kind': 'sample',
@@ -579,6 +581,25 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
                   'sync_status': 1,
                   'created_at': nowMs,
                   'updated_at': nowMs,
+                });
+                await txn.insert('mutation_outbox', {
+                  'id': pMutId,
+                  'shop_id': _shopId,
+                  'entity_type': 'garment_photos',
+                  'entity_id': photoId,
+                  'operation': 'create',
+                  'payload': jsonEncode({
+                    'id': photoId,
+                    'garment_id': gId,
+                    'kind': 'sample',
+                    'storage_path': g.samplePhotoPath!,
+                  }),
+                  'base_version': 1,
+                  'client_mutation_id': pMutId,
+                  'status': 'pending',
+                  'retry_count': 0,
+                  'created_at': nowIso,
+                  'updated_at': nowIso,
                 });
               }
             }

@@ -71,19 +71,26 @@ export const useOrderDetails = () => {
   }, [id]);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchSignedUrl = async () => {
-      if (order && order.maapImageUrl) {
-        if (order.maapImageUrl.startsWith('http://') || order.maapImageUrl.startsWith('https://')) {
-          setMaapSignedUrl(order.maapImageUrl);
-        } else {
-          const url = await getSignedUrl('maap-images', order.maapImageUrl);
-          if (url) {
-            setMaapSignedUrl(url);
-          }
-        }
+      if (!order?.maapImageUrl) {
+        setMaapSignedUrl('');
+        return;
+      }
+      if (order.maapImageUrl.startsWith('http://') || order.maapImageUrl.startsWith('https://')) {
+        setMaapSignedUrl(order.maapImageUrl);
+        return;
+      }
+      setMaapSignedUrl('');
+      const url = await getSignedUrl('maap-images', order.maapImageUrl);
+      if (!cancelled) {
+        setMaapSignedUrl(url || '');
       }
     };
     fetchSignedUrl();
+    return () => {
+      cancelled = true;
+    };
   }, [order]);
 
   const handleRecordPayment = async (e) => {
@@ -112,6 +119,7 @@ export const useOrderDetails = () => {
         kind: 'payment',
         amountPaise: rupeesToPaise(parsedAmount),
         method: String(payType || 'cash').toLowerCase(),
+        idempotencyKey: crypto.randomUUID(),
       });
       await fetchOrderDetails();
       setIsPaymentModalOpen(false);
@@ -139,7 +147,28 @@ export const useOrderDetails = () => {
   const handleCancelOrder = async () => {
     if (!order) return;
     try {
-      await api.post(`/orders/${id}/cancel`, { version: order.version });
+      const paidAmount = Number(order?.payment?.paidAmount ?? 0);
+      const body = { version: order.version };
+      if (paidAmount > 0) {
+        const choice = window.prompt(
+          `This order has received ₹${paidAmount}. Enter how to handle the advance: refund, forfeit, or credit`,
+          'refund',
+        );
+        if (!choice) return;
+        const normalized = choice.trim().toLowerCase();
+        if (!['refund', 'forfeit', 'credit'].includes(normalized)) {
+          alert('Please enter one of: refund, forfeit, or credit.');
+          return;
+        }
+        body.cancelResolution = normalized;
+        if (normalized === 'refund') {
+          body.refundMethod = 'cash';
+        }
+      } else if (!window.confirm('Are you sure you want to cancel this order?')) {
+        return;
+      }
+
+      await api.post(`/orders/${id}/cancel`, body);
       await fetchOrderDetails();
     } catch (err) {
       console.error('Failed to cancel order:', err);

@@ -93,6 +93,7 @@ class CustomerRepository {
     required String phone,
     String? email,
     String? address,
+    String? householdId,
     Map<String, dynamic>? measurements,
     String? customerId,
   }) async {
@@ -111,19 +112,24 @@ class CustomerRepository {
       'name': name.trim(),
       'phone': cleanPhone,
       'email': email?.trim() ?? '',
+      if (address != null && address.isNotEmpty) 'address': address.trim(),
+      if (householdId != null && householdId.isNotEmpty)
+        'household_id': householdId,
       'shop_id': shopId,
       'version': 1,
       'sync_status': 1,
       'updated_at': now,
     };
 
+    // Measurements belong in /customers/:id/measurements, not POST /customers.
     final payload = {
       'id': id,
       'name': name.trim(),
       'phone': cleanPhone,
       if (email != null && email.isNotEmpty) 'email': email.trim(),
       if (address != null && address.isNotEmpty) 'address': address.trim(),
-      'measurements': ?measurements,
+      if (householdId != null && householdId.isNotEmpty)
+        'householdId': householdId,
       'shopId': shopId,
       'idempotencyKey': 'cust_$id',
     };
@@ -217,7 +223,12 @@ class CustomerRepository {
           'version': currentVersion,
           if (updates['name'] != null) 'name': updates['name'],
           if (updates['phone'] != null) 'phone': updates['phone'],
+          if (updates.containsKey('householdId'))
+            'householdId': updates['householdId'],
+          if (updates.containsKey('household_id'))
+            'householdId': updates['household_id'],
           if (updates.containsKey('email')) 'email': updates['email'],
+          if (updates.containsKey('address')) 'address': updates['address'],
           if (updates.containsKey('notes')) 'notes': updates['notes'],
         };
         final response = await http.patch(

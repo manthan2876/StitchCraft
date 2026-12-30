@@ -12,8 +12,12 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
 
+val configuredAppId = (project.findProperty("stitchcraft.applicationId") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: "com.example.stitchcraft"
+
 android {
-    namespace = "com.example.stitchcraft"
+    namespace = configuredAppId
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
@@ -33,8 +37,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.stitchcraft"
+        // Override with -Pstitchcraft.applicationId=in.yourdomain.stitchcraft for Play Store releases.
+        applicationId = configuredAppId
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -45,6 +49,9 @@ android {
 
     buildTypes {
         release {
+            if (configuredAppId.startsWith("com.example.")) {
+                logger.warn("WARNING: Release build uses placeholder applicationId '$configuredAppId'. Set -Pstitchcraft.applicationId=<your.domain.app> before Play Store upload.")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

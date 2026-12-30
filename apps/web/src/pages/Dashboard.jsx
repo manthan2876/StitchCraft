@@ -40,17 +40,19 @@ export const Dashboard = () => {
   const [customersById, setCustomersById] = useState(new Map());
   const [ordersById, setOrdersById] = useState(new Map());
   const [moneyToCollectPaise, setMoneyToCollectPaise] = useState(0);
+  const [advancingId, setAdvancingId] = useState(null);
+  const [renderNow] = useState(() => Date.now());
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [meRes, garmentsRes, ordersRes, customersRes, balancesRes] = await Promise.all([
+      const [meRes, garmentsRes, ordersRes, customersRes, summaryRes] = await Promise.all([
         api.get('/me').catch(() => null),
         api.get('/garments?limit=500'),
         api.get('/orders?limit=500').catch(() => ({ data: { orders: [] } })),
         api.get('/customers?limit=500').catch(() => ({ data: { customers: [] } })),
-        api.get('/balances?limit=200').catch(() => ({ data: { balances: [] } })),
+        api.get('/dashboard/summary').catch(() => null),
       ]);
 
       const meData = unwrapData(meRes);
@@ -70,11 +72,8 @@ export const Dashboard = () => {
       const cMap = new Map((unwrapData(customersRes)?.customers || []).map((c) => [c.id, c]));
       setCustomersById(cMap);
 
-      const owed = (unwrapData(balancesRes)?.balances || []).reduce(
-        (sum, b) => sum + Math.max(0, Number(b.balance_paise || 0)),
-        0,
-      );
-      setMoneyToCollectPaise(owed);
+      const summaryData = unwrapData(summaryRes);
+      setMoneyToCollectPaise(Math.max(0, Number(summaryData?.totalPendingBalancePaise || 0)));
     } catch (err) {
       setError(err?.message || 'Could not load dashboard');
     } finally {
@@ -88,7 +87,8 @@ export const Dashboard = () => {
 
   const handleAdvance = async (garment) => {
     const step = nextStep(garment.status);
-    if (!step) return;
+    if (!step || advancingId === garment.id) return;
+    setAdvancingId(garment.id);
     try {
       await api.patch(`/garments/${garment.id}`, {
         version: garment.version,
@@ -97,6 +97,8 @@ export const Dashboard = () => {
       await loadData();
     } catch (err) {
       setError(err?.message || 'Could not update garment status');
+    } finally {
+      setAdvancingId(null);
     }
   };
 
@@ -123,7 +125,7 @@ export const Dashboard = () => {
 
   const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const next7Days = Array.from({ length: 7 }, (_, i) => {
-    const dt = new Date(Date.now() + (5.5 * 60 + i * 24 * 60) * 60 * 1000);
+    const dt = new Date(renderNow + (5.5 * 60 + i * 24 * 60) * 60 * 1000);
     const iso = dt.toISOString().slice(0, 10);
     const count = dayCounts[iso] || 0;
     return {

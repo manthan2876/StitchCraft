@@ -76,13 +76,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         bool updated = false;
 
         for (final n in list) {
-          final String id = n['_id'] ?? '';
-          final String message = n['message'] ?? '';
+          final String id = (n['id'] ?? n['_id'] ?? '').toString();
+          final String message = (n['body'] ?? n['message'] ?? '').toString();
           final String type = (n['type'] ?? '').toString();
-          final bool isRead = n['read'] ?? false;
+          final bool isRead = n['read'] == true || n['read_at'] != null;
           final isPushType =
               type == 'low_stock' || type == 'order_due_reminder';
-          if (!isRead && !alertedIds.contains(id) && isPushType) {
+          if (!isRead && id.isNotEmpty && !alertedIds.contains(id) && isPushType) {
             await NotificationService().showInstantNotification(
               "StitchCraft Alert",
               message,

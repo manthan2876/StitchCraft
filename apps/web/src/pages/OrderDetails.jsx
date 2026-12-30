@@ -492,24 +492,37 @@ export const OrderDetails = () => {
               </button>
             )}
 
-            {order.transactions && order.transactions.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-border-subtle flex flex-col gap-2">
-                <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('paymentHistory', 'Payment History')}</span>
-                <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
-                  {order.transactions.map((tx) => (
-                    <div key={tx._id} className="flex justify-between items-center bg-bg-secondary/60 border border-border-subtle/40 rounded-xl p-2.5 text-[11px] font-semibold text-text-main">
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-bold">{tx.paymentType || 'Cash'}</span>
-                        <span className="text-[9px] text-text-muted">{new Date(tx.date).toLocaleDateString()}</span>
-                      </div>
-                      <span className={tx.type === 'Refund' ? 'text-rose-500 font-extrabold' : 'text-emerald-500 font-extrabold'}>
-                        {tx.type === 'Refund' ? '-' : '+'}{formatCurrency(tx.amount)}
-                      </span>
-                    </div>
-                  ))}
+            {(() => {
+              const paymentRows = Array.isArray(order.payments)
+                ? order.payments
+                : (Array.isArray(order.transactions) ? order.transactions : []);
+              if (paymentRows.length === 0) return null;
+              return (
+                <div className="mt-4 pt-4 border-t border-border-subtle flex flex-col gap-2">
+                  <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('paymentHistory', 'Payment History')}</span>
+                  <div className="flex flex-col gap-2 max-h-48 overflow-y-auto pr-1">
+                    {paymentRows.map((tx, idx) => {
+                      const isRefund = String(tx.kind || tx.type || '').toLowerCase() === 'refund';
+                      const amountValue = tx.amount !== undefined
+                        ? Number(tx.amount)
+                        : Number(tx.amount_paise || 0) / 100;
+                      const dateValue = tx.paid_at || tx.date || tx.created_at;
+                      return (
+                        <div key={tx.id || tx._id || idx} className="flex justify-between items-center bg-bg-secondary/60 border border-border-subtle/40 rounded-xl p-2.5 text-[11px] font-semibold text-text-main">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="font-bold capitalize">{tx.method || tx.paymentType || 'Cash'}</span>
+                            <span className="text-[9px] text-text-muted">{dateValue ? new Date(dateValue).toLocaleDateString() : ''}</span>
+                          </div>
+                          <span className={isRefund ? 'text-rose-500 font-extrabold' : 'text-emerald-500 font-extrabold'}>
+                            {isRefund ? '-' : '+'}{formatCurrency(amountValue)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </Card>
 
           {/* Delivery Card */}
@@ -610,7 +623,12 @@ export const OrderDetails = () => {
             <p className="text-[10px] text-text-muted mt-0.5 font-semibold">Private notes only visible to you</p>
           </div>
           <span className="text-[10px] font-bold text-text-muted bg-bg-secondary border border-border-subtle rounded-full px-2.5 py-1">
-            {(order.notes || []).length} {(order.notes || []).length === 1 ? 'note' : 'notes'}
+            {(() => {
+              const notesArr = Array.isArray(order.notesList)
+                ? order.notesList
+                : (Array.isArray(order.notes) ? order.notes : []);
+              return `${notesArr.length} ${notesArr.length === 1 ? 'note' : 'notes'}`;
+            })()}
           </span>
         </div>
 
@@ -635,7 +653,7 @@ export const OrderDetails = () => {
         {noteError && <p className="text-xs text-rose-500 font-semibold -mt-2">{noteError}</p>}
 
         {/* Notes Timeline */}
-        {(order.notes || []).length > 0 ? (
+        {(Array.isArray(order.notesList) ? order.notesList : (Array.isArray(order.notes) ? order.notes : [])).length > 0 ? (
           <div className="flex flex-col gap-2.5">
             {[...(Array.isArray(order.notesList) ? order.notesList : (Array.isArray(order.notes) ? order.notes : []))].reverse().map((note, idx) => {
               const rawDate = note?.addedAt || note?.createdAt;

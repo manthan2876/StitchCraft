@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as developer;
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -85,8 +87,32 @@ class NotificationService {
         ?.requestNotificationsPermission();
   }
 
-  /// No-op stub: push notifications are deferred to a later release.
-  Future<void> registerDeviceTokenWithBackend([String? directToken]) async {}
+  /// Registers the device push token with `/v1/notifications/device-tokens`.
+  Future<void> registerDeviceTokenWithBackend([String? directToken]) async {
+    if (!isMobile) return;
+    final token = directToken?.trim() ?? '';
+    if (token.isEmpty) return;
+    try {
+      final authService = AuthService();
+      final authToken = await authService.getToken();
+      if (authToken == null || authToken.isEmpty) return;
+      await http
+          .post(
+            Uri.parse('${AuthService.baseUrl}/notifications/device-tokens'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $authToken',
+            },
+            body: jsonEncode({
+              'token': token,
+              'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      developer.log('Push token registration deferred: $e', name: 'NotificationService');
+    }
+  }
 
   // Show Instant Notification
   Future<void> showInstantNotification(

@@ -322,16 +322,27 @@ export const useNewOrder = (tf) => {
           }
         : null;
 
-      let resolvedCustomerId = customerId;
-      if (custMode === 'new' && !resolvedCustomerId) {
-        const custRes = await api.post('/customers', {
-          name: customerName,
-          phone: newCustPhone,
-        });
-        resolvedCustomerId = unwrapData(custRes)?.customer?.id;
-      }
-
+      // Rely on create_order_atomic via newCustomer when custMode === 'new' to avoid duplicate customers.
       const defaultDueDate = deliveryDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+      const expandedGarments = items.flatMap((it) => {
+        const qty = Math.max(1, parseInt(it.quantity, 10) || 1);
+        const unitPricePaise = rupeesToPaise(
+          parseFloat(it.price) || (items.length === 1 && qty === 1 ? parseFloat(totalAmount) || 0 : 0),
+        );
+        const liningPaise = it.needsAster ? rupeesToPaise(parseFloat(it.asterSellingPrice) || 0) : 0;
+        const garmentBase = {
+          type: String(it.apparelType || apparelType || 'blouse').toLowerCase(),
+          dueDate: defaultDueDate,
+          status: 'pending',
+          urgent: false,
+          pricePaise: unitPricePaise,
+          liningPaise,
+          hasSample: measurementType === 'Maap',
+          notes: String(it.fabric || '').trim() || null,
+        };
+        return Array.from({ length: qty }, () => ({ ...garmentBase }));
+      });
+
       const orderData = {
         idempotencyKey: crypto.randomUUID(),
         customerId: custMode === 'select' ? customerId : undefined,
@@ -340,16 +351,7 @@ export const useNewOrder = (tf) => {
         method: 'cash',
         notes: String(measurements.notes || '').trim() || null,
         measurementsSnapshot,
-        garments: items.map((it) => ({
-          type: String(it.apparelType || apparelType || 'blouse').toLowerCase(),
-          dueDate: defaultDueDate,
-          status: 'pending',
-          urgent: false,
-          pricePaise: rupeesToPaise(parseFloat(it.price) || (items.length === 1 ? parseFloat(totalAmount) || 0 : 0)),
-          liningPaise: it.needsAster ? rupeesToPaise(parseFloat(it.asterSellingPrice) || 0) : 0,
-          hasSample: measurementType === 'Maap',
-          notes: String(it.fabric || '').trim() || null,
-        })),
+        garments: expandedGarments,
       };
 
       const createdRes = await api.post('/orders', orderData);
@@ -358,7 +360,7 @@ export const useNewOrder = (tf) => {
       const primaryGarmentId = createdPayload?.garments?.[0]?.id;
 
       // Upsert the customer's single combined measurement profile
-      const targetCustomerId = createdOrder?.customer_id || resolvedCustomerId;
+      const targetCustomerId = createdOrder?.customer_id || customerId;
       if (hasMeasurementValues && targetCustomerId) {
         try {
           if (customerMeasurementRecord?.id && Number.isInteger(customerMeasurementRecord?.version)) {

@@ -10,16 +10,17 @@ export const listCustomers = async (req, res) => {
 
   let query = client.from('customers').select('*').eq('shop_id', shop.id).is('deleted_at', null).order('seq', { ascending: false }).limit(pageSize);
   if (cursor) query = query.lte('seq', Number(cursor));
+  if (q && String(q).trim()) {
+    const escaped = String(q).trim().replace(/[%_,()]/g, '');
+    if (escaped) {
+      query = query.or(`name.ilike.%${escaped}%,phone.ilike.%${escaped}%`);
+    }
+  }
 
   const { data, error } = await query;
   if (error) throw error;
 
-  const rows = (data || []).filter((customer) => {
-    if (!q) return true;
-    const needle = String(q).toLowerCase();
-    return String(customer.name || '').toLowerCase().includes(needle)
-      || String(customer.phone || '').toLowerCase().includes(needle);
-  });
+  const rows = data || [];
 
   return res.json({
     data: {

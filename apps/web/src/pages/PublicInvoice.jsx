@@ -1,6 +1,7 @@
 /* src/pages/PublicInvoice.jsx */
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
 import { api } from '../services/api';
 import { normalizePublicInvoice } from '../services/v1Adapters';
 import Card from '../components/common/Card';
@@ -12,6 +13,29 @@ import {
   MdReceipt as InvoiceIcon,
   MdErrorOutline,
 } from 'react-icons/md';
+
+const LocalQrCode = ({ value, className, alt = 'UPI QR Code' }) => {
+  const [dataUrl, setDataUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!value) {
+      setDataUrl('');
+      return () => { active = false; };
+    }
+    QRCode.toDataURL(value, { width: 160, margin: 1 })
+      .then((url) => {
+        if (active) setDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setDataUrl('');
+      });
+    return () => { active = false; };
+  }, [value]);
+
+  if (!dataUrl) return null;
+  return <img src={dataUrl} alt={alt} className={className} />;
+};
 
 export const PublicInvoice = () => {
   const { id } = useParams();
@@ -359,8 +383,8 @@ export const PublicInvoice = () => {
 
               {balanceDue > 0 && upiPaymentUri && (
                 <div className="mt-3 p-3 bg-bg-primary/50 border border-border-subtle rounded-xl flex items-center gap-3">
-                  <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(upiPaymentUri)}`}
+                  <LocalQrCode
+                    value={upiPaymentUri}
                     alt="UPI QR Code"
                     className="w-16 h-16 rounded-lg border border-border-medium bg-white p-1"
                   />

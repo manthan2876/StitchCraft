@@ -82,10 +82,12 @@ export const Payments = () => {
       let weekPaise = 0;
       let monthPaise = 0;
 
+      // Never hide received cash: keep payments from deleted/cancelled orders visible and tagged.
       for (const p of unwrapData(paymentsRes)?.payments || []) {
         const order = ordersById.get(p.order_id);
-        if (!order) continue; // skip deleted orders
-        const customer = customersById.get(order.customer_id);
+        const customer = order ? customersById.get(order.customer_id) : null;
+        const isDeletedOrder = Boolean(p.order_deleted || !order);
+        const isCancelledOrder = Boolean(p.order_cancelled || order?.cancelled_at);
         const dayIso = String(p.paid_at || todayIso).slice(0, 10);
         const amt = Number(p.amount_paise || 0);
         const isRefund = String(p.kind || '').toLowerCase() === 'refund';
@@ -97,8 +99,11 @@ export const Payments = () => {
         grp.items.push({
           ...p,
           isRefund,
-          customerName: customer?.name || 'Customer',
-          orderNumber: order.order_number || 'Order',
+          isDeletedOrder,
+          isCancelledOrder,
+          cancelResolution: p.cancel_resolution || order?.cancel_resolution || null,
+          customerName: customer?.name || (isDeletedOrder ? 'Deleted order' : 'Customer'),
+          orderNumber: p.order_number || order?.order_number || 'Order',
         });
 
         if (dayIso === todayIso) todayPaise += signed;
@@ -153,6 +158,7 @@ export const Payments = () => {
         amountPaise: paise,
         kind: 'payment',
         method,
+        idempotencyKey: crypto.randomUUID(),
       });
       setSelected(null);
       await loadData();
@@ -271,7 +277,19 @@ export const Payments = () => {
                     className="flex items-center justify-between p-3.5 rounded-xl border border-border-subtle bg-bg-secondary"
                   >
                     <div>
-                      <p className="font-medium text-text-main">{p.customerName}</p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-medium text-text-main">{p.customerName}</p>
+                        {p.isDeletedOrder && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-color-accent-pink/15 text-color-accent-pink">
+                            Deleted order
+                          </span>
+                        )}
+                        {!p.isDeletedOrder && p.isCancelledOrder && (
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-color-accent-amber/15 text-color-accent-amber">
+                            Cancelled{p.cancelResolution ? ` (${p.cancelResolution})` : ''}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-sm text-text-muted">
                         {String(p.method || 'cash').toUpperCase()} • {p.orderNumber}
                       </p>

@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
+import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/utils/date_ist.dart';
@@ -241,18 +243,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final db = await _localDb.database;
     if (db != null) {
       final now = DateTime.now().millisecondsSinceEpoch;
-      await db.update(
-        'garments',
-        {
-          'status': nextStatus,
-          if (nextStatus == 'delivered') 'delivered_at': now,
-          'sync_status': 1,
-          'updated_at': now,
-        },
-        where: 'id = ?',
-        whereArgs: [id],
-      );
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final currentVersion = (garment['version'] as num?)?.toInt() ?? 1;
+      final shopId = (garment['shop_id'] ?? '').toString();
+      final mutId = 'mut_garment_status_${id}_$now';
+
+      await db.transaction((txn) async {
+        await txn.update(
+          'garments',
+          {
+            'status': nextStatus,
+            if (nextStatus == 'delivered') 'delivered_at': now,
+            'version': currentVersion + 1,
+            'sync_status': 1,
+            'updated_at': now,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        await txn.insert('mutation_outbox', {
+          'id': mutId,
+          'shop_id': shopId,
+          'entity_type': 'garments',
+          'entity_id': id,
+          'operation': 'update',
+          'payload': jsonEncode({
+            'status': nextStatus,
+            if (nextStatus == 'delivered') 'delivered_at': nowIso,
+          }),
+          'base_version': currentVersion,
+          'client_mutation_id': mutId,
+          'status': 'pending',
+          'retry_count': 0,
+          'created_at': nowIso,
+          'updated_at': nowIso,
+        });
+      });
       DatabaseService.orderSignal.add(null);
+      SyncService.scheduleAutoSync();
     }
     await _loadFromLocalDb();
   }

@@ -84,6 +84,22 @@ export const createOrder = async (req, res) => {
     return sendJsonError(res, 400, 'ADVANCE_EXCEEDS_TOTAL', 'advance cannot exceed order total', { requestId: req.requestId });
   }
 
+  // Optional strict guard preventing half-created orders when Maap photo/measurement is required.
+  const hasMeasurements =
+    body.measurementsSnapshot &&
+    typeof body.measurementsSnapshot === 'object' &&
+    Object.keys(body.measurementsSnapshot).length > 0;
+  const hasPhoto = Array.isArray(body.photos) && body.photos.length > 0;
+  if (body.requireMaapPhoto === true && body.allowMissingMaapPhoto !== true && !hasMeasurements && !hasPhoto) {
+    return sendJsonError(
+      res,
+      400,
+      'MAAP_PHOTO_REQUIRED',
+      'Order requires measurements or a Maap photo (or pass allowMissingMaapPhoto=true)',
+      { requestId: req.requestId },
+    );
+  }
+
   const shop = await getShop(client);
   const today = todayIsoInIst();
   const rpcPayload = {
@@ -212,15 +228,10 @@ export const patchOrder = async (req, res) => {
 
   const update = {};
   if (body.customerId !== undefined) update.customer_id = body.customerId;
-  if (body.totalPaise !== undefined) {
-    if (!isNonNegativePaise(body.totalPaise)) {
-      return sendJsonError(res, 400, 'INVALID_TOTAL', 'totalPaise must be a non-negative integer', { requestId: req.requestId });
-    }
-    update.total_paise = body.totalPaise;
-  }
+  // total_paise is strictly server-derived from garment line items; ignore/reject client overrides.
   if (body.notes !== undefined) update.notes = body.notes;
   if (Object.keys(update).length === 0) {
-    return sendJsonError(res, 400, 'NO_FIELDS', 'No updatable fields provided', { requestId: req.requestId });
+    return sendJsonError(res, 400, 'NO_FIELDS', 'No updatable fields provided (totalPaise is server-derived)', { requestId: req.requestId });
   }
 
   const shop = await getShop(client);
@@ -249,10 +260,38 @@ export const cancelOrder = async (req, res) => {
   }
 
   const shop = await getShop(client);
+
+  // Check if any money was already collected so cancellation never silently hides an advance.
+  const { data: existingPayments, error: payLookupError } = await client
+    .from('payments')
+    .select('kind,amount_paise')
+    .eq('order_id', id)
+    .eq('shop_id', shop.id);
+  if (payLookupError) throw apiError('PAYMENTS_LOOKUP_FAILED', payLookupError.message, 500);
+
+  const paidPaise = (existingPayments || []).reduce(
+    (sum, p) => sum + (p.kind === 'refund' ? -Number(p.amount_paise || 0) : Number(p.amount_paise || 0)),
+    0,
+  );
+  const resolution = body.cancelResolution || body.resolution || null;
+  if (paidPaise > 0 && !['refund', 'forfeit', 'credit'].includes(resolution)) {
+    return sendJsonError(
+      res,
+      400,
+      'CANCEL_RESOLUTION_REQUIRED',
+      'Order has received payments; specify cancelResolution as refund, forfeit, or credit',
+      { requestId: req.requestId },
+    );
+  }
+
   const now = new Date().toISOString();
   let query = client
     .from('orders')
-    .update({ cancelled_at: now })
+    .update({
+      cancelled_at: now,
+      cancel_resolution: resolution,
+      cancel_note: body.cancelNote || body.note || null,
+    })
     .eq('id', id)
     .eq('shop_id', shop.id)
     .is('deleted_at', null);
@@ -261,6 +300,20 @@ export const cancelOrder = async (req, res) => {
   const { data: order, error } = await query.select().single();
   if (error || !order) {
     return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or version mismatch', { requestId: req.requestId });
+  }
+
+  let refundPayment = null;
+  if (paidPaise > 0 && resolution === 'refund') {
+    const { data: refundData, error: refundError } = await client.rpc('record_payment_atomic', {
+      p_shop_id: shop.id,
+      p_order_id: id,
+      p_kind: 'refund',
+      p_amount_paise: paidPaise,
+      p_method: body.refundMethod || 'cash',
+      p_idempotency_key: `cancel-refund-${id}`,
+    });
+    if (refundError) throw apiError('REFUND_FAILED', refundError.message, 409);
+    refundPayment = refundData?.payment || null;
   }
 
   const { error: garmentError } = await client
@@ -272,7 +325,7 @@ export const cancelOrder = async (req, res) => {
     .is('deleted_at', null);
   if (garmentError) throw apiError('GARMENT_CANCEL_FAILED', garmentError.message, 500);
 
-  return res.json({ data: { order, cancelled: true }, requestId: req.requestId });
+  return res.json({ data: { order, cancelled: true, cancelResolution: resolution, refundPayment }, requestId: req.requestId });
 };
 
 export const deleteOrder = async (req, res) => {

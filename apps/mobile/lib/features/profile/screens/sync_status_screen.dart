@@ -106,6 +106,8 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
         return 'Photo';
       case 'payments':
         return 'Payment';
+      case 'expenses':
+        return 'Expense';
       default:
         return 'Shop item';
     }
@@ -141,12 +143,23 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
   Future<void> _resolveKeepLocal(Map<String, dynamic> item) async {
     final db = await _localDb.database;
     if (db == null) return;
+    int? serverVersion;
+    final rawServer = item['conflict_server_json'];
+    if (rawServer is String && rawServer.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawServer);
+        if (decoded is Map && decoded['version'] is num) {
+          serverVersion = (decoded['version'] as num).toInt();
+        }
+      } catch (_) {}
+    }
     await db.update(
       'mutation_outbox',
       {
         'status': 'pending',
         'retry_count': 0,
         'last_error': null,
+        'base_version': ?serverVersion,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       },
       where: 'id = ?',

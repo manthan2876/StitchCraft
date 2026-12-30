@@ -1,8 +1,8 @@
 # StitchCraft — Complete Technical & Functional Documentation
 
-> **Last updated:** 2026-12-29  
-> **Branch:** `feat/offline-first-mobile-order-flow`  
-> **Source of truth:** Directly audited from `services/api`, `apps/web`, `apps/mobile`, and `supabase/config.toml`. Where legacy docs (`README.md`, `docs/DATA_MODEL.md`) or unmigrated endpoints differ from the live `/v1` implementation, those discrepancies are explicitly flagged in [Section 11](#11-known-drift-legacy-endpoints--technical-debt).
+> **Last updated:** 2026-12-30  
+> **Branch:** `feat/offline-first-mobile-order-flow` (commit `28597a3`)  
+> **Source of truth:** Directly audited from `services/api`, `apps/web`, `apps/mobile`, `supabase/migrations/`, and `supabase/config.toml`. Where legacy docs (`README.md`, `docs/DATA_MODEL.md`) or unmigrated endpoints differ from the live `/v1` implementation, those discrepancies are explicitly flagged in [Section 11](#11-known-drift-legacy-endpoints--technical-debt).
 
 ---
 
@@ -99,16 +99,18 @@ flowchart TB
 - Full CRUD for shop-specific garment types (`garment_catalog`).
 - Stores default stitching price (`default_price_paise`), dynamic `measurement_fields` chips (suggested + custom fields), and optional `sample_image_path` stored privately in `maap-images` with 900-second signed view URLs.
 - Optimistic concurrency via integer `version` on update/delete.
+- Available on both web (`/catalog`) and mobile (`GarmentCatalogScreen`, offline-first via `garment_catalog` table + outbox sync, opened from Shop Settings).
 
-### 2.4 Customers (CRM) & Measurements / Maap
-- **Customer CRUD:** Name (min 2 chars), phone, email, address, notes, soft delete (`deleted_at`), optimistic locking (`version`), cursor-based pagination (`seq <= cursor`).
+### 2.4 Households (Families), Customers (CRM) & Measurements / Maap
+- **Family-First Households (`households`):** Groups customers into families with shared `family_name`, `phone`, `address`, `area`, member count, and rolled-up family balance (`household_balances` view). Full CRUD via `/v1/households` (web `/families`, `/families/:id`; mobile `HouseholdRepository` & `FamilyDetailsScreen`).
+- **Customer CRUD:** Name (min 2 chars), optional `phone` (nullable under household model), optional `household_id`, email, address, notes, soft delete (`deleted_at`), optimistic locking (`version`), cursor-based pagination (`seq <= cursor`).
 - **Device Contact Import (Mobile):** `flutter_contacts` via `device_contacts_service.dart`.
 - **Dual Measurement Modes:**
   1. **Structured Measurements:** Dynamic merged fields from the garment catalog, saved as a unified `'profile'` measurement record per customer (plus a `measurementsSnapshot` embedded on order creation).
   2. **Maap (Sample Garment) Photo:** Required photo upload (compressed on mobile, ≤5MB on web / ≤10MB on API) to private bucket `maap-images`, linked to a garment via `garment_photos`.
 
 ### 2.5 Orders, Garments & Alterations
-- **Unified Order Creation:** Atomic PostgreSQL RPC `create_order_atomic` creates the order, optional new customer, all garment line items (with optional lining/Astar toggle & charge), optional advance payment, and measurements snapshot inside a single transaction with `Idempotency-Key` deduplication.
+- **Unified Order Creation:** Atomic PostgreSQL RPC `create_order_atomic` creates the order (with race-free sequential `order_number`, e.g. `ORD-0001`, and `tag_no`), optional new household/customer, all garment line items (with optional lining/Astar toggle & charge), optional advance payment, and measurements snapshot inside a single transaction with `Idempotency-Key` deduplication.
 - **Per-Garment Lifecycle:** Each garment has its own `tag_no`, `due_date`, `price_paise`, `lining_paise`, `urgent`, `has_sample`, `sample_returned_at`, `delivered_at`, `alteration_count`, and status: `pending` → `stitching` → `ready` → `delivered` (or `cancelled`).
 - **Alteration Scheduling:** `POST /v1/garments/:id/alteration` increments `alteration_count`, updates `due_date`, and resets status to `pending`.
 - **Cancellation & Soft Delete:** `POST /v1/orders/:id/cancel` marks `cancelled_at` and cancels open garments. `DELETE /v1/orders/:id` soft-deletes the order and its garments.
@@ -137,10 +139,14 @@ flowchart TB
 - **Push Notifications (Mobile):** `firebase_messaging` initializes FCM and posts device tokens to `/notifications/register-device` *(see Section 11 for backend route status)*.
 
 ### 2.10 Offline-First Sync Engine (Mobile)
-- AES-encrypted local SQLite database (`sqflite_sqlcipher`, schema v10) with per-device 256-bit key in `FlutterSecureStorage`.
-- Local-first atomic writes enqueue records into `mutation_outbox`.
-- `SyncService` pushes mutations in strict foreign-key dependency order (`SyncRegistry`) via background `Workmanager` (every 15 min on network), app start, and foreground resume.
-- Pull sync fetches incremental changes without overwriting locally dirty records.
+- AES-encrypted local SQLite database (`sqflite_sqlcipher`, `stitchcraft_v2.db`, paise-only clean v2 schema) with per-device 256-bit key in `FlutterSecureStorage`.
+- Local-first atomic writes enqueue records into `mutation_outbox` with client-generated UUIDs.
+- `SyncService` pushes up to 50 pending mutations per batch to `POST /v1/sync/push` in strict foreign-key dependency order (`SyncRegistry`): `households` → `customers` → `measurements` / `garment_catalog` → `orders` → `garments` → `garment_photos` / `payments`.
+- Debounced auto-sync (`SyncService.scheduleAutoSync`, 1.5s delay) triggers on local data signals (`orderSignal`, `customerSignal`), alongside app start, foreground resume, and background `Workmanager` (every 15 min on network).
+- Server-side idempotency (`sync_mutations`) returns `duplicate` only when `response.applied === true`, allowing retry of previously failed/null mutations and handling duplicate primary-key inserts as `applied`.
+- `SyncService.resyncAllLocalData()` clears failed outbox rows and re-queues all local non-deleted records (and payments whose parent order is active) in dependency order while preserving UUIDs.
+- `SyncStatusScreen` displays three plain-word states (`Saved online`, `Waiting for internet`, `Needs your attention`), shows `last_error` reasons for failed items, and provides manual sync & full resync actions.
+- Pull sync (`GET /v1/sync/changes?since=<seq>&limit=500`) merges incremental changes without overwriting records that have active `pending` or `conflict` outbox rows.
 
 ### 2.11 Extra Mobile Utilities
 - **PDF Invoice Generation & Printing:** `pdf` + `printing` + `share_plus`.
@@ -246,15 +252,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    Action["User Action\n(Create/Edit/Delete)"] --> LocalDB["Write to SQLCipher DB\n+ enqueue mutation_outbox"]
-    Trigger["Trigger:\nApp Start / Resume /\nWorkmanager 15m / Manual"] --> Recover["recoverInFlightMutations()"]
-    Recover --> Push["Push Outbox in Dependency Order:\nshop → customers/karigars →\nmeasurements/inventory → orders/repairs →\npayments/expenses → inventory_movements"]
+    Action["User Action\n(Create/Edit/Delete)"] --> LocalDB["Write to stitchcraft_v2.db\n+ enqueue mutation_outbox"]
+    Trigger["Trigger:\nApp Start / Resume / Auto-sync (1.5s) /\nWorkmanager 15m / Manual"] --> Push["POST /v1/sync/push (max 50)\nDependency Order:\nhouseholds → customers →\nmeasurements / garment_catalog →\norders → garments →\ngarment_photos / payments"]
     Push --> Result{"Server Result"}
-    Result -->|"applied / duplicate"| Done["Mark mutation synced"]
-    Result -->|"409 conflict"| Conflict["Store conflict state\n(visible in SyncStatusScreen)"]
-    Result -->|"network / 5xx"| Backoff["Exponential backoff retry"]
-    Done --> Pull["Pull /v1 changes\n(skip locally dirty records)"]
-    Pull --> Signal["Broadcast DB Signals\n(orderSignal, customerSignal, expenseSignal)"]
+    Result -->|"applied / duplicate"| Done["Delete from mutation_outbox"]
+    Result -->|"conflict"| Conflict["Mark status='conflict'\nStore serverRow JSON"]
+    Result -->|"rejected"| Failed["Mark status='failed'\nStore last_error (retryable)"]
+    Done --> Pull["GET /v1/sync/changes?since=seq\n(skip pending/conflict rows)"]
+    Pull --> Signal["Broadcast DB Signals\n(orderSignal, customerSignal)"]
 ```
 
 ---
@@ -269,10 +274,12 @@ flowchart LR
   - `/forgot-password` → Send password reset email.
   - `/reset-password` → Validate recovery session token and update password.
   - `/onboarding` → First-time shop setup (`POST /v1/me/bootstrap`).
-  - `/invoice/share/:id` → Unauthenticated printable invoice & UPI QR.
+  - `/invoice/:id` and `/invoice/share/:id` → Unauthenticated printable invoice & UPI QR (`PublicInvoice.jsx`).
 - **Authenticated Shell (`AppLayout` + `RoleGuard`):**
   - `/` → Redirects to `/dashboard`.
   - `/dashboard` → KPI cards (link to filtered `/orders` or `/customers`), `RecentOrders`, `WeeklyStitchingChart`, `DashboardCalendar`, `RemindersPanel`.
+  - `/families` → Family (household) directory with search, member counts, balances, and Add Family modal.
+  - `/families/:id` → Family details with edit/delete, household balance summary, family members CRUD, and family order history.
   - `/orders` → Tabs (`All`, `Pending`, `Stitching`, `Ready`, `Delivered`, `Cancelled`), URL query filters (`?due=today|late`, `?created=today`, `?status=`), search, inline status dropdown, delete modal.
   - `/new-order` → Existing/new customer selector, catalog garment items with quantity/price/lining/fabric notes, delivery date, advance, Maap photo OR Measurements mode.
   - `/orders/:id` → Garment breakdown, Maap image/measurements, `PaymentModal`, payment history, WhatsApp update (auto-creates/caches share link), share/revoke invoice, `AlterationModal`, cancel/delete order, internal notes.
@@ -301,10 +308,10 @@ flowchart LR
   - Android back button returns from non-zero tabs to Home before exiting.
 - **Secondary Screens:**
   - `/orders_pending`, `/order_details`, `/deliveries`
-  - `/customers`, `/customer_details` (with `add_measurements_bottom_sheet`)
+  - `/customers`, `/customer_details` (with `add_measurements_bottom_sheet`), `FamilyDetailsScreen` (pushed from customer/family flows)
   - `/invoices`, `/invoice_details` (PDF generation, printing, sharing)
-  - `/profile` (tabs: profile, security, settings, shops, shop manage), `/shop_settings`
-  - `/sync_status` (outbox queue counts, conflicts, last sync timestamp, manual sync trigger)
+  - `/profile` (tabs: profile, security, settings, shops, shop manage), `/shop_settings` (links to offline-first `GarmentCatalogScreen`)
+  - `/sync_status` (three plain-word states, `last_error` display for failed items, manual sync & `resyncAllLocalData` trigger)
 
 ---
 
@@ -312,7 +319,7 @@ flowchart LR
 
 ### 5.1 Supabase PostgreSQL (`stitchcraft_v2`)
 
-> **Note:** Migration SQL filenames inside `supabase/migrations/` could not be listed due to workspace permission restrictions. The schema below reflects the exact tables, views, RPC functions, and storage buckets referenced by `services/api` (`SUPABASE_DB_SCHEMA`, defaulting to `stitchcraft_v2`). Local Supabase dev ports from `supabase/config.toml`: API `54321`, DB `54322`, Studio `54323` (`project_id = "stitchcraft"`).
+> **Local Supabase dev ports** (`supabase/config.toml`, `project_id = "stitchcraft"`): API `54321`, DB `54322`, Studio `54323`. Key `stitchcraft_v2` migrations in `supabase/migrations/`: `20261223000000_stitchcraft_v2_garment_schema.sql`, `20261225020000_stitchcraft_v2_relationships.sql`, `20261225030000_garment_catalog.sql`, `20261225040000_atomic_order_and_payment_rpcs.sql`, `20261228000000_customers_address.sql`, `20261228010000_unique_tag_no.sql`, `20261228020000_garments_notes.sql`, `20261228030000_order_tags_and_measurements_snapshot.sql`, and `20261229000000_households_and_order_number.sql`.
 
 #### Core Tables
 
@@ -320,19 +327,22 @@ flowchart LR
 |---|---|---|
 | `profiles` | User profile linked to Supabase Auth | `id` (Auth UID), `display_name`, `language` (`gu`/`en`/`hi`), `avatar` |
 | `shops` | Multi-tenant shop record | `id`, `owner_id`, `name`, `phone`, `address`, `upi_id`, `daily_capacity`, `language` |
-| `customers` | Shop CRM clients | `id`, `shop_id`, `seq`, `name`, `phone`, `email`, `address`, `notes`, `version`, `deleted_at` |
-| `garment_catalog` | Shop garment templates & default pricing | `id`, `shop_id`, `name`, `default_price_paise`, `measurement_fields`, `sample_image_path`, `version`, `deleted_at` |
-| `orders` | Customer orders | `id`, `shop_id`, `seq`, `customer_id`, `ordered_on`, `total_paise`, `notes`, `cancelled_at`, `version`, `deleted_at` |
+| `households` | Family groups for customers | `id`, `shop_id`, `seq`, `family_name`, `phone`, `address`, `area`, `version`, `deleted_at` |
+| `customers` | Shop CRM clients (family members) | `id`, `shop_id`, `household_id` (FK → `households`), `seq`, `name`, `phone` (nullable), `email`, `address`, `notes`, `version`, `deleted_at` |
+| `garment_catalog` | Shop garment templates & default pricing | `id`, `shop_id`, `seq`, `name`, `default_price_paise`, `measurement_fields`, `sample_image_path`, `version`, `deleted_at` |
+| `orders` | Customer orders | `id`, `shop_id`, `seq`, `customer_id`, `order_number` (`ORD-0001`), `tag_no`, `ordered_on`, `total_paise`, `notes`, `measurements_snapshot`, `cancelled_at`, `version`, `deleted_at` |
 | `garments` | Individual garment line items inside an order | `id`, `shop_id`, `order_id`, `seq`, `tag_no`, `garment_type`, `due_date`, `status` (`pending\|stitching\|ready\|delivered\|cancelled`), `price_paise`, `lining_paise`, `urgent`, `has_sample`, `sample_returned_at`, `delivered_at`, `alteration_count`, `notes`, `version`, `deleted_at` |
 | `measurements` | Customer measurement records | `id`, `shop_id`, `seq`, `customer_id`, `garment_type`, `values` (JSON object), `taken_on`, `version`, `deleted_at` |
-| `payments` | Advances, payments, and refunds | `id`, `shop_id`, `seq`, `order_id`, `kind` (`advance\|payment\|refund`), `amount_paise`, `method`, `paid_at` |
-| `garment_photos` | Metadata linking garments to private storage | `id`, `shop_id`, `garment_id`, `path`, `kind` (`cloth\|sample\|design`) |
+| `payments` | Advances, payments, and refunds | `id`, `shop_id`, `seq`, `order_id` (composite FK `shop_id, order_id` → `orders`), `kind` (`advance\|payment\|refund`), `amount_paise`, `method`, `paid_at` |
+| `garment_photos` | Metadata linking garments to private storage | `id`, `shop_id`, `seq`, `garment_id`, `path` / `storage_path`, `kind` (`cloth\|sample\|design`) |
 | `share_links` | Expiring/revocable public invoice links | `id`, `shop_id`, `order_id`, `token_hash` (SHA-256), `expires_at`, `revoked_at` |
 | `sync_mutations` | Idempotency ledger for `/v1/sync/push` | `shop_id`, `mutation_id`, `request_hash`, `response` |
 
 #### Views & Atomic RPC Functions
 - **View:** `order_balances` — RLS-enforced computed balance summary per order (`balance_paise`, ordered descending in `GET /v1/balances`).
-- **RPC:** `create_order_atomic` — parameters: `p_shop_id`, `p_order_id`, `p_customer_id`, `p_new_customer`, `p_ordered_on`, `p_notes`, `p_garments`, `p_advance_paise`, `p_advance_method`, `p_idempotency_key`, `p_measurements_snapshot`.
+- **View:** `household_balances` — RLS-enforced (`security_invoker = true`) family balance rollup summing non-deleted, non-cancelled orders across each household's members.
+- **RPC:** `next_order_number(p_shop_id)` — generates the next sequential per-shop `ORD-XXXX` code.
+- **RPC:** `create_order_atomic` — parameters: `p_shop_id`, `p_order_id`, `p_customer_id`, `p_new_customer` (also creates/links a household if `householdId` is omitted), `p_ordered_on`, `p_notes`, `p_garments`, `p_advance_paise`, `p_advance_method`, `p_idempotency_key`, `p_measurements_snapshot`, `p_order_number`.
 - **RPC:** `record_payment_atomic` — records `advance`, `payment`, or `refund` atomically; raises `ORDER_NOT_FOUND`, `REFUND_EXCEEDS_PAID`, or `OVERPAYMENT`.
 
 #### Storage Buckets (Private, Signed URLs, 10MB max)
@@ -347,17 +357,17 @@ flowchart LR
 - **Cursor Pagination:** Uses monotonically increasing `seq` (`seq <= cursor` descending for lists, `seq > since` ascending for `/v1/sync/changes`).
 - **Soft Deletes:** `deleted_at` timestamp used on `customers`, `garment_catalog`, `orders`, `garments`, and `measurements`. (`garment_photos` is hard-deleted alongside storage object removal.)
 
-### 5.2 Mobile Local Database (SQLCipher, Schema v10)
-- Engine: `sqflite_sqlcipher` with AES encryption; 256-bit random key stored in `FlutterSecureStorage` (`stitchcraft_sqlcipher_key_v1`). Web platform falls back to an in-memory map.
+### 5.2 Mobile Local Database (SQLCipher — `stitchcraft_v2.db`)
+- Engine: `sqflite_sqlcipher` with AES encryption; 256-bit random key stored in `FlutterSecureStorage` (`stitchcraft_sqlcipher_key_v1`). Fresh installs open `stitchcraft_v2.db` at `version: 1` (clean paise-only v2 schema); `upgradeTableStatements` also defines migration `11` to drop legacy tables (`repair_jobs`, `inventory_movements`, `inventory`, `expenses`, `lining_items`, `gallery_items`). Web platform falls back to an in-memory map.
 - Tables synced via `SyncRegistry` (strict push order):
-  1. `shop`
-  2. `customers`, `karigars`
-  3. `measurements`, `inventory`
-  4. `orders`, `repair_jobs`
-  5. `order_payments`, `expenses`
-  6. `inventory_movements`
-- Additional local table: `mutation_outbox` (tracks pending/in-flight/failed/conflict mutations with idempotency keys and exponential backoff).
-- Pull-enabled `/v1` tables: `customers`, `measurements`, `orders`, `order_payments` (`/payments`). Local-only for pull: `inventory`, `expenses`, `inventory_movements`.
+  1. `shop` (read-only)
+  2. `households`
+  3. `customers`
+  4. `measurements`, `garment_catalog`
+  5. `orders`
+  6. `garments`
+  7. `garment_photos`, `payments` (immutable `create`-only event)
+- Additional local tables: `users`, `shop_settings`, and `mutation_outbox` (includes `conflict_server_json`, `last_error`, `retry_count`, and unique `client_mutation_id`).
 - Cross-shop safety: Local SQLite data is wiped on logout or when switching to a different `shopId`.
 
 ---
@@ -398,6 +408,11 @@ flowchart LR
 | `GET` | `/v1/garments/:id/conflict` | Bearer | — | Fetches latest non-deleted garment row for conflict resolution. Returns `{ data: { garment } }`. |
 | `PATCH` | `/v1/garments/:id` | Bearer | `{ version*, status?, dueDate?, urgent?, hasSample?, pricePaise?, liningPaise?, sampleReturnedAt?, deliveredAt?, notes? }` | Auto-sets/clears `delivered_at` when entering/leaving `delivered`. Returns `{ data: { garment } }` (`409` on conflict). |
 | `POST` | `/v1/garments/:id/alteration` | Bearer | `{ dueDate* (YYYY-MM-DD) }` | Increments `alteration_count`, sets `due_date`, resets `status = 'pending'`. Returns `{ data: { garment } }`. |
+| `GET` | `/v1/households` | Bearer | `?q&cursor&limit` (1–500, def 100) | Lists families with `memberCount` and `balancePaise` (from `household_balances`). Returns `{ data: { households, nextCursor, hasMore } }`. |
+| `POST` | `/v1/households` | Bearer | `{ familyName* (>=2), phone?, address?, area?, id? }` | Creates household. Returns `201 { data: { household } }`. |
+| `GET` | `/v1/households/:id` | Bearer | — | Returns `{ data: { household, members, orders, balancePaise } }`. |
+| `PATCH` | `/v1/households/:id` | Bearer | `{ version*, familyName?, phone?, address?, area? }` | Optimistic lock update (`409` on conflict). Returns `{ data: { household } }`. |
+| `DELETE` | `/v1/households/:id` | Bearer | `{ version? }` | Soft-delete (`deleted_at`). Returns `{ data: { household } }`. |
 | `GET` | `/v1/customers` | Bearer | `?q&cursor&limit` (1–500, def 50) | In-memory filter on `name`/`phone`. Returns `{ data: { customers, nextCursor, hasMore } }`. |
 | `POST` | `/v1/customers` | Bearer | `{ name* (>=2), phone?, email?, address?, notes? }` | Creates customer. Returns `201 { data: { customer } }`. |
 | `GET` | `/v1/customers/:id` | Bearer | — | Returns `{ data: { customer, orders } }` (up to 50 recent active orders). |
@@ -429,8 +444,8 @@ flowchart LR
 | `DELETE` | `/v1/photos/:id` | Bearer | — | Removes file from storage and hard-deletes row. Returns `{ data: { message: 'Photo removed' } }`. |
 | `GET` | `/v1/account/export` | Bearer | — | Exports `shop` + all shop rows across 7 tables as JSON. |
 | `DELETE` | `/v1/account` | Bearer | `{ confirm: 'DELETE' }` | Calls `supabaseAdmin.auth.admin.deleteUser(req.user.supabaseId)`. Returns `{ data: { deleted: true } }`. |
-| `POST` | `/v1/sync/push` | Bearer | `{ mutations[] }` (1–50 items) | Entities: `garments, orders, customers, measurements, payments`; ops: `create, update, delete`. Uses `sync_mutations` idempotency, strips protected fields (`syncPolicy.js`), optimistic locking. Returns per-item `applied \| duplicate \| conflict \| rejected`. |
-| `GET` | `/v1/sync/changes` | Bearer | `?since=0&limit=500` (max 1000) | Merges changes where `seq > since` across 5 tables sorted by `seq`. Returns `{ data: { changes, nextSeq, hasMore } }`. |
+| `POST` | `/v1/sync/push` | Bearer | `{ mutations[] }` (1–50 items) | Entities (8): `households, garment_catalog, garments, garment_photos, orders, customers, measurements, payments`; ops: `create, update, delete`. Uses `sync_mutations` idempotency (retries if prior `response.applied !== true`), treats duplicate `pkey` on `create` as `applied`, strips protected fields (`syncPolicy.js`), optimistic locking, and persists/logs rejected errors. Returns per-item `applied \| duplicate \| conflict \| rejected`. |
+| `GET` | `/v1/sync/changes` | Bearer | `?since=0&limit=500` (max 1000) | Merges changes where `seq > since` across all 8 entities sorted by `seq`. Returns `{ data: { changes, nextSeq, hasMore } }`. |
 
 ---
 
@@ -455,6 +470,8 @@ flowchart LR
 | `useOrderDetails.js` | `GET /orders/:id`, `GET /customers/:id`, `GET /upload/view-url`, `POST /orders/:id/payments`, `DELETE /orders/:id`, `POST /orders/:id/cancel`, `POST /orders/:id/share-link`, `DELETE /orders/:id/share-link`, `POST /garments/:id/alteration`, `PATCH /garments/:id`, `PATCH /orders/:id` |
 | `EditOrder.jsx` | `GET /orders/:id`, `PATCH /garments/:id`, `PATCH /orders/:id`, `DELETE /orders/:id` |
 | `Payments.jsx` | `GET /balances`, `GET /orders`, `GET /customers`, `GET /garments?limit=500`, `POST /orders/:id/payments` |
+| `Families.jsx` | `GET /households?q=`, `POST /households` |
+| `FamilyDetails.jsx` | `GET /households/:id`, `PATCH /households/:id`, `DELETE /households/:id`, `POST /customers`, `PATCH /customers/:id`, `DELETE /customers/:id` |
 | `Customers.jsx` | `GET /customers?q=`, `GET /orders?limit=500`, `POST /customers` |
 | `CustomerDetails.jsx` | `GET /customers/:id`, `GET /customers/:id/measurements`, `GET /garment-catalog`, `PATCH /measurements/:id`, `POST /customers/:id/measurements`, `PATCH /customers/:id`, `DELETE /customers/:id` |
 | `GarmentCatalog.jsx` | `GET /garment-catalog`, `POST /uploads`, `POST /garment-catalog`, `PATCH /garment-catalog/:id`, `DELETE /garment-catalog/:id` |
@@ -476,12 +493,13 @@ flowchart LR
 | Layer | Class | Endpoints Called |
 |---|---|---|
 | Repository | `AuthRepository` | Wraps `AuthService` (Supabase Auth + `/me/bootstrap`) |
+| Repository | `HouseholdRepository` | Offline-first SQLite + `mutation_outbox` for `households` (with member counts & computed balances) |
 | Repository | `CustomerRepository` | `GET/POST /customers`, `GET/PATCH/DELETE /customers/:id` |
 | Repository | `OrderRepository` | `GET/POST /orders`, `GET/PATCH /orders/:id`, `PATCH /garments/:id`, `DELETE /orders/:id/share-link`, `GET/POST /customers/:id/measurements`, `PATCH /measurements/:id`, `POST /orders/:id/payments` |
 | Repository | `LedgerRepository` | `GET/POST /ledger/expenses`, `PUT/DELETE /ledger/expenses/:id` *(legacy)* |
 | Service | `ProfileService` | `GET/PATCH /me`, `POST /uploads`, `GET /upload/view-url/profile-images/:path` *(note path shape drift)* |
 | Service | `NotificationService` | `POST /notifications/register-device` *(legacy)* |
-| Service | `SyncService` | `/uploads`, `/garments/:id/photos`, `/me`, `/orders/:id/payments`, registry CRUD endpoints |
+| Service | `SyncService` | `POST /v1/sync/push`, `GET /v1/sync/changes`, `scheduleAutoSync()`, `resyncAllLocalData()` |
 
 ### 8.3 Direct Screen Calls (Bypassing Repositories)
 - `dashboard_screen.dart`: `GET /today`, `GET /balances`, `GET /payments`
@@ -563,3 +581,40 @@ flowchart LR
 5. **E2E smoke test drift:** `apps/web/e2e/smoke.spec.js` still asserts heading `'StitchCraft ERP'` and waits for `POST /auth/login` instead of Supabase Auth.
 6. **Outdated docs & placeholders:** Root `README.md` and `docs/DATA_MODEL.md` describe an older `public.app_records` design and 5-step mobile order wizard; Android `applicationId` is still `com.example.stitchcraft`.
 7. **Unused dependencies:** Backend declares `firebase-admin` (unimported); mobile declares `provider`, `firebase_auth`, `cloud_firestore`, `google_fonts` (unused or superseded by bundled TTFs).
+8. **Sync idempotency vs missing parent rows (`23503`):** `services/api/src/controllers/v1/sync.js` returns `duplicate (Mutation already applied)` whenever `sync_mutations.response.applied === true` without verifying the row still exists in the target table. If an order is deleted in Supabase while its `sync_mutations` entry remains, subsequent `payments` pushes fail with `payments_shop_id_order_id_fkey` (`23503`).
+9. **Cross-isolate sync race:** `SyncService._isSyncing` is an in-memory static flag per Dart isolate, so foreground sync and the background `Workmanager` isolate can push the same pending outbox batch concurrently.
+10. **Local DB version discrepancy:** `local_db_service.dart` opens `stitchcraft_v2.db` at `version: 1` on fresh installs, while its legacy re-key recovery path specifies `version: 9` and `database_tables.dart` defines `upgradeTableStatements[11]`.
+
+
+---
+
+## 12. Release-Readiness Addendum (2026-12-30)
+
+The following updates supersede earlier sections of this document:
+
+- **Mobile Offline-First & Sync:**
+  - Core screens (`customer_details_screen.dart`, `invoice_details_screen.dart`, `order_repository.dart`, `customer_repository.dart`, `ledger_repository.dart`) operate local-first against SQLite + `mutation_outbox`.
+  - `SyncService` uses a cross-isolate SQLite lease lock (`sync_lock` table) so foreground and Workmanager background isolates never sync concurrently.
+  - `resyncAllLocalData()` preserves failed outbox items, queues tombstones (`deleted_at IS NOT NULL`) as `delete`, includes `measurements` and `garment_photos`, and uses real `version` / `update` operations.
+  - `AuthService.logout()` checks `mutation_outbox` and warns before clearing local data; `clearAllData()` also clears `payments`, `households`, `garment_catalog`, `notifications`, `mutation_outbox`, and `sync_lock`.
+  - `garment_photos` are soft-deleted (`deleted_at`) so deletions propagate via `/v1/sync/changes`.
+- **Role Model:** Single `owner` role only.
+- **Money & Order Integrity:**
+  - `orders.total_paise` is strictly server-derived from active garments (`PATCH /orders/:id` and `/v1/sync/push` ignore/strip client overrides).
+  - `POST /v1/orders/:id/payments` and synced `payments` mutations both execute through idempotent `record_payment_atomic`.
+  - `GET /v1/payments` keeps payments from deleted/cancelled orders visible and annotates them (`order_deleted`, `order_cancelled`, `cancel_resolution`).
+  - Cancelling an order with received payments requires `cancelResolution` (`refund`, `forfeit`, or `credit`).
+  - `DELETE /v1/orders/:id/share-link` revokes **all** active share links for the order.
+  - Web public invoices generate UPI QR codes **locally** using the `qrcode` package (zero third-party calls to `api.qrserver.com`).
+- **Account Lifecycle & Backup:**
+  - `DELETE /v1/account` applies a **30-day grace period** (locks Auth user, revokes share links & device tokens, sets `purge_after_at`); daily cron runs `services/api/scripts/purge_deleted_accounts.js --apply`.
+  - `POST /v1/account/import` supports JSON full-shop restore with `dryRun` preview and `skip`/`overwrite` duplicate handling (wired in web `useProfile.js`).
+- **Newly Mounted `/v1` Routes:**
+  - `GET /v1/ready`
+  - `PUT /v1/auth/update-password`, `POST /v1/auth/resend-verification`
+  - `POST /v1/shops`, `PUT /v1/shops/:id`, `DELETE /v1/shops/:id`
+  - `GET /v1/notifications`, `PUT /v1/notifications/mark-read`, `PUT /v1/notifications/:id/read`
+  - `POST /v1/notifications/device-tokens`, `DELETE /v1/notifications/device-tokens/:token`
+  - `GET/POST /v1/ledger/expenses`, `PUT/DELETE /v1/ledger/expenses/:id`
+  - `POST /v1/account/import`
+- **Operations Runbook:** See [PRODUCTION_OPERATIONS.md](PRODUCTION_OPERATIONS.md) for deployment topology, CI/CD, DB constraints/indexes, status transition state machine, backup/restore drill, monitoring/alerts, and maintenance scripts.

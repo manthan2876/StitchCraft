@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import ErrorBoundary from './components/common/ErrorBoundary';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
@@ -27,9 +28,11 @@ import { canAccessPath, normalizeRole } from './config/roleNavigation';
 
 const RoleGuard = ({ children }) => {
   const { user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const role = normalizeRole(user?.role);
 
-  if (!canAccessPath(role, window.location.pathname)) {
+  if (!canAccessPath(role, location.pathname)) {
     return (
       <div className="w-full min-h-[60vh] flex items-center justify-center p-6">
         <div className="max-w-md w-full rounded-2xl border border-border-medium bg-bg-secondary p-8 text-center">
@@ -39,7 +42,7 @@ const RoleGuard = ({ children }) => {
           </p>
           <button
             type="button"
-            onClick={() => { window.location.href = '/dashboard'; }}
+            onClick={() => navigate('/dashboard')}
             className="mt-6 px-5 py-2.5 rounded-xl bg-color-accent-purple text-white font-bold"
           >
             Return to dashboard
@@ -54,6 +57,7 @@ const RoleGuard = ({ children }) => {
 
 export const App = () => {
   return (
+    <ErrorBoundary>
     <ThemeProvider>
       <LanguageProvider>
         <AuthProvider>
@@ -94,6 +98,7 @@ export const App = () => {
         </AuthProvider>
       </LanguageProvider>
     </ThemeProvider>
+    </ErrorBoundary>
   );
 };
 

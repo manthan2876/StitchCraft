@@ -19,7 +19,14 @@ const getHeaders = async () => {
 };
 
 const redirectToLogin = () => {
-  if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/signup')) {
+  const path = window.location.pathname;
+  if (
+    !path.includes('/login') &&
+    !path.includes('/signup') &&
+    !path.includes('/invoice') &&
+    !path.includes('/forgot-password') &&
+    !path.includes('/reset-password')
+  ) {
     window.location.href = '/login';
   }
 };
@@ -56,8 +63,18 @@ const request = async (method, endpoint, body, retried = false) => {
   return res.json();
 };
 
+const publicRequest = async (method, endpoint) => {
+  const res = await fetch(`${assertApiUrl()}${endpoint}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) throw await parseError(res);
+  if (res.status === 204) return null;
+  return res.json();
+};
+
 export const api = {
-  getPublic: (endpoint) => request('GET', endpoint),
+  getPublic: (endpoint) => publicRequest('GET', endpoint),
   get: (endpoint) => request('GET', endpoint),
   post: (endpoint, body) => request('POST', endpoint, body),
   put: (endpoint, body) => request('PUT', endpoint, body),

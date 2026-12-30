@@ -52,8 +52,13 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_order == null) {
-      final orderId = ModalRoute.of(context)!.settings.arguments as String;
-      _loadOrderDetails(orderId);
+      final args = ModalRoute.of(context)?.settings.arguments;
+      final orderId = args is String
+          ? args
+          : (args is Map ? (args['id'] ?? args['orderId'] ?? '').toString() : '');
+      if (orderId.isNotEmpty) {
+        _loadOrderDetails(orderId);
+      }
       _loadShopName();
     }
   }
@@ -62,35 +67,15 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
       _shopName = prefs.getString('shopName') ?? 'StitchCraft';
-      _shopUpi = prefs.getString('shopUpi') ?? '';
+      _shopUpi = prefs.getString('shopUpiId') ?? prefs.getString('shopUpi') ?? '';
       _shopGstin = prefs.getString('shopGstin') ?? '';
     });
   }
 
   Future<void> _loadOrderDetails(String orderId) async {
     setState(() => _isLoading = true);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.get(
-        Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      ).timeout(const Duration(seconds: 8));
 
-      if (response.statusCode == 200) {
-        if (mounted) {
-          setState(() {
-            _order = json.decode(response.body);
-          });
-        }
-        return;
-      }
-    } catch (e) {
-      developer.log("Remote invoice fetch note: $e; attempting local offline resolution");
-    }
-
+    // 1. Offline-first: resolve invoice from local SQLite immediately.
     try {
       final localDb = LocalDatabaseService();
       final localOrder = await localDb.getRecordById('orders', orderId);
@@ -125,11 +110,37 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
         if (mounted) {
           setState(() {
             _order = map;
+            _isLoading = false;
           });
         }
+        return;
       }
     } catch (e) {
       developer.log("Error resolving local invoice: $e");
+    }
+
+    // 2. Remote fallback only if order is not yet cached locally.
+    try {
+      final token = await _authService.getToken();
+      if (token != null && token.isNotEmpty) {
+        final response = await http.get(
+          Uri.parse('${AuthService.baseUrl}/orders/$orderId'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+        ).timeout(const Duration(seconds: 8));
+
+        if (response.statusCode == 200) {
+          if (mounted) {
+            setState(() {
+              _order = json.decode(response.body);
+            });
+          }
+        }
+      }
+    } catch (e) {
+      developer.log("Remote invoice fetch note: $e");
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);

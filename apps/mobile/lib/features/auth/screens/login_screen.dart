@@ -21,6 +21,13 @@ class _LoginScreenState extends State<LoginScreen> {
   final _authService = AuthService();
   bool _isLoading = false;
 
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
   Future<void> _handleLogin() async {
     setState(() => _isLoading = true);
     try {
@@ -175,7 +182,9 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         );
                       } catch (e) {
-                        setDialogState(() => isSending = false);
+                        if (dialogCtx.mounted) {
+                          setDialogState(() => isSending = false);
+                        }
                         if (!mounted) return;
                         messenger.showSnackBar(
                           SnackBar(

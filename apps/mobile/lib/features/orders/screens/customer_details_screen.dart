@@ -44,8 +44,13 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_customerData == null) {
-      final customerId = ModalRoute.of(context)!.settings.arguments as String;
-      _loadCustomerDetails(customerId);
+      final args = ModalRoute.of(context)?.settings.arguments;
+      final customerId = args is String
+          ? args
+          : (args is Map ? (args['id'] ?? args['customerId'] ?? '').toString() : '');
+      if (customerId.isNotEmpty) {
+        _loadCustomerDetails(customerId);
+      }
     }
   }
 
@@ -54,77 +59,81 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
 
     Map<String, dynamic>? profile;
 
-    // 1. Attempt loading from backend REST API
+    // 1. Offline-first: read local SQLite immediately with zero network wait.
     try {
-      final token = await _authService.getToken();
-      if (token != null) {
-        final response = await http.get(
-          Uri.parse('${AuthService.baseUrl}/customers/$customerId'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-        ).timeout(const Duration(seconds: 8));
-
-        if (response.statusCode == 200) {
-          final decoded = json.decode(response.body);
-          if (decoded is Map<String, dynamic>) {
-            final dataMap = decoded['data'] is Map<String, dynamic>
-                ? decoded['data'] as Map<String, dynamic>
-                : decoded;
-            final custObj = dataMap['customer'] is Map<String, dynamic>
-                ? Map<String, dynamic>.from(
-                    dataMap['customer'] as Map<String, dynamic>,
-                  )
-                : Map<String, dynamic>.from(dataMap);
-
-            // Attach orders returned alongside the customer profile, if any
-            if (dataMap['orders'] is List && custObj['orders'] == null) {
-              custObj['orders'] = dataMap['orders'];
-            }
-            profile = custObj;
-
-            // Keep local SQLite cache fresh (never overwriting pending edits)
-            final cid = (custObj['id'] ?? custObj['_id'] ?? '').toString();
-            if (cid.isNotEmpty &&
-                !await _localDb.hasPendingMutation('customers', cid)) {
-              try {
-                await _localDb.insertRecord('customers', {
-                  'id': cid,
-                  'name': (custObj['name'] ?? 'Customer').toString(),
-                  'phone': (custObj['phone'] ?? '').toString(),
-                  'email': (custObj['email'] ?? '').toString(),
-                  'sync_status': 0,
-                  'updated_at': DateTime.now().millisecondsSinceEpoch,
-                }, fromRepository: true);
-              } catch (_) {}
-            }
+      final localCust = await _localDb.getRecordById('customers', customerId);
+      if (localCust != null) {
+        profile = Map<String, dynamic>.from(localCust);
+      } else {
+        // Look up by clean phone if customerId is a phone number
+        final allCust = await _localDb.getCustomers();
+        final cleanArg = PhoneUtils.sanitizePhoneNumber(customerId);
+        for (final c in allCust) {
+          if (PhoneUtils.sanitizePhoneNumber(c['phone'] ?? '') == cleanArg) {
+            profile = Map<String, dynamic>.from(c);
+            break;
           }
         }
       }
-    } catch (e) {
-      developer.log("Remote customer fetch note: $e");
+    } catch (localErr) {
+      developer.log("Local customer fetch note: $localErr");
     }
 
-    // 2. Offline / local fallback if remote profile is null
+    // 2. Fallback to backend REST API only when not found locally.
     if (profile == null) {
       try {
-        final localCust = await _localDb.getRecordById('customers', customerId);
-        if (localCust != null) {
-          profile = Map<String, dynamic>.from(localCust);
-        } else {
-          // Look up by clean phone if customerId is a phone number
-          final allCust = await _localDb.getCustomers();
-          final cleanArg = PhoneUtils.sanitizePhoneNumber(customerId);
-          for (final c in allCust) {
-            if (PhoneUtils.sanitizePhoneNumber(c['phone'] ?? '') == cleanArg) {
-              profile = Map<String, dynamic>.from(c);
-              break;
+        final token = await _authService.getToken();
+        if (token != null) {
+          final response = await http.get(
+            Uri.parse('${AuthService.baseUrl}/customers/$customerId'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          ).timeout(const Duration(seconds: 8));
+
+          if (response.statusCode == 200) {
+            final decoded = json.decode(response.body);
+            if (decoded is Map<String, dynamic>) {
+              final dataMap = decoded['data'] is Map<String, dynamic>
+                  ? decoded['data'] as Map<String, dynamic>
+                  : decoded;
+              final custObj = dataMap['customer'] is Map<String, dynamic>
+                  ? Map<String, dynamic>.from(
+                      dataMap['customer'] as Map<String, dynamic>,
+                    )
+                  : Map<String, dynamic>.from(dataMap);
+
+              if (dataMap['orders'] is List && custObj['orders'] == null) {
+                custObj['orders'] = dataMap['orders'];
+              }
+              profile = custObj;
+
+              // Cache locally (never overwriting pending edits)
+              final cid = (custObj['id'] ?? custObj['_id'] ?? '').toString();
+              if (cid.isNotEmpty &&
+                  !await _localDb.hasPendingMutation('customers', cid)) {
+                try {
+                  final nowMs = DateTime.now().millisecondsSinceEpoch;
+                  await _localDb.insertRecord('customers', {
+                    'id': cid,
+                    'shop_id': (custObj['shop_id'] ?? '').toString(),
+                    'name': (custObj['name'] ?? 'Customer').toString(),
+                    'phone': (custObj['phone'] ?? '').toString(),
+                    'email': (custObj['email'] ?? '').toString(),
+                    'version': (custObj['version'] as num?)?.toInt() ?? 1,
+                    'seq': (custObj['seq'] as num?)?.toInt() ?? 0,
+                    'sync_status': 0,
+                    'created_at': nowMs,
+                    'updated_at': nowMs,
+                  }, fromRepository: true);
+                } catch (_) {}
+              }
             }
           }
         }
-      } catch (localErr) {
-        developer.log("Local customer fetch note: $localErr");
+      } catch (e) {
+        developer.log("Remote customer fetch note: $e");
       }
     }
 
@@ -287,7 +296,8 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen>
         final Map<String, dynamic> pantMap = {};
 
         for (final m in localMeasures) {
-          final type = (m['item_type'] ?? '').toString().toLowerCase();
+          final type =
+              (m['garment_type'] ?? m['item_type'] ?? '').toString().toLowerCase();
           final rawJson = m['measurements_json'] as String?;
           if (rawJson != null && rawJson.isNotEmpty) {
             try {

@@ -12,6 +12,7 @@ const ENTITY_TABLES = new Set([
   'customers',
   'measurements',
   'payments',
+  'expenses',
 ]);
 const ALLOWED_FIELDS = {
   households: ['family_name', 'phone', 'address', 'area'],
@@ -22,10 +23,12 @@ const ALLOWED_FIELDS = {
     'alteration_count', 'notes',
   ],
   garment_photos: ['garment_id', 'kind', 'storage_path'],
-  orders: ['customer_id', 'total_paise', 'notes', 'ordered_on', 'cancelled_at', 'order_number', 'tag_no', 'measurements_snapshot'],
+  // total_paise is strictly server-derived from garment line items via DB trigger.
+  orders: ['customer_id', 'notes', 'ordered_on', 'cancelled_at', 'cancel_resolution', 'cancel_note', 'order_number', 'tag_no', 'measurements_snapshot'],
   customers: ['household_id', 'name', 'phone', 'email', 'address', 'notes'],
   measurements: ['customer_id', 'garment_type', 'values', 'taken_on'],
-  payments: ['order_id', 'kind', 'amount_paise', 'method', 'paid_at'],
+  payments: ['order_id', 'kind', 'amount_paise', 'method', 'paid_at', 'idempotency_key'],
+  expenses: ['title', 'category', 'amount_paise', 'spent_on', 'payment_method', 'notes'],
 };
 
 const restrictFields = (payload, fields) => {
@@ -99,7 +102,21 @@ export const pushMutations = async (req, res) => {
           .eq('mutation_id', String(mutationId))
           .maybeSingle();
         if (existingMut?.response?.applied === true) {
-          results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+          // Verify target row still exists so we never falsely report success for missing rows.
+          const resolvedId = existingMut.response.entityId || entityId;
+          const currentRow = resolvedId ? await fetchCurrent(client, entity, resolvedId, shop.id) : null;
+          if (op !== 'delete' && resolvedId && (!currentRow || currentRow.deleted_at)) {
+            results.push({
+              clientMutationId: mutationId,
+              entity,
+              entityId: resolvedId,
+              status: 'rejected',
+              code: 'ROW_NO_LONGER_EXISTS',
+              error: 'Previously applied record no longer exists on server',
+            });
+            continue;
+          }
+          results.push({ clientMutationId: mutationId, entity, entityId: resolvedId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
           continue;
         }
         // Previous attempt did not succeed (response is null or rejected) — allow retry!
@@ -115,7 +132,21 @@ export const pushMutations = async (req, res) => {
           .eq('mutation_id', String(mutationId))
           .maybeSingle();
         if (existingMut?.response?.applied === true) {
-          results.push({ clientMutationId: mutationId, entity, entityId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
+          // Verify target row still exists so we never falsely report success for missing rows.
+          const resolvedId = existingMut.response.entityId || entityId;
+          const currentRow = resolvedId ? await fetchCurrent(client, entity, resolvedId, shop.id) : null;
+          if (op !== 'delete' && resolvedId && (!currentRow || currentRow.deleted_at)) {
+            results.push({
+              clientMutationId: mutationId,
+              entity,
+              entityId: resolvedId,
+              status: 'rejected',
+              code: 'ROW_NO_LONGER_EXISTS',
+              error: 'Previously applied record no longer exists on server',
+            });
+            continue;
+          }
+          results.push({ clientMutationId: mutationId, entity, entityId: resolvedId, status: 'duplicate', code: 'DUPLICATE_MUTATION', error: 'Mutation already applied' });
           continue;
         }
       } else {
@@ -125,6 +156,23 @@ export const pushMutations = async (req, res) => {
 
     try {
       if (op === 'create') {
+        if (entity === 'payments') {
+          const { data: payData, error: payError } = await client.rpc('record_payment_atomic', {
+            p_shop_id: shop.id,
+            p_order_id: fieldsPayload.order_id,
+            p_kind: fieldsPayload.kind || 'payment',
+            p_amount_paise: Number(fieldsPayload.amount_paise),
+            p_method: fieldsPayload.method || null,
+            p_idempotency_key: fieldsPayload.idempotency_key || String(mutationId),
+            p_payment_id: entityId || null,
+            p_paid_at: fieldsPayload.paid_at || null,
+          });
+          if (payError) throw payError;
+          const savedId = payData?.payment?.id || entityId;
+          await client.from('sync_mutations').update({ response: { applied: true, entityId: savedId } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+          results.push({ clientMutationId: mutationId, entity, entityId: savedId, status: 'applied' });
+          continue;
+        }
         const insertPayload = {
           ...(entityId ? { id: entityId } : {}),
           shop_id: shop.id,
@@ -133,8 +181,17 @@ export const pushMutations = async (req, res) => {
         const created = await client.from(entity).insert(insertPayload).select().single();
         if (created.error) {
           if (/duplicate key value.*pkey/i.test(created.error.message || '')) {
-            await client.from('sync_mutations').update({ response: { applied: true, entityId } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
-            results.push({ clientMutationId: mutationId, entity, entityId, status: 'applied' });
+            const current = entityId ? await fetchCurrent(client, entity, entityId, shop.id) : null;
+            await client.from('sync_mutations').update({ response: { conflict: current, reason: 'ALREADY_EXISTS' } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
+            results.push({
+              clientMutationId: mutationId,
+              entity,
+              entityId,
+              status: 'conflict',
+              code: 'RECORD_ALREADY_EXISTS',
+              error: 'Record already exists on server; resolve conflict instead of dropping local changes',
+              serverRow: current,
+            });
             continue;
           }
           throw created.error;
@@ -217,6 +274,7 @@ export const listChanges = async (req, res) => {
     'customers',
     'measurements',
     'payments',
+    'expenses',
   ];
   const changes = [];
   for (const table of tables) {

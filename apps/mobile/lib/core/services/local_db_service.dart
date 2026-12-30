@@ -84,6 +84,8 @@ class LocalDatabaseService {
     return key;
   }
 
+  static const int _dbVersion = 1;
+
   Future<Database> _initDatabase() async {
     final path = p.join(await getDatabasesPath(), 'stitchcraft_v2.db');
     final secureKey = await _getOrGenerateDatabaseKey();
@@ -92,7 +94,7 @@ class LocalDatabaseService {
       final db = await openDatabase(
         path,
         password: secureKey,
-        version: 1, // Clean v2 schema: households, garment_catalog, paise-only ints
+        version: _dbVersion, // Clean v2 schema: households, garment_catalog, paise-only ints
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onConfigure: (db) async {
@@ -134,8 +136,7 @@ class LocalDatabaseService {
         final recoveredDb = await openDatabase(
           path,
           password: secureKey,
-          version:
-              9, // Incremented to 9 for mutation outbox and sync durability (P0-04)
+          version: _dbVersion,
           onCreate: _onCreate,
           onUpgrade: _onUpgrade,
           onConfigure: (db) async {
@@ -917,8 +918,11 @@ class LocalDatabaseService {
     final tables = [
       'orders',
       'order_payments',
+      'payments',
       'expenses',
       'customers',
+      'households',
+      'garment_catalog',
       'measurements',
       'inventory',
       'repair_jobs',
@@ -929,6 +933,9 @@ class LocalDatabaseService {
       'shop_settings',
       'garments',
       'garment_photos',
+      'notifications',
+      'mutation_outbox',
+      'sync_lock',
     ];
     for (final table in tables) {
       try {

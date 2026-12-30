@@ -48,14 +48,19 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     let active = true;
+    let lastSyncedToken = null;
 
     const sync = async (token, fallbackEmail = '') => {
+      if (!token || token === lastSyncedToken) return;
+      lastSyncedToken = token;
       try {
         const profile = await fetchAppUser(token, fallbackEmail);
         if (active) setUser(profile);
       } catch (error) {
         if (active && error.status === 401) {
+          lastSyncedToken = null;
           setUser(null);
+          localStorage.removeItem('stitchcraft_user');
           await supabase.auth.signOut();
         }
       } finally {
@@ -70,6 +75,7 @@ export const AuthProvider = ({ children }) => {
           if (active) setLoading(false);
         });
       } else {
+        localStorage.removeItem('stitchcraft_user');
         setLoading(false);
       }
     });
@@ -78,7 +84,9 @@ export const AuthProvider = ({ children }) => {
       (_event, session) => {
         if (!active) return;
         if (!session) {
+          lastSyncedToken = null;
           setUser(null);
+          localStorage.removeItem('stitchcraft_user');
           setLoading(false);
           return;
         }
@@ -152,17 +160,12 @@ export const AuthProvider = ({ children }) => {
   };
 
   const forgotPassword = async (email) => {
-    setLoading(true);
-    try {
-      const redirectTo = `${window.location.origin}/reset-password`;
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo,
-      });
-      if (error) throw error;
-      return { success: true };
-    } finally {
-      setLoading(false);
-    }
+    const redirectTo = `${window.location.origin}/reset-password`;
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo,
+    });
+    if (error) throw error;
+    return { success: true };
   };
 
   const resetPassword = async (newPassword) => {

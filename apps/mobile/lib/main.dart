@@ -35,6 +35,7 @@ import 'package:stitchcraft/features/orders/screens/customer_details_screen.dart
 import 'package:stitchcraft/features/orders/screens/invoice_details_screen.dart';
 import 'package:stitchcraft/features/shop/screens/shop_settings_screen.dart';
 import 'package:stitchcraft/features/profile/screens/sync_status_screen.dart';
+import 'package:stitchcraft/features/notifications/screens/notifications_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:stitchcraft/core/config/app_env.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
@@ -203,6 +204,7 @@ class _StitchCraftAppState extends State<StitchCraftApp>
                 '/payments': (context) => const KhataScreen(initialTabIndex: 1),
                 '/shop_settings': (context) => const ShopSettingsScreen(),
                 '/sync_status': (context) => const SyncStatusScreen(),
+                '/notifications': (context) => const NotificationsScreen(),
               },
             );
           },

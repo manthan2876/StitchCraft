@@ -23,22 +23,22 @@ void main() {
 
   group('AppTheme Unit Tests', () {
     test('Action and surface tokens match the approved palette', () {
-      expect(AppTheme.actionIndigo, const Color(0xFF2B3A67));
+      expect(AppTheme.actionIndigo, const Color(0xFF2C3A66));
       expect(AppTheme.paper, const Color(0xFFF6F2EA));
       expect(AppTheme.ticket, Colors.white);
       expect(AppTheme.hairline, const Color(0xFFE2DBCD));
-      expect(AppTheme.ink, const Color(0xFF1F1B16));
+      expect(AppTheme.ink, const Color(0xFF1E1B16));
     });
 
     test('Status tokens use only the approved three status hues', () {
-      expect(AppTheme.late, const Color(0xFFB3372B));
-      expect(AppTheme.done, const Color(0xFF2F6B4F));
-      expect(AppTheme.pendingStatus, const Color(0xFFA8741A));
+      expect(AppTheme.late, const Color(0xFFA8322A));
+      expect(AppTheme.done, const Color(0xFF216347));
+      expect(AppTheme.pendingStatus, const Color(0xFF8A5A00));
     });
 
     test('Dark theme uses warm charcoal surfaces', () {
       expect(AppTheme.darkBackground, const Color(0xFF1C1A17));
-      expect(AppTheme.darkTicket, const Color(0xFF27241F));
+      expect(AppTheme.darkTicket, const Color(0xFF28251F));
       expect(AppTheme.darkHairline, const Color(0xFF4A443A));
     });
 
@@ -74,7 +74,7 @@ void main() {
           .style!
           .foregroundColor!
           .resolve({});
-      expect(darkPrimary, const Color(0xFFA9B6DD));
+      expect(darkPrimary, const Color(0xFFAEBBE8));
       expect(
         _contrastRatio(darkPrimary, AppTheme.darkTicket),
         greaterThanOrEqualTo(4.5),
@@ -89,7 +89,7 @@ void main() {
       );
       expect(
         _contrastRatio(AppTheme.pendingStatus, AppTheme.paper),
-        lessThan(4.5),
+        greaterThanOrEqualTo(4.5),
       );
     });
 

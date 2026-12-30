@@ -58,7 +58,36 @@ export const Customers = () => {
   };
 
   useEffect(() => {
-    fetchCustomers(searchTerm);
+    let active = true;
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const qs = searchTerm ? `?q=${encodeURIComponent(searchTerm)}` : '';
+        const [res, ordersRes] = await Promise.all([
+          api.get(`/customers${qs}`),
+          api.get('/orders?limit=500').catch(() => ({ data: { orders: [] } })),
+        ]);
+        if (!active) return;
+        const orderCounts = new Map();
+        for (const o of unwrapData(ordersRes)?.orders || []) {
+          orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) || 0) + 1);
+        }
+        const rows = (unwrapData(res)?.customers || []).map((c) => {
+          const normalized = normalizeCustomer(c);
+          return { ...normalized, ordersCount: orderCounts.get(normalized.id) || 0 };
+        });
+        setCustomers(rows);
+      } catch (err) {
+        if (active) console.error('Failed to fetch customers:', err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, searchTerm ? 300 : 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [searchTerm]);
 
   // Listen for "?action=new" from the Dashboard FAB
