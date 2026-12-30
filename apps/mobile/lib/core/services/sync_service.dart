@@ -554,11 +554,21 @@ class SyncService {
             final map = _mapServerRow(entity, Map<String, dynamic>.from(row));
             if (map == null) continue;
             try {
-              await txn.insert(
-                entity,
-                map,
-                conflictAlgorithm: ConflictAlgorithm.replace,
-              );
+              // NEVER use ConflictAlgorithm.replace here: in SQLite with
+              // PRAGMA foreign_keys = ON, REPLACE deletes the existing row first,
+              // triggering ON DELETE CASCADE and wiping child orders/garments/payments!
+              final rowId = (map['id'] ?? '').toString();
+              final updatedCount = rowId.isNotEmpty
+                  ? await txn.update(
+                      entity,
+                      map,
+                      where: 'id = ?',
+                      whereArgs: [rowId],
+                    )
+                  : 0;
+              if (updatedCount == 0) {
+                await txn.insert(entity, map);
+              }
               appliedAny = true;
             } catch (e) {
               developer.log('Skip upsert $entity: $e', name: 'SyncService');
