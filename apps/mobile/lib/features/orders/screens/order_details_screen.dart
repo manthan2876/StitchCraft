@@ -9,6 +9,7 @@ import 'package:stitchcraft/core/config/app_env.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
+import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/services/whatsapp_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
