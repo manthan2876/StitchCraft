@@ -12,6 +12,7 @@ test('sync.js strips total_paise from ALLOWED_FIELDS.orders and routes payments 
   const ordersLine = src.match(/orders:\s*\[[^\]]+\]/);
   assert.ok(ordersLine, 'orders allowlist should exist');
   assert.equal(ordersLine[0].includes('total_paise'), false, 'total_paise must not be client-writable via sync');
+  assert.ok(src.includes("entity === 'orders' ? { total_paise: 0 }"), 'orders create must initialize total_paise to 0 on server');
   assert.ok(src.includes("rpc('record_payment_atomic'"), 'synced payments must use record_payment_atomic');
   assert.ok(src.includes('ROW_NO_LONGER_EXISTS'), 'duplicate mutation must check if target row still exists');
   assert.ok(src.includes('RECORD_ALREADY_EXISTS'), 'create PK conflict must return conflict instead of silently dropping');

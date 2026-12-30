@@ -177,6 +177,9 @@ export const pushMutations = async (req, res) => {
           ...(entityId ? { id: entityId } : {}),
           shop_id: shop.id,
           ...fieldsPayload,
+          // orders.total_paise is NOT NULL with no DB default; initialize to 0 and let
+          // the garments_recalc_order_total trigger compute the real server-derived total.
+          ...(entity === 'orders' ? { total_paise: 0 } : {}),
         };
         const created = await client.from(entity).insert(insertPayload).select().single();
         if (created.error) {
