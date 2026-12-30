@@ -185,6 +185,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
     final db = await _localDb.database;
     if (db == null) return;
+    final currentVersion = (garment['version'] as num?)?.toInt() ?? 1;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final nowIso = DateTime.now().toUtc().toIso8601String();
     await db.transaction((txn) async {
@@ -193,6 +194,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         {
           'status': next,
           if (next == 'delivered') 'delivered_at': nowMs,
+          'version': currentVersion + 1,
           'sync_status': 1,
           'updated_at': nowMs,
         },
@@ -210,7 +212,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           'status': next,
           if (next == 'delivered') 'delivered_at': nowIso,
         }),
-        'base_version': (garment['version'] as num?)?.toInt() ?? 1,
+        'base_version': currentVersion,
         'client_mutation_id': mutId,
         'status': 'pending',
         'retry_count': 0,
@@ -219,6 +221,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       });
     });
     DatabaseService.orderSignal.add(null);
+    SyncService.scheduleAutoSync();
     await _loadOrder();
   }
 
