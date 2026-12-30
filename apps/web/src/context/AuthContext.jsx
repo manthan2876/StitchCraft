@@ -44,6 +44,7 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     let active = true;
     let lastSyncedToken = null;
+    localStorage.removeItem('stitchcraft_user');
 
     const sync = async (token, fallbackEmail = '') => {
       if (!token || token === lastSyncedToken) return;
@@ -104,7 +105,6 @@ export const AuthProvider = ({ children }) => {
     if (!data.session) throw new Error('Sign-in failed');
     const profile = await fetchAppUser(data.session.access_token, data.user?.email || email.trim());
     setUser(profile);
-    localStorage.setItem('stitchcraft_user', JSON.stringify(profile));
     return profile;
   };
 
@@ -140,7 +140,6 @@ export const AuthProvider = ({ children }) => {
 
     const normalized = normalizeMeResponse(registered, data.user?.email || email.trim());
     setUser(normalized);
-    localStorage.setItem('stitchcraft_user', JSON.stringify(normalized));
     return normalized;
   };
 
@@ -182,9 +181,7 @@ export const AuthProvider = ({ children }) => {
   const updateUser = (updatedData) => {
     setUser((prev) => {
       if (!prev) return null;
-      const newUser = { ...prev, ...updatedData };
-      localStorage.setItem('stitchcraft_user', JSON.stringify(newUser));
-      return newUser;
+      return { ...prev, ...updatedData };
     });
   };
 
