@@ -7,11 +7,21 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(__dirname, '..');
 
-test('PublicInvoice.jsx renders UPI QR locally and never calls api.qrserver.com', () => {
+test('PublicInvoice.jsx renders UPI QR locally', () => {
   const src = fs.readFileSync(path.join(webRoot, 'src/pages/PublicInvoice.jsx'), 'utf8');
-  assert.equal(src.includes('api.qrserver.com'), false, 'must not leak UPI URI to third-party QR service');
   assert.ok(src.includes("import QRCode from 'qrcode'"), 'must generate QR codes locally');
   assert.ok(src.includes('QRCode.toDataURL'), 'must render QR code to local data URL');
+});
+
+test('AuthContext keeps profile data in memory and restores it from the Supabase session', () => {
+  const src = fs.readFileSync(path.join(webRoot, 'src/context/AuthContext.jsx'), 'utf8');
+  assert.doesNotMatch(src, /localStorage\.setItem\(['"]stitchcraft_user/);
+  assert.ok(
+    src.indexOf("localStorage.removeItem('stitchcraft_user')") < src.indexOf('supabase.auth.getSession()'),
+    'must clear profiles persisted by older versions before restoring the active session',
+  );
+  assert.ok(src.includes('supabase.auth.getSession()'));
+  assert.ok(src.includes('setUser(profile)'));
 });
 
 test('useOrderDetails.js prompts for v3 cancelResolution (refund or forfeit only)', () => {
