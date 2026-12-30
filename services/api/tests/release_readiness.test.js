@@ -16,6 +16,7 @@ test('sync.js strips total_paise from ALLOWED_FIELDS.orders and routes payments 
   assert.ok(src.includes("rpc('record_payment_atomic'"), 'synced payments must use record_payment_atomic');
   assert.ok(src.includes('ROW_NO_LONGER_EXISTS'), 'duplicate mutation must check if target row still exists');
   assert.ok(src.includes('RECORD_ALREADY_EXISTS'), 'create PK conflict must return conflict instead of silently dropping');
+  assert.equal(src.includes('VERSION_CONFLICT'), false, 'updates and deletes must use last-write-wins without version conflicts');
 });
 
 test('paymentsController.js supports Idempotency-Key and keeps deleted-order payments visible', () => {

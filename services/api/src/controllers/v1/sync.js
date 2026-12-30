@@ -208,18 +208,17 @@ export const pushMutations = async (req, res) => {
           results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'NOT_FOUND', error: 'Record not found' });
           continue;
         }
+        // Last-write-wins: apply update by (id, shop_id) without version-conflict blocking.
+        // Conflicts are reserved strictly for duplicate primary key (id) on create.
         const updated = await client
           .from(entity)
           .update(fieldsPayload)
           .eq('id', entityId)
           .eq('shop_id', shop.id)
-          .eq('version', baseVersion)
           .select()
           .single();
         if (updated.error || !updated.data) {
-          await client.from('sync_mutations').update({ response: { conflict: current } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
-          results.push({ clientMutationId: mutationId, entity, entityId, status: 'conflict', code: 'VERSION_CONFLICT', error: 'Record was modified by another device', serverRow: current });
-          continue;
+          throw updated.error || new Error('Update failed');
         }
         await client.from('sync_mutations').update({ response: { applied: true, entityId } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
         results.push({ clientMutationId: mutationId, entity, entityId, status: 'applied' });
@@ -230,18 +229,16 @@ export const pushMutations = async (req, res) => {
           results.push({ clientMutationId: mutationId, entity, entityId, status: 'rejected', code: 'NOT_FOUND', error: 'Record not found' });
           continue;
         }
+        // Always soft-delete by (id, shop_id) without version-conflict blocking.
         const removed = await client
           .from(entity)
           .update({ deleted_at: new Date().toISOString() })
           .eq('id', entityId)
           .eq('shop_id', shop.id)
-          .eq('version', baseVersion)
           .select()
           .single();
         if (removed.error || !removed.data) {
-          await client.from('sync_mutations').update({ response: { conflict: current } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
-          results.push({ clientMutationId: mutationId, entity, entityId, status: 'conflict', code: 'VERSION_CONFLICT', error: 'Record was modified by another device', serverRow: current });
-          continue;
+          throw removed.error || new Error('Delete failed');
         }
         await client.from('sync_mutations').update({ response: { applied: true, entityId, op: 'delete' } }).eq('mutation_id', String(mutationId)).eq('shop_id', shop.id);
         results.push({ clientMutationId: mutationId, entity, entityId, status: 'applied' });

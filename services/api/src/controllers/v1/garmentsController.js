@@ -210,7 +210,8 @@ export const alterGarment = async (req, res) => {
     .update({
       due_date: dueDate,
       alteration_count: nextCount,
-      status: 'pending',
+      // Trigger allows delivered -> stitching when reopening a garment for alteration.
+      status: garment.status === 'delivered' ? 'stitching' : 'pending',
       updated_at: new Date().toISOString(),
     })
     .eq('id', garment.id)
