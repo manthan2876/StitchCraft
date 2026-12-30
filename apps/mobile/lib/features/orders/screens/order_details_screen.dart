@@ -1108,14 +1108,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final gId = (garment['id'] ?? '').toString();
+    final currentStatus = (garment['status'] ?? 'pending').toString().toLowerCase();
+    final nextStatus = currentStatus == 'delivered' ? 'stitching' : 'pending';
+    final currentVersion = (garment['version'] as num?)?.toInt() ?? 1;
     final count = ((garment['alteration_count'] as num?)?.toInt() ?? 0) + 1;
     await db.transaction((txn) async {
       await txn.update(
         'garments',
         {
-          'status': 'pending',
+          'status': nextStatus,
           'due_date': newDue,
           'alteration_count': count,
+          'version': currentVersion + 1,
           'sync_status': 1,
           'updated_at': nowMs,
         },
@@ -1130,11 +1134,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         'entity_id': gId,
         'operation': 'update',
         'payload': jsonEncode({
-          'status': 'pending',
+          'status': nextStatus,
           'due_date': newDue,
           'alteration_count': count,
         }),
-        'base_version': (garment['version'] as num?)?.toInt() ?? 1,
+        'base_version': currentVersion,
         'client_mutation_id': mutId,
         'status': 'pending',
         'retry_count': 0,
@@ -1143,6 +1147,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       });
     });
     DatabaseService.orderSignal.add(null);
+    SyncService.scheduleAutoSync();
     await _loadOrder();
   }
 

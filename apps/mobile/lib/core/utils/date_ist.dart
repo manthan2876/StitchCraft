@@ -27,6 +27,7 @@ abstract final class IstDate {
     final s = status.toLowerCase();
     if (s == 'delivered' || s == 'cancelled') return false;
     final clean = dueDateIso.length >= 10 ? dueDateIso.substring(0, 10) : dueDateIso;
+    if (clean.length < 10) return false;
     return clean.compareTo(todayIso(instant)) < 0;
   }
 
