@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: stitchcraft-backend
+        working-directory: services/api
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -38,14 +38,14 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: stitchcraft-frontend
+        working-directory: apps/web
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: stitchcraft-frontend/package-lock.json
+          cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm test
@@ -56,15 +56,13 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: stitchcraft-mobile
+        working-directory: apps/mobile
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: Configure Firebase placeholder
-        run: cp lib/firebase_options.dart.example lib/firebase_options.dart
       - name: Configure mobile environment placeholder
         run: cp env/env.example.json env/dev.json
       - run: flutter pub get
