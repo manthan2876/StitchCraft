@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
+import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/services/whatsapp_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
@@ -366,7 +367,12 @@ class _KhataScreenState extends State<KhataScreen>
                         ),
                       )
                     : RefreshIndicator(
-                        onRefresh: _loadFromLocalDb,
+                        onRefresh: () async {
+                          try {
+                            await SyncService().syncAll();
+                          } catch (_) {}
+                          await _loadFromLocalDb();
+                        },
                         child: ListView.separated(
                           padding: const EdgeInsets.all(AppSpacing.medium),
                           itemCount: _toCollect.length,

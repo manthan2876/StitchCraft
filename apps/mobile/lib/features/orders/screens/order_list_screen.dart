@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
+import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/utils/date_ist.dart';
@@ -248,7 +249,12 @@ class _OrderListScreenState extends State<OrderListScreen> {
                         ),
                       )
                     : RefreshIndicator(
-                        onRefresh: _loadOrders,
+                        onRefresh: () async {
+                          try {
+                            await SyncService().syncAll();
+                          } catch (_) {}
+                          await _loadOrders();
+                        },
                         child: ListView.separated(
                           padding: const EdgeInsets.fromLTRB(
                             AppSpacing.medium,

@@ -103,6 +103,7 @@ class StitchCraftApp extends StatefulWidget {
 class _StitchCraftAppState extends State<StitchCraftApp>
     with WidgetsBindingObserver {
   bool _isBackgroundSyncRunning = false;
+  Timer? _periodicSyncTimer;
   StreamSubscription<void>? _orderSyncSub;
   StreamSubscription<void>? _customerSyncSub;
 
@@ -112,6 +113,7 @@ class _StitchCraftAppState extends State<StitchCraftApp>
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _triggerForegroundSync();
+      _startPeriodicSync();
     });
     _orderSyncSub = DatabaseService.orderSignal.stream.listen((_) {
       SyncService.scheduleAutoSync();
@@ -121,8 +123,22 @@ class _StitchCraftAppState extends State<StitchCraftApp>
     });
   }
 
+  void _startPeriodicSync() {
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _triggerForegroundSync(),
+    );
+  }
+
+  void _stopPeriodicSync() {
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = null;
+  }
+
   @override
   void dispose() {
+    _stopPeriodicSync();
     _orderSyncSub?.cancel();
     _customerSyncSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -133,6 +149,10 @@ class _StitchCraftAppState extends State<StitchCraftApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _triggerForegroundSync();
+      _startPeriodicSync();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _stopPeriodicSync();
     }
   }
 

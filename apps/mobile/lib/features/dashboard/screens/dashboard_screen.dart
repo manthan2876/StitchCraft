@@ -367,7 +367,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _loadFromLocalDb,
+        onRefresh: () async {
+          try {
+            await SyncService().syncAll();
+          } catch (_) {}
+          await _loadFromLocalDb();
+        },
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
             : ListView(

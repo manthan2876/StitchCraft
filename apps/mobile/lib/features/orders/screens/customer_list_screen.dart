@@ -5,6 +5,7 @@ import 'package:stitchcraft/core/models/household_model.dart';
 import 'package:stitchcraft/core/repositories/household_repository.dart';
 import 'package:stitchcraft/core/services/database_service.dart';
 import 'package:stitchcraft/core/services/device_contacts_service.dart';
+import 'package:stitchcraft/core/services/sync_service.dart';
 import 'package:stitchcraft/core/theme/design_tokens.dart';
 import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
@@ -237,7 +238,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                         ),
                       )
                     : RefreshIndicator(
-                        onRefresh: _loadFamilies,
+                        onRefresh: () async {
+                          try {
+                            await SyncService().syncAll();
+                          } catch (_) {}
+                          await _loadFamilies();
+                        },
                         child: ListView.separated(
                           padding: const EdgeInsets.fromLTRB(
                             AppSpacing.medium,
