@@ -349,6 +349,8 @@ class LocalDatabaseService {
       await _ensureColumnExists(db, 'orders', 'notes', 'TEXT');
       await _ensureColumnExists(db, 'orders', 'measurements_snapshot_json', 'TEXT');
       await _ensureColumnExists(db, 'orders', 'cancelled_at', 'INTEGER');
+      await _ensureColumnExists(db, 'orders', 'cancel_resolution', 'TEXT');
+      await _ensureColumnExists(db, 'orders', 'cancel_note', 'TEXT');
       await _ensureColumnExists(db, 'orders', 'version', 'INTEGER DEFAULT 1');
       await _ensureColumnExists(db, 'orders', 'seq', 'INTEGER DEFAULT 0');
       await _ensureColumnExists(db, 'orders', 'created_at', 'INTEGER DEFAULT 0');
