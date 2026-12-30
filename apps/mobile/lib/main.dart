@@ -11,7 +11,6 @@ import 'package:stitchcraft/features/onboarding/screens/language_screen.dart';
 import 'package:stitchcraft/features/onboarding/screens/onboarding_carousel_screen.dart';
 import 'package:stitchcraft/features/auth/screens/login_screen.dart';
 import 'package:stitchcraft/features/auth/screens/signup_screen.dart';
-import 'package:stitchcraft/features/auth/screens/role_selection_screen.dart';
 import 'package:stitchcraft/features/shop/screens/shop_setup_screen.dart';
 
 // Dashboard
@@ -23,10 +22,7 @@ import 'package:stitchcraft/features/orders/screens/new_order_screen.dart';
 import 'package:stitchcraft/features/orders/screens/order_list_screen.dart';
 import 'package:stitchcraft/features/orders/screens/deliveries_screen.dart';
 
-import 'package:stitchcraft/core/services/notification_service.dart';
-
-// Modules (/v1 only)
-import 'package:stitchcraft/features/khata/screens/khata_screen.dart';
+// Modules (/v1 only - StitchCraft v3)
 import 'package:stitchcraft/features/profile/screens/profile_screen.dart';
 import 'package:stitchcraft/features/orders/screens/customer_list_screen.dart';
 import 'package:stitchcraft/features/orders/screens/invoice_screen.dart';
@@ -35,7 +31,6 @@ import 'package:stitchcraft/features/orders/screens/customer_details_screen.dart
 import 'package:stitchcraft/features/orders/screens/invoice_details_screen.dart';
 import 'package:stitchcraft/features/shop/screens/shop_settings_screen.dart';
 import 'package:stitchcraft/features/profile/screens/sync_status_screen.dart';
-import 'package:stitchcraft/features/notifications/screens/notifications_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:stitchcraft/core/config/app_env.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
@@ -65,18 +60,6 @@ void main() async {
           defaultTargetPlatform == TargetPlatform.iOS);
 
   if (isMobile) {
-    try {
-      final notificationService = NotificationService();
-      await notificationService.init();
-    } catch (error, stackTrace) {
-      developer.log(
-        'Notification initialization failed',
-        name: 'Startup',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
-
     try {
       await SyncWorker.initialize();
       await SyncWorker.schedulePeriodicSync();
@@ -184,7 +167,6 @@ class _StitchCraftAppState extends State<StitchCraftApp>
           valueListenable: ThemeService().themeNotifier,
           builder: (context, currentThemeMode, child) {
             return MaterialApp(
-              navigatorKey: NotificationService.navigatorKey,
               title: 'StitchCraft',
               debugShowCheckedModeBanner: false,
               theme: AppTheme.lightTheme,
@@ -200,7 +182,6 @@ class _StitchCraftAppState extends State<StitchCraftApp>
                 '/onboarding': (context) => const OnboardingCarouselScreen(),
                 '/login': (context) => const LoginScreen(),
                 '/signup': (context) => const SignupScreen(),
-                '/role_selection': (context) => const RoleSelectionScreen(),
                 '/shop_setup': (context) => const ShopSetupScreen(),
                 '/home': (context) => const MainNavigationContainer(),
                 '/more': (context) => const MoreHubScreen(),
@@ -208,8 +189,7 @@ class _StitchCraftAppState extends State<StitchCraftApp>
                 // Unified Order Creation (matches web NewOrder.jsx)
                 '/create_order': (context) => const NewOrderScreen(),
 
-                // Modules (/v1 only)
-                '/khata': (context) => const KhataScreen(initialTabIndex: 0),
+                // Modules (/v1 only - StitchCraft v3)
                 '/profile': (context) => const ProfileScreen(),
                 '/customers': (context) => const CustomerListScreen(),
                 '/order_details': (context) => const OrderDetailsScreen(),
@@ -221,10 +201,8 @@ class _StitchCraftAppState extends State<StitchCraftApp>
                 ),
                 '/deliveries': (context) => const DeliveriesScreen(),
                 '/invoices': (context) => const InvoiceScreen(),
-                '/payments': (context) => const KhataScreen(initialTabIndex: 1),
                 '/shop_settings': (context) => const ShopSettingsScreen(),
                 '/sync_status': (context) => const SyncStatusScreen(),
-                '/notifications': (context) => const NotificationsScreen(),
               },
             );
           },

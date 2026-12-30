@@ -28,9 +28,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get new_order => 'New Order';
 
   @override
-  String get khata_ledger => 'Khata Ledger';
-
-  @override
   String get inventory_stock => 'Inventory Stock';
 
   @override
@@ -222,9 +219,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get local_queue_breakdown => 'Local Queue Breakdown';
-
-  @override
-  String get expenses_khata => 'Expenses & Khata';
 
   @override
   String get inventory_materials => 'Inventory Materials';

@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { MdArrowBack, MdEdit, MdDelete, MdPersonAdd, MdAdd, MdChevronRight } from 'react-icons/md';
 import { api } from '../services/api';
-import { paiseToRupees, unwrapData } from '../services/v1Adapters';
+import { formatOrderCode, paiseToRupees, unwrapData } from '../utils/v3Formatters';
 import { formatCurrency } from '../utils/formatters';
 import Modal from '../components/common/Modal';
 
@@ -261,7 +261,7 @@ export const FamilyDetails = () => {
                 className="flex items-center justify-between p-3.5 rounded-xl border border-border-subtle bg-bg-secondary hover:bg-bg-card-hover"
               >
                 <div>
-                  <p className="font-semibold text-text-main">{o.order_number || `Order #${o.tag_no || ''}`}</p>
+                  <p className="font-semibold text-text-main">{o.order_code || formatOrderCode(o.order_no)}</p>
                   <p className="text-sm text-text-muted">{o.ordered_on}</p>
                 </div>
                 <span className="font-semibold text-text-main">{formatCurrency(paiseToRupees(o.total_paise))}</span>

@@ -1,6 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { getClient, getShop } from './_common.js';
-
-const normalizeText = (value) => String(value ?? '').trim();
+import { isUuid } from '../../config/validation.js';
 
 export const listMeasurements = async (req, res) => {
   const client = getClient(req);
@@ -19,8 +19,8 @@ export const listMeasurements = async (req, res) => {
   if (req.query.customerId) {
     query = query.eq('customer_id', String(req.query.customerId));
   }
-  if (req.query.garmentType) {
-    query = query.eq('garment_type', normalizeText(req.query.garmentType).toLowerCase());
+  if (req.query.garmentTypeId) {
+    query = query.eq('garment_type_id', String(req.query.garmentTypeId));
   }
 
   const { data, error } = await query;
@@ -33,7 +33,6 @@ export const listCustomerMeasurements = async (req, res) => {
   const client = getClient(req);
   const shop = await getShop(client);
   const { id: customerId } = req.params;
-  const { garmentType } = req.query;
 
   let query = client
     .from('measurements')
@@ -43,8 +42,8 @@ export const listCustomerMeasurements = async (req, res) => {
     .is('deleted_at', null)
     .order('updated_at', { ascending: false });
 
-  if (garmentType) {
-    query = query.eq('garment_type', normalizeText(garmentType).toLowerCase());
+  if (req.query.garmentTypeId) {
+    query = query.eq('garment_type_id', String(req.query.garmentTypeId));
   }
 
   const { data, error } = await query;
@@ -58,16 +57,18 @@ export const createCustomerMeasurement = async (req, res) => {
   const shop = await getShop(client);
   const { id: customerId } = req.params;
   const body = req.body || {};
-  const garmentType = normalizeText(body.garmentType || body.garment_type).toLowerCase();
 
-  if (!garmentType) {
+  const id = body.id ? String(body.id) : randomUUID();
+  if (!isUuid(id)) {
     return res.status(400).json({
-      error: { code: 'INVALID_GARMENT_TYPE', message: 'garmentType is required', details: [], requestId: req.requestId },
+      error: { code: 'INVALID_ID', message: 'id must be a valid UUID', details: [], requestId: req.requestId },
     });
   }
-  if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) {
+
+  const dataObj = body.data;
+  if (!dataObj || typeof dataObj !== 'object' || Array.isArray(dataObj)) {
     return res.status(400).json({
-      error: { code: 'INVALID_VALUES', message: 'values must be a JSON object', details: [], requestId: req.requestId },
+      error: { code: 'INVALID_DATA', message: 'data must be a JSON object', details: [], requestId: req.requestId },
     });
   }
 
@@ -85,15 +86,24 @@ export const createCustomerMeasurement = async (req, res) => {
     });
   }
 
-  const takenOn = body.takenOn || body.taken_on || new Date().toISOString().slice(0, 10);
+  const existing = await client
+    .from('measurements')
+    .select('*')
+    .eq('id', id)
+    .eq('shop_id', shop.id)
+    .maybeSingle();
+  if (existing.data) {
+    return res.status(200).json({ data: { measurement: existing.data, idempotentReplay: true }, requestId: req.requestId });
+  }
+
   const { data, error } = await client
     .from('measurements')
     .insert({
+      id,
       shop_id: shop.id,
       customer_id: customerId,
-      garment_type: garmentType,
-      values: body.values,
-      taken_on: takenOn,
+      garment_type_id: body.garmentTypeId ?? body.garment_type_id ?? null,
+      data: dataObj,
     })
     .select()
     .single();
@@ -104,83 +114,63 @@ export const createCustomerMeasurement = async (req, res) => {
 
 export const patchMeasurement = async (req, res) => {
   const client = getClient(req);
-  const shop = await getShop(client);
   const body = req.body || {};
+  const payload = {};
 
-  if (!Number.isInteger(body.version)) {
-    return res.status(400).json({
-      error: { code: 'MISSING_VERSION', message: 'version is required', details: [], requestId: req.requestId },
-    });
+  if (body.garmentTypeId !== undefined || body.garment_type_id !== undefined) {
+    payload.garment_type_id = body.garmentTypeId ?? body.garment_type_id ?? null;
   }
-
-  const update = {};
-  if (body.garmentType !== undefined || body.garment_type !== undefined) {
-    const garmentType = normalizeText(body.garmentType ?? body.garment_type).toLowerCase();
-    if (!garmentType) {
+  if (body.data !== undefined) {
+    if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) {
       return res.status(400).json({
-        error: { code: 'INVALID_GARMENT_TYPE', message: 'garmentType cannot be empty', details: [], requestId: req.requestId },
+        error: { code: 'INVALID_DATA', message: 'data must be a JSON object', details: [], requestId: req.requestId },
       });
     }
-    update.garment_type = garmentType;
+    payload.data = body.data;
   }
-  if (body.values !== undefined) {
-    if (!body.values || typeof body.values !== 'object' || Array.isArray(body.values)) {
-      return res.status(400).json({
-        error: { code: 'INVALID_VALUES', message: 'values must be a JSON object', details: [], requestId: req.requestId },
-      });
-    }
-    update.values = body.values;
+  if (Array.isArray(body.removeKeys || body.remove_keys)) {
+    payload.remove_keys = body.removeKeys || body.remove_keys;
   }
-  if (body.takenOn !== undefined || body.taken_on !== undefined) {
-    update.taken_on = body.takenOn ?? body.taken_on ?? null;
-  }
-  if (Object.keys(update).length === 0) {
+  if (Object.keys(payload).length === 0) {
     return res.status(400).json({
       error: { code: 'NO_FIELDS', message: 'No updatable fields provided', details: [], requestId: req.requestId },
     });
   }
 
-  const { data, error } = await client
-    .from('measurements')
-    .update(update)
-    .eq('id', req.params.id)
-    .eq('shop_id', shop.id)
-    .eq('version', body.version)
-    .is('deleted_at', null)
-    .select()
-    .single();
-
-  if (error || !data) {
-    return res.status(409).json({
-      error: { code: 'VERSION_CONFLICT', message: 'Measurement was modified by another device', details: [], requestId: req.requestId },
+  // Delegate to atomic apply_sync_mutation so measurements.data is key-merged (never blindly replaced).
+  const mutationId = body.mutationId || body.mutation_id || randomUUID();
+  const { data: rpcRes, error } = await client.rpc('apply_sync_mutation', {
+    p_mutation_id: mutationId,
+    p_entity_type: 'measurements',
+    p_operation: 'update',
+    p_entity_id: req.params.id,
+    p_payload: payload,
+    p_base_version: null,
+  });
+  if (error) {
+    const status = /NOT_FOUND/.test(error.message || '') ? 404 : 400;
+    return res.status(status).json({
+      error: { code: error.code || 'MEASUREMENT_UPDATE_FAILED', message: error.message, details: [], requestId: req.requestId },
     });
   }
 
-  return res.json({ data: { measurement: data }, requestId: req.requestId });
+  return res.json({ data: { measurement: rpcRes?.row }, requestId: req.requestId });
 };
 
 export const deleteMeasurement = async (req, res) => {
   const client = getClient(req);
   const shop = await getShop(client);
-  const body = req.body || {};
 
-  if (body.version !== undefined && !Number.isInteger(body.version)) {
-    return res.status(400).json({
-      error: { code: 'INVALID_VERSION', message: 'version must be an integer', details: [], requestId: req.requestId },
-    });
-  }
-
-  let query = client
+  const { data, error } = await client
     .from('measurements')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
-    .is('deleted_at', null);
-
-  if (Number.isInteger(body.version)) query = query.eq('version', body.version);
-
-  const { data, error } = await query.select().single();
-  if (error || !data) {
+    .is('deleted_at', null)
+    .select()
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) {
     return res.status(404).json({
       error: { code: 'MEASUREMENT_NOT_FOUND', message: 'Measurement not found or belongs to another shop', details: [], requestId: req.requestId },
     });

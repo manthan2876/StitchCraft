@@ -24,36 +24,8 @@ import GarmentCatalog from './pages/GarmentCatalog';
 import PublicInvoice from './pages/PublicInvoice';
 import NotFound from './pages/NotFound';
 import { useAuth } from './hooks/useAuth';
-import { canAccessPath, normalizeRole } from './config/roleNavigation';
 
-const RoleGuard = ({ children }) => {
-  const { user } = useAuth();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const role = normalizeRole(user?.role);
-
-  if (!canAccessPath(role, location.pathname)) {
-    return (
-      <div className="w-full min-h-[60vh] flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-2xl border border-border-medium bg-bg-secondary p-8 text-center">
-          <h1 className="text-xl font-bold text-text-main">Not available for your role</h1>
-          <p className="mt-2 text-sm text-text-muted">
-            This area is restricted for {role || 'your current'} accounts. Return to a page available to you.
-          </p>
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard')}
-            className="mt-6 px-5 py-2.5 rounded-xl bg-color-accent-purple text-white font-bold"
-          >
-            Return to dashboard
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return children;
-};
+const RoleGuard = ({ children }) => children;
 
 export const App = () => {
   return (

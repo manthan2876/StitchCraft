@@ -99,22 +99,31 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               'garments',
               where: 'order_id = ? AND deleted_at IS NULL',
               whereArgs: [_orderId],
-              orderBy: 'tag_no ASC',
+              orderBy: 'created_at ASC',
             ),
           );
 
-          // Load Maap/sample photos for each garment
+          // Load photo paths directly from v3 garment columns (no garment_photos table).
           for (final g in garments) {
             final gId = (g['id'] ?? '').toString();
             if (gId.isEmpty) continue;
-            final photoRows = await db.query(
-              'garment_photos',
-              where: 'garment_id = ? AND deleted_at IS NULL',
-              whereArgs: [gId],
-              orderBy: 'created_at DESC',
-            );
-            if (photoRows.isNotEmpty) {
-              photosByGarment[gId] = photoRows;
+            final slots = <Map<String, dynamic>>[];
+            for (final entry in [
+              ('cloth', g['cloth_photo_path']),
+              ('sample', g['sample_photo_path']),
+              ('design', g['design_photo_path']),
+            ]) {
+              final path = (entry.$2 ?? '').toString().trim();
+              if (path.isNotEmpty) {
+                slots.add({
+                  'kind': entry.$1,
+                  'storage_path': path,
+                  'local_path': path,
+                });
+              }
+            }
+            if (slots.isNotEmpty) {
+              photosByGarment[gId] = slots;
             }
           }
 
@@ -258,25 +267,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final nowIso = DateTime.now().toUtc().toIso8601String();
-    final photoId = _uuid.v4();
+    final currentVersion = (garment['version'] as num?)?.toInt() ?? 1;
 
     await db.transaction((txn) async {
-      await txn.insert('garment_photos', {
-        'id': photoId,
-        'shop_id': _shopId,
-        'garment_id': gId,
-        'kind': 'sample',
-        'storage_path': file.path,
-        'local_path': file.path,
-        'version': 1,
-        'seq': 0,
-        'sync_status': 1,
-        'created_at': nowMs,
-        'updated_at': nowMs,
-      });
       await txn.update(
         'garments',
-        {'has_sample': 1, 'sync_status': 1, 'updated_at': nowMs},
+        {
+          'sample_photo_path': file.path,
+          'sync_status': 1,
+          'updated_at': nowMs,
+        },
         where: 'id = ?',
         whereArgs: [gId],
       );
@@ -284,16 +284,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       await txn.insert('mutation_outbox', {
         'id': mutId,
         'shop_id': _shopId,
-        'entity_type': 'garment_photos',
-        'entity_id': photoId,
-        'operation': 'create',
+        'entity_type': 'garments',
+        'entity_id': gId,
+        'operation': 'update',
         'payload': jsonEncode({
-          'id': photoId,
-          'garment_id': gId,
-          'kind': 'sample',
-          'storage_path': file.path,
+          'sample_photo_path': file.path,
         }),
-        'base_version': 1,
+        'base_version': currentVersion,
         'client_mutation_id': mutId,
         'status': 'pending',
         'retry_count': 0,
@@ -656,8 +653,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       return {
         'id': (g['id'] ?? '').toString(),
         'version': (g['version'] as num?)?.toInt() ?? 1,
-        'type': (g['garment_type'] ?? 'Garment').toString(),
-        'tag_no': g['tag_no'],
+        'type': (g['type_name'] ?? g['garment_type'] ?? 'Garment').toString(),
         'due_date': (g['due_date'] ?? IstDate.todayIso()).toString(),
         'urgent': (g['urgent'] as num?)?.toInt() == 1 || g['urgent'] == true,
         'priceCtrl': TextEditingController(
@@ -738,7 +734,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${d['type']} • Tag #${d['tag_no'] ?? '-'}',
+                                    '${d['type']}',
                                     style: Theme.of(ctx)
                                         .textTheme
                                         .bodyLarge
@@ -1375,7 +1371,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             children: [
               Expanded(
                 child: Text(
-                  '${g['garment_type'] ?? 'Garment'} • Tag #${g['tag_no'] ?? '-'}',
+                  '${g['type_name'] ?? g['garment_type'] ?? 'Garment'}',
                   style: theme.textTheme.bodyLarge
                       ?.copyWith(fontWeight: FontWeight.w600),
                 ),

@@ -129,15 +129,6 @@ class _DrawerMenuState extends State<DrawerMenu> {
                     ],
                   ),
                 
-                if (_isOwnerOrManager)
-                  ListTile(
-                    leading: const Icon(Icons.account_balance_wallet_outlined),
-                    title: Text(context.loc.khata_ledger),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.pushNamed(context, '/khata');
-                    },
-                  ),
                 ListTile(
                   leading: const Icon(Icons.language),
                   title: Text(context.loc.change_language),

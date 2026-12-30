@@ -3,7 +3,6 @@ import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/widgets/voice_text_field.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
-import 'package:stitchcraft/core/services/notification_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/features/auth/widgets/verify_email_sheet.dart';
@@ -43,9 +42,6 @@ class _LoginScreenState extends State<LoginScreen> {
           backgroundColor: AppTheme.trustGreen,
         ),
       );
-      // Register FCM device token with backend now that user is authenticated
-      NotificationService().registerDeviceTokenWithBackend();
-
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       final shopId = prefs.getString('shopId');

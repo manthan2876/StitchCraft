@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { api } from '../services/api';
-import { normalizePublicInvoice } from '../services/v1Adapters';
+import { paiseToRupees, unwrapData } from '../utils/v3Formatters';
 import Card from '../components/common/Card';
 import { useLanguage } from '../context/LanguageContext';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -58,8 +58,32 @@ export const PublicInvoice = () => {
     setIsExpired(false);
     try {
       // Fetch from unauthenticated public guest endpoint
-      const data = await api.getPublic(`/public/invoices/${id}`);
-      setOrder(normalizePublicInvoice(data));
+      const res = await api.getPublic(`/public/invoices/${id}`);
+      const d = unwrapData(res);
+      const items = (d?.items || []).map((item) => ({
+        ...item,
+        name: item.typeName || item.type || 'Garment',
+        apparelType: item.typeName || item.type || 'Garment',
+        quantity: 1,
+        price: paiseToRupees(Number(item.pricePaise || 0) + Number(item.liningPaise || 0)),
+      }));
+      const totalAmount = paiseToRupees(d?.totalPaise);
+      const paidAmount = paiseToRupees(Number(d?.paidPaise || 0));
+      setOrder({
+        ...d,
+        orderId: d?.invoiceNumber,
+        date: d?.issuedOn,
+        deliveryDate: items[0]?.dueDate || d?.issuedOn,
+        customerName: d?.customer?.name || 'Customer',
+        apparelType: items[0]?.apparelType || 'Garment',
+        price: totalAmount,
+        items,
+        payment: {
+          totalAmount,
+          paidAmount,
+          balanceAmount: paiseToRupees(d?.balancePaise),
+        },
+      });
     } catch (err) {
         console.error('Failed to load guest invoice details:', err);
         const msg = err.response?.data?.message || err.message || '';

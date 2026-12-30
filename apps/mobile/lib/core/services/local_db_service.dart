@@ -28,17 +28,16 @@ class LocalDatabaseService {
 
   Future<void> _initWebDb() async {
     final tables = [
-      'users',
+      'shops',
+      'households',
       'customers',
+      'garment_types',
       'measurements',
       'orders',
-      'expenses',
-      'repair_jobs',
-      'lining_items',
-      'gallery_items',
-      'inventory',
-      'inventory_movements',
-      'order_payments',
+      'garments',
+      'payments',
+      'sync_mutations',
+      'shop_settings',
       'mutation_outbox',
     ];
     for (final table in tables) {
@@ -87,14 +86,14 @@ class LocalDatabaseService {
   static const int _dbVersion = 1;
 
   Future<Database> _initDatabase() async {
-    final path = p.join(await getDatabasesPath(), 'stitchcraft_v2.db');
+    final path = p.join(await getDatabasesPath(), 'stitchcraft_v3.db');
     final secureKey = await _getOrGenerateDatabaseKey();
 
     try {
       final db = await openDatabase(
         path,
         password: secureKey,
-        version: _dbVersion, // Clean v2 schema: households, garment_catalog, paise-only ints
+        version: _dbVersion, // Clean v3 schema: 9 tables matching stitchcraft_v3
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onConfigure: (db) async {
@@ -415,13 +414,11 @@ class LocalDatabaseService {
     if (oldVersion < 8) {
       await _ensureAllRequiredColumns(db);
     }
-    for (int version = oldVersion + 1; version <= newVersion; version++) {
-      final statements = upgradeTableStatements[version];
-      if (statements != null) {
-        for (final statement in statements) {
-          await _safeExecute(db, statement);
-        }
-      }
+    for (final drop in dropLegacyV2Tables) {
+      await _safeExecute(db, drop);
+    }
+    for (final create in createTableStatements) {
+      await db.execute(create);
     }
     developer.log(
       'Database upgraded successfully',
@@ -802,50 +799,6 @@ class LocalDatabaseService {
   }
 
   Future<void> deleteIncome(String id) => softDeleteRecord('expenses', id);
-
-  // ============== REPAIR JOBS CRUD ==============
-  Future<void> insertRepairJob(Map<String, dynamic> job) =>
-      insertRecord('repair_jobs', job);
-  Future<List<Map<String, dynamic>>> getAllRepairJobs({String? shopId}) {
-    if (shopId != null && shopId.isNotEmpty) {
-      return getRecords(
-        'repair_jobs',
-        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
-        whereArgs: [shopId],
-        orderBy: 'created_date DESC',
-      );
-    }
-    return getRecords('repair_jobs', orderBy: 'created_date DESC');
-  }
-
-  Future<void> deleteRepairJob(String id) =>
-      softDeleteRecord('repair_jobs', id);
-
-  // ============== LINING ITEMS CRUD ==============
-  Future<void> insertLiningItem(Map<String, dynamic> item) =>
-      insertRecord('lining_items', item);
-  Future<List<Map<String, dynamic>>> getLiningItemsByOrder(String orderId) =>
-      getRecords('lining_items', where: 'order_id = ?', whereArgs: [orderId]);
-  Future<void> deleteLiningItem(String id) =>
-      softDeleteRecord('lining_items', id);
-
-  // ============== GALLERY ITEMS CRUD ==============
-  Future<void> insertGalleryItem(Map<String, dynamic> item) =>
-      insertRecord('gallery_items', item);
-  Future<List<Map<String, dynamic>>> getAllGalleryItems({String? shopId}) {
-    if (shopId != null && shopId.isNotEmpty) {
-      return getRecords(
-        'gallery_items',
-        where: 'shop_id IS NULL OR shop_id = \'\' OR shop_id = ?',
-        whereArgs: [shopId],
-        orderBy: 'updated_at DESC',
-      );
-    }
-    return getRecords('gallery_items', orderBy: 'updated_at DESC');
-  }
-
-  Future<void> deleteGalleryItem(String id) =>
-      softDeleteRecord('gallery_items', id);
 
   // ============== INVENTORY CRUD ==============
   Future<List<Map<String, dynamic>>> getAllInventory({String? shopId}) {

@@ -8,7 +8,8 @@ import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 
 export const AppLayout = () => {
-  const { user, loading } = useAuth();
+  const { user, loading, cancelDeletion } = useAuth();
+  const [cancellingDeletion, setCancellingDeletion] = useState(false);
   const { t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
@@ -63,6 +64,32 @@ export const AppLayout = () => {
         <Topbar pageTitle={getPageTitle()} onMenuToggle={() => setSidebarOpen(prev => !prev)} />
 
         <main className="flex-1 overflow-y-auto p-4 sm:p-8 pb-24 sm:pb-24 bg-bg-primary">
+          {user?.purgeAfterAt && (
+            <div
+              role="alert"
+              className="mb-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-text-main flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+            >
+              <span>
+                Your account is scheduled for deletion on{' '}
+                <strong>{new Date(user.purgeAfterAt).toLocaleDateString()}</strong>.
+              </span>
+              <button
+                type="button"
+                disabled={cancellingDeletion}
+                onClick={async () => {
+                  setCancellingDeletion(true);
+                  try {
+                    await cancelDeletion();
+                  } finally {
+                    setCancellingDeletion(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-rose-500 text-white-forced text-xs font-bold hover:bg-rose-600 cursor-pointer disabled:opacity-50"
+              >
+                {cancellingDeletion ? 'Restoring...' : 'Cancel deletion'}
+              </button>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

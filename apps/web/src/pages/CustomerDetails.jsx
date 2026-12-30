@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { api } from '../services/api';
-import { normalizeCustomer, normalizeOrder, unwrapData } from '../services/v1Adapters';
+import { formatOrderCode, paiseToRupees, unwrapData } from '../utils/v3Formatters';
 import Card from '../components/common/Card';
 import {
   MdArrowBack, MdPhone, MdMail, MdLocationOn, MdEdit, MdSave,
@@ -57,37 +57,55 @@ export const CustomerDetails = () => {
       const [custRes, measRes, catalogRes] = await Promise.all([
         api.get(`/customers/${id}`),
         api.get(`/customers/${id}/measurements`).catch(() => ({ data: { measurements: [] } })),
-        api.get('/garment-catalog').catch(() => ({ data: { items: [] } })),
+        api.get('/garment-types').catch(() => ({ data: { items: [] } })),
       ]);
       const data = unwrapData(custRes);
-      const cust = normalizeCustomer(data?.customer);
-      const orders = (data?.orders || []).map((o) => normalizeOrder(o, { customer: cust }));
+      const rawCust = data?.customer;
+      const cust = rawCust
+        ? {
+            ...rawCust,
+            _id: rawCust.id,
+            householdId: rawCust.household_id || null,
+            customerId: `CUST-${String(rawCust.id).slice(0, 6).toUpperCase()}`,
+          }
+        : null;
+      const orders = (data?.orders || []).map((o) => {
+        const totalPaise = Number(o.total_paise ?? 0);
+        const paidPaise = Number(o.paid_paise ?? 0);
+        const balancePaise = Number(o.balance_paise ?? 0);
+        const code = o.order_code || formatOrderCode(o.order_no);
+        return {
+          ...o,
+          _id: o.id,
+          orderId: code,
+          orderCode: code,
+          customerName: cust?.name || 'Customer',
+          date: o.ordered_on || o.created_at,
+          price: paiseToRupees(totalPaise),
+          status: o.cancelled_at ? 'Cancelled' : 'Pending',
+          payment: {
+            totalAmount: paiseToRupees(totalPaise),
+            paidAmount: paiseToRupees(paidPaise),
+            balanceAmount: paiseToRupees(balancePaise),
+          },
+        };
+      });
       const measurements = unwrapData(measRes)?.measurements || [];
 
-      const profileRow = measurements.find((m) => String(m.garment_type || '').toLowerCase() === 'profile') || null;
+      const profileRow = measurements[0] || null;
       setProfileRecord(profileRow);
 
-      // Merge all saved measurement rows (oldest first so latest wins, profile record last)
+      // Merge all saved v3 measurement rows (oldest first so latest wins)
       const mergedValues = {};
-      [...measurements]
-        .filter((m) => String(m.garment_type || '').toLowerCase() !== 'profile')
-        .reverse()
-        .forEach((m) => {
-          if (m?.values && typeof m.values === 'object' && !Array.isArray(m.values)) {
-            Object.entries(m.values).forEach(([k, v]) => {
-              if (v !== undefined && v !== null && String(v).trim() !== '') {
-                mergedValues[k] = v;
-              }
-            });
-          }
-        });
-      if (profileRow?.values && typeof profileRow.values === 'object' && !Array.isArray(profileRow.values)) {
-        Object.entries(profileRow.values).forEach(([k, v]) => {
-          if (v !== undefined && v !== null && String(v).trim() !== '') {
-            mergedValues[k] = v;
-          }
-        });
-      }
+      [...measurements].reverse().forEach((m) => {
+        if (m?.data && typeof m.data === 'object' && !Array.isArray(m.data)) {
+          Object.entries(m.data).forEach(([k, v]) => {
+            if (v !== undefined && v !== null && String(v).trim() !== '') {
+              mergedValues[k] = v;
+            }
+          });
+        }
+      });
 
       const catalogItems = unwrapData(catalogRes)?.items || [];
       const extraFields = [];
@@ -133,30 +151,29 @@ export const CustomerDetails = () => {
       let savedProfile = profileRecord;
       if (profileRecord?.id) {
         const res = await api.patch(`/measurements/${profileRecord.id}`, {
-          garmentType: 'profile',
-          values: cleaned,
-          takenOn: new Date().toISOString().slice(0, 10),
-          version: profileRecord.version,
+          data: cleaned,
         });
         savedProfile = unwrapData(res)?.measurement || profileRecord;
       } else if (Object.keys(cleaned).length > 0) {
         const res = await api.post(`/customers/${id}/measurements`, {
-          garmentType: 'profile',
-          values: cleaned,
-          takenOn: new Date().toISOString().slice(0, 10),
+          data: cleaned,
         });
         savedProfile = unwrapData(res)?.measurement || null;
       }
 
       const custRes = await api.patch(`/customers/${id}`, {
         notes: otherNotes.trim() || null,
-        version: customer?.version,
       });
 
       setProfileRecord(savedProfile);
       setProfileMeasures(cleaned);
-      const updated = normalizeCustomer(unwrapData(custRes)?.customer);
-      setCustomer((prev) => ({ ...prev, ...updated }));
+      const rawUpdated = unwrapData(custRes)?.customer;
+      setCustomer((prev) => ({
+        ...prev,
+        ...rawUpdated,
+        _id: rawUpdated?.id || prev?._id,
+        householdId: rawUpdated?.household_id || null,
+      }));
       setIsEditingMeasures(false);
     } catch (err) {
       console.error('Failed to save measurements:', err);
@@ -198,13 +215,16 @@ export const CustomerDetails = () => {
     try {
       const res = await api.patch(`/customers/${id}`, {
         name: editName,
-        phone: editPhone,
-        email: editEmail || null,
-        address: editAddress || null,
-        version: customer?.version,
+        phone: editPhone || null,
+        notes: editAddress || null,
       });
-      const updated = normalizeCustomer(unwrapData(res)?.customer);
-      setCustomer(prev => ({ ...prev, ...updated }));
+      const rawUpdated = unwrapData(res)?.customer;
+      setCustomer((prev) => ({
+        ...prev,
+        ...rawUpdated,
+        _id: rawUpdated?.id || prev?._id,
+        householdId: rawUpdated?.household_id || null,
+      }));
       setIsEditProfileModalOpen(false);
     } catch (err) {
       setEditError(formatApiError(err));

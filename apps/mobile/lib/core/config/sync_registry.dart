@@ -1,19 +1,17 @@
 /* lib/core/config/sync_registry.dart */
 
-/// Policies governing entity synchronization semantics (StitchCraft v2)
+/// Hybrid sync policies matching apply_sync_mutation() RPC in stitchcraft_v3.
 enum SyncPolicy {
-  versionedRecord,
-  versionedChild,
-  immutableEvent,
+  lww,          // Server-ordered LWW partial-field updates
+  keyMerge,     // JSONB key-merge (measurements.data)
+  versionCheck, // Optimistic base_version + status transition checks
+  appendOnly,   // Append-only idempotent rows (payments)
 }
 
-/// Registry entry per v2 entity matching /v1/sync/push & /v1/sync/changes
+/// Registry entry per v3 entity matching /v1/sync/push & /v1/sync/changes.
 class SyncRegistryEntry {
   final String entityType;
   final String localTableName;
-  final String cloudCollectionName;
-  final String primaryKey;
-  final String tenantKey;
   final int priority;
   final List<String> dependencies;
   final SyncPolicy policy;
@@ -22,9 +20,6 @@ class SyncRegistryEntry {
   const SyncRegistryEntry({
     required this.entityType,
     required this.localTableName,
-    required this.cloudCollectionName,
-    required this.primaryKey,
-    required this.tenantKey,
     required this.priority,
     required this.dependencies,
     required this.policy,
@@ -32,126 +27,91 @@ class SyncRegistryEntry {
   });
 }
 
-/// Central Sync Registry specifying upload precedence and dependencies:
-/// shop -> households -> customers -> measurements / garment_catalog
-/// -> orders -> garments -> garment_photos / payments
+/// Strict parent-first upload order:
+/// 1: shops -> 2: households -> 3: customers -> 4: garment_types / measurements
+/// -> 5: orders -> 6: garments -> 7: payments
 class SyncRegistry {
   static const Map<String, SyncRegistryEntry> registry = {
-    'shop': SyncRegistryEntry(
-      entityType: 'shop',
-      localTableName: 'shop',
-      cloudCollectionName: 'shops',
-      primaryKey: 'id',
-      tenantKey: 'id',
+    'shops': SyncRegistryEntry(
+      entityType: 'shops',
+      localTableName: 'shops',
       priority: 1,
       dependencies: [],
-      policy: SyncPolicy.versionedRecord,
-      supportedOperations: ['read'],
+      policy: SyncPolicy.lww,
+      supportedOperations: ['update'],
     ),
     'households': SyncRegistryEntry(
       entityType: 'households',
       localTableName: 'households',
-      cloudCollectionName: 'households',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
       priority: 2,
-      dependencies: ['shop'],
-      policy: SyncPolicy.versionedRecord,
+      dependencies: ['shops'],
+      policy: SyncPolicy.lww,
       supportedOperations: ['create', 'update', 'delete'],
     ),
     'customers': SyncRegistryEntry(
       entityType: 'customers',
       localTableName: 'customers',
-      cloudCollectionName: 'customers',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
       priority: 3,
       dependencies: ['households'],
-      policy: SyncPolicy.versionedRecord,
+      policy: SyncPolicy.lww,
+      supportedOperations: ['create', 'update', 'delete'],
+    ),
+    'garment_types': SyncRegistryEntry(
+      entityType: 'garment_types',
+      localTableName: 'garment_types',
+      priority: 4,
+      dependencies: ['shops'],
+      policy: SyncPolicy.lww,
       supportedOperations: ['create', 'update', 'delete'],
     ),
     'measurements': SyncRegistryEntry(
       entityType: 'measurements',
       localTableName: 'measurements',
-      cloudCollectionName: 'measurements',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
       priority: 4,
       dependencies: ['customers'],
-      policy: SyncPolicy.versionedChild,
-      supportedOperations: ['create', 'update', 'delete'],
-    ),
-    'garment_catalog': SyncRegistryEntry(
-      entityType: 'garment_catalog',
-      localTableName: 'garment_catalog',
-      cloudCollectionName: 'garment_catalog',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
-      priority: 4,
-      dependencies: ['shop'],
-      policy: SyncPolicy.versionedRecord,
+      policy: SyncPolicy.keyMerge,
       supportedOperations: ['create', 'update', 'delete'],
     ),
     'orders': SyncRegistryEntry(
       entityType: 'orders',
       localTableName: 'orders',
-      cloudCollectionName: 'orders',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
       priority: 5,
       dependencies: ['customers'],
-      policy: SyncPolicy.versionedRecord,
-      supportedOperations: ['create', 'update', 'delete'],
+      policy: SyncPolicy.versionCheck,
+      supportedOperations: ['create', 'update', 'cancel', 'delete'],
     ),
     'garments': SyncRegistryEntry(
       entityType: 'garments',
       localTableName: 'garments',
-      cloudCollectionName: 'garments',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
       priority: 6,
       dependencies: ['orders'],
-      policy: SyncPolicy.versionedChild,
-      supportedOperations: ['create', 'update', 'delete'],
-    ),
-    'garment_photos': SyncRegistryEntry(
-      entityType: 'garment_photos',
-      localTableName: 'garment_photos',
-      cloudCollectionName: 'garment_photos',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
-      priority: 7,
-      dependencies: ['garments'],
-      policy: SyncPolicy.versionedChild,
-      supportedOperations: ['create', 'delete'],
+      policy: SyncPolicy.versionCheck,
+      supportedOperations: ['create', 'update', 'alteration', 'delete'],
     ),
     'payments': SyncRegistryEntry(
       entityType: 'payments',
       localTableName: 'payments',
-      cloudCollectionName: 'payments',
-      primaryKey: 'id',
-      tenantKey: 'shop_id',
       priority: 7,
       dependencies: ['orders'],
-      policy: SyncPolicy.immutableEvent,
+      policy: SyncPolicy.appendOnly,
       supportedOperations: ['create'],
     ),
   };
 
-  /// Get numerical priority for upload order (1 = highest)
+  /// Get numerical priority for upload order (1 = highest / parent first).
   static int getPriority(String entityType) {
     final entry = registry[entityType.toLowerCase().trim()];
     return entry?.priority ?? 99;
   }
 
-  /// Sort mutations by strict upload order precedence
+  /// Sort mutations by strict parent-first precedence, then created_at ascending.
   static List<Map<String, dynamic>> sortMutations(
     List<Map<String, dynamic>> mutations,
   ) {
     final sorted = List<Map<String, dynamic>>.from(mutations);
     sorted.sort((a, b) {
-      final typeA = (a['entity_type'] ?? a['table_name'] ?? '').toString();
-      final typeB = (b['entity_type'] ?? b['table_name'] ?? '').toString();
+      final typeA = (a['entity_type'] ?? a['entity'] ?? a['table_name'] ?? '').toString();
+      final typeB = (b['entity_type'] ?? b['entity'] ?? b['table_name'] ?? '').toString();
       final pA = getPriority(typeA);
       final pB = getPriority(typeB);
       if (pA != pB) return pA.compareTo(pB);

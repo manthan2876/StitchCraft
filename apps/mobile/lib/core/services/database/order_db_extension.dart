@@ -1,9 +1,7 @@
 /* lib/core/services/database/order_db_extension.dart */
 import 'dart:convert';
-import 'dart:developer' as developer;
 import '../../models/order_model.dart' as order_model;
 import '../database_service.dart';
-import '../notification_service.dart';
 import '../../repositories/order_repository.dart';
 
 extension OrderDbExtension on DatabaseService {
@@ -36,22 +34,6 @@ extension OrderDbExtension on DatabaseService {
     };
     
     await OrderRepository().createOrder(map);
-    
-    if (updatedOrder.dueDate != null) {
-      try {
-        final garment = updatedOrder.itemTypes.isNotEmpty
-            ? updatedOrder.itemTypes.first
-            : (updatedOrder.description.isNotEmpty ? updatedOrder.description : 'Garment');
-        await NotificationService().scheduleOrderDueReminders(
-          orderId: id,
-          customerName: updatedOrder.customerName,
-          garmentType: garment,
-          dueDate: updatedOrder.dueDate!,
-        );
-      } catch (e) {
-        developer.log('Failed to schedule order due reminders: $e', name: 'DatabaseService');
-      }
-    }
 
     DatabaseService.orderSignal.add(null);
     return id;
@@ -117,26 +99,6 @@ extension OrderDbExtension on DatabaseService {
     };
     
     await OrderRepository().updateOrder(order.id, map);
-
-    if (updatedOrder.dueDate != null && updatedOrder.status != 'Delivered' && updatedOrder.status != 'Cancelled') {
-      try {
-        final garment = updatedOrder.itemTypes.isNotEmpty
-            ? updatedOrder.itemTypes.first
-            : (updatedOrder.description.isNotEmpty ? updatedOrder.description : 'Garment');
-        await NotificationService().scheduleOrderDueReminders(
-          orderId: order.id,
-          customerName: updatedOrder.customerName,
-          garmentType: garment,
-          dueDate: updatedOrder.dueDate!,
-        );
-      } catch (e) {
-        developer.log('Failed to schedule order due reminders: $e', name: 'DatabaseService');
-      }
-    } else if (updatedOrder.status == 'Delivered' || updatedOrder.status == 'Cancelled') {
-      try {
-        await NotificationService().cancelOrderDueReminders(order.id);
-      } catch (_) {}
-    }
 
     DatabaseService.orderSignal.add(null);
 

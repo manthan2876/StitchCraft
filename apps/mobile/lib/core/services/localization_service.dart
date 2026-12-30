@@ -37,7 +37,6 @@ class LocalizationService {
       case 'weekly_output': return l.weekly_output;
       case 'performance_summary': return l.performance_summary;
       case 'new_order': return l.new_order;
-      case 'khata_ledger': return l.khata_ledger;
       case 'inventory_stock': return l.inventory_stock;
       case 'tailoring_staff': return l.tailoring_staff;
       case 'repair_jobs': return l.repair_jobs;

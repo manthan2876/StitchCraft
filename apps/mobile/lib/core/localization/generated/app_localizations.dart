@@ -133,12 +133,6 @@ abstract class AppLocalizations {
   /// **'New Order'**
   String get new_order;
 
-  /// No description provided for @khata_ledger.
-  ///
-  /// In en, this message translates to:
-  /// **'Khata Ledger'**
-  String get khata_ledger;
-
   /// No description provided for @inventory_stock.
   ///
   /// In en, this message translates to:
@@ -522,12 +516,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Local Queue Breakdown'**
   String get local_queue_breakdown;
-
-  /// No description provided for @expenses_khata.
-  ///
-  /// In en, this message translates to:
-  /// **'Expenses & Khata'**
-  String get expenses_khata;
 
   /// No description provided for @inventory_materials.
   ///

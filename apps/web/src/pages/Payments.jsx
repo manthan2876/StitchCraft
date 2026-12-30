@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { MdChat, MdClose } from 'react-icons/md';
 import { api } from '../services/api';
-import { paiseToRupees, rupeesToPaise, unwrapData } from '../services/v1Adapters';
+import { formatOrderCode, paiseToRupees, rupeesToPaise, unwrapData } from '../utils/v3Formatters';
 import { formatCurrency } from '../utils/formatters';
 import Modal from '../components/common/Modal';
 
@@ -59,7 +59,7 @@ export const Payments = () => {
           const customer = customersById.get(order.customer_id);
           return {
             orderId: b.order_id,
-            orderNumber: order.order_number || 'Order',
+            orderNumber: order.order_code || formatOrderCode(order.order_no),
             customerName: customer?.name || 'Customer',
             phone: customer?.phone || '',
             balancePaise,
@@ -103,7 +103,7 @@ export const Payments = () => {
           isCancelledOrder,
           cancelResolution: p.cancel_resolution || order?.cancel_resolution || null,
           customerName: customer?.name || (isDeletedOrder ? 'Deleted order' : 'Customer'),
-          orderNumber: p.order_number || order?.order_number || 'Order',
+          orderNumber: p.order_code || order?.order_code || (order ? formatOrderCode(order.order_no) : 'Order'),
         });
 
         if (dayIso === todayIso) todayPaise += signed;

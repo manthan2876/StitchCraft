@@ -96,18 +96,14 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
         return 'Customer';
       case 'measurements':
         return 'Measurements';
-      case 'garment_catalog':
-        return 'Garment rate';
+      case 'garment_types':
+        return 'Garment type';
       case 'orders':
         return 'Order';
       case 'garments':
         return 'Garment';
-      case 'garment_photos':
-        return 'Photo';
       case 'payments':
         return 'Payment';
-      case 'expenses':
-        return 'Expense';
       default:
         return 'Shop item';
     }

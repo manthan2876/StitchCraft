@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { getClient, getShop } from './_common.js';
+import { isUuid } from '../../config/validation.js';
+import { formatOrderNo } from '../../utils/identifiers.js';
 
 const normalize = (value) => String(value ?? '').trim();
 
@@ -19,7 +22,7 @@ export const listHouseholds = async (req, res) => {
 
   const [{ data, error }, balancesRes, membersRes] = await Promise.all([
     query,
-    client.from('household_balances').select('*').eq('shop_id', shop.id),
+    client.from('order_balances').select('household_id,balance_paise').eq('shop_id', shop.id),
     client
       .from('customers')
       .select('id,household_id,name,phone')
@@ -30,7 +33,8 @@ export const listHouseholds = async (req, res) => {
 
   const balanceMap = new Map();
   for (const row of balancesRes.data || []) {
-    balanceMap.set(row.household_id, Number(row.balance_paise || 0));
+    if (!row.household_id) continue;
+    balanceMap.set(row.household_id, (balanceMap.get(row.household_id) || 0) + Number(row.balance_paise || 0));
   }
   const memberCountMap = new Map();
   for (const member of membersRes.data || []) {
@@ -70,26 +74,40 @@ export const createHousehold = async (req, res) => {
   const familyName = normalize(body.familyName ?? body.family_name);
   if (familyName.length < 2) {
     return res.status(400).json({
-      error: {
-        code: 'INVALID_FAMILY_NAME',
-        message: 'Family name must be at least 2 characters',
-        details: [],
-        requestId: req.requestId,
-      },
+      error: { code: 'INVALID_FAMILY_NAME', message: 'Family name must be at least 2 characters', details: [], requestId: req.requestId },
+    });
+  }
+
+  const id = body.id ? String(body.id) : randomUUID();
+  if (!isUuid(id)) {
+    return res.status(400).json({
+      error: { code: 'INVALID_ID', message: 'id must be a valid UUID', details: [], requestId: req.requestId },
     });
   }
 
   const shop = await getShop(client);
-  const insert = {
-    shop_id: shop.id,
-    family_name: familyName,
-    phone: normalize(body.phone) || null,
-    address: normalize(body.address) || null,
-    area: normalize(body.area) || null,
-  };
-  if (body.id) insert.id = body.id;
+  const existing = await client
+    .from('households')
+    .select('*')
+    .eq('id', id)
+    .eq('shop_id', shop.id)
+    .maybeSingle();
+  if (existing.data) {
+    return res.status(200).json({ data: { household: existing.data, idempotentReplay: true }, requestId: req.requestId });
+  }
 
-  const { data, error } = await client.from('households').insert(insert).select().single();
+  const { data, error } = await client
+    .from('households')
+    .insert({
+      id,
+      shop_id: shop.id,
+      family_name: familyName,
+      phone: normalize(body.phone) || null,
+      address: normalize(body.address) || null,
+      area: normalize(body.area) || null,
+    })
+    .select()
+    .single();
   if (error) throw error;
 
   return res.status(201).json({ data: { household: data }, requestId: req.requestId });
@@ -108,16 +126,11 @@ export const getHousehold = async (req, res) => {
   if (error) throw error;
   if (!household) {
     return res.status(404).json({
-      error: {
-        code: 'HOUSEHOLD_NOT_FOUND',
-        message: 'Family not found',
-        details: [],
-        requestId: req.requestId,
-      },
+      error: { code: 'HOUSEHOLD_NOT_FOUND', message: 'Family not found', details: [], requestId: req.requestId },
     });
   }
 
-  const [{ data: members, error: membersErr }, { data: balanceRow }] = await Promise.all([
+  const [{ data: members, error: membersErr }, { data: balanceRows }] = await Promise.all([
     client
       .from('customers')
       .select('*')
@@ -126,13 +139,15 @@ export const getHousehold = async (req, res) => {
       .is('deleted_at', null)
       .order('name', { ascending: true }),
     client
-      .from('household_balances')
-      .select('*')
+      .from('order_balances')
+      .select('order_id,total_paise,paid_paise,balance_paise')
       .eq('household_id', household.id)
-      .eq('shop_id', shop.id)
-      .maybeSingle(),
+      .eq('shop_id', shop.id),
   ]);
   if (membersErr) throw membersErr;
+
+  const balanceMap = new Map((balanceRows || []).map((b) => [b.order_id, b]));
+  const totalBalancePaise = (balanceRows || []).reduce((s, r) => s + Number(r.balance_paise || 0), 0);
 
   const memberIds = (members || []).map((m) => m.id);
   let orders = [];
@@ -146,7 +161,16 @@ export const getHousehold = async (req, res) => {
       .order('seq', { ascending: false })
       .limit(100);
     if (ordersErr) throw ordersErr;
-    orders = orderRows || [];
+    orders = (orderRows || []).map((o) => {
+      const b = balanceMap.get(o.id);
+      return {
+        ...o,
+        order_code: formatOrderNo(o.order_no),
+        total_paise: Number(b?.total_paise ?? 0),
+        paid_paise: Number(b?.paid_paise ?? 0),
+        balance_paise: Number(b?.balance_paise ?? 0),
+      };
+    });
   }
 
   return res.json({
@@ -154,7 +178,7 @@ export const getHousehold = async (req, res) => {
       household,
       members: members || [],
       orders,
-      balancePaise: Number(balanceRow?.balance_paise || 0),
+      balancePaise: totalBalancePaise,
     },
     requestId: req.requestId,
   });
@@ -164,28 +188,13 @@ export const patchHousehold = async (req, res) => {
   const client = getClient(req);
   const shop = await getShop(client);
   const body = req.body || {};
-  if (!Number.isInteger(body.version)) {
-    return res.status(400).json({
-      error: {
-        code: 'MISSING_VERSION',
-        message: 'version is required',
-        details: [],
-        requestId: req.requestId,
-      },
-    });
-  }
 
   const update = {};
   if (body.familyName !== undefined || body.family_name !== undefined) {
     const familyName = normalize(body.familyName ?? body.family_name);
     if (familyName.length < 2) {
       return res.status(400).json({
-        error: {
-          code: 'INVALID_FAMILY_NAME',
-          message: 'Family name must be at least 2 characters',
-          details: [],
-          requestId: req.requestId,
-        },
+        error: { code: 'INVALID_FAMILY_NAME', message: 'Family name must be at least 2 characters', details: [], requestId: req.requestId },
       });
     }
     update.family_name = familyName;
@@ -195,12 +204,7 @@ export const patchHousehold = async (req, res) => {
   if (body.area !== undefined) update.area = normalize(body.area) || null;
   if (Object.keys(update).length === 0) {
     return res.status(400).json({
-      error: {
-        code: 'NO_FIELDS',
-        message: 'No updatable fields provided',
-        details: [],
-        requestId: req.requestId,
-      },
+      error: { code: 'NO_FIELDS', message: 'No updatable fields provided', details: [], requestId: req.requestId },
     });
   }
 
@@ -209,18 +213,13 @@ export const patchHousehold = async (req, res) => {
     .update(update)
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
-    .eq('version', body.version)
     .is('deleted_at', null)
     .select()
-    .single();
-  if (error || !data) {
-    return res.status(409).json({
-      error: {
-        code: 'VERSION_CONFLICT',
-        message: 'Family was modified by another device',
-        details: [],
-        requestId: req.requestId,
-      },
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) {
+    return res.status(404).json({
+      error: { code: 'HOUSEHOLD_NOT_FOUND', message: 'Family not found', details: [], requestId: req.requestId },
     });
   }
 
@@ -230,35 +229,19 @@ export const patchHousehold = async (req, res) => {
 export const deleteHousehold = async (req, res) => {
   const client = getClient(req);
   const shop = await getShop(client);
-  const body = req.body || {};
-  if (body.version !== undefined && !Number.isInteger(body.version)) {
-    return res.status(400).json({
-      error: {
-        code: 'INVALID_VERSION',
-        message: 'version must be an integer',
-        details: [],
-        requestId: req.requestId,
-      },
-    });
-  }
 
-  let query = client
+  const { data, error } = await client
     .from('households')
     .update({ deleted_at: new Date().toISOString() })
     .eq('id', req.params.id)
     .eq('shop_id', shop.id)
-    .is('deleted_at', null);
-  if (Number.isInteger(body.version)) query = query.eq('version', body.version);
-
-  const { data, error } = await query.select().single();
-  if (error || !data) {
+    .is('deleted_at', null)
+    .select()
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) {
     return res.status(404).json({
-      error: {
-        code: 'HOUSEHOLD_NOT_FOUND',
-        message: 'Family not found or belongs to another shop',
-        details: [],
-        requestId: req.requestId,
-      },
+      error: { code: 'HOUSEHOLD_NOT_FOUND', message: 'Family not found or belongs to another shop', details: [], requestId: req.requestId },
     });
   }
 

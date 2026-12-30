@@ -1,4 +1,4 @@
-import { paiseToRupees } from '../services/v1Adapters.js';
+import { paiseToRupees } from './v3Formatters.js';
 
 const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 

@@ -16,6 +16,7 @@ import { useOrderDetails } from '../features/orders/hooks/useOrderDetails';
 import { PaymentModal } from '../features/orders/components/PaymentModal';
 import { DeleteOrderModal } from '../features/orders/components/DeleteOrderModal';
 import { AlterationModal } from '../features/orders/components/AlterationModal';
+import StaleEditBanner from '../components/common/StaleEditBanner';
 
 export const OrderDetails = () => {
   const navigate = useNavigate();
@@ -27,12 +28,16 @@ export const OrderDetails = () => {
     order,
     loading,
     maapSignedUrl,
+    staleEdit,
+    dismissStaleEdit,
     isPaymentModalOpen,
     setIsPaymentModalOpen,
     payAmount,
     setPayAmount,
     payType,
     setPayType,
+    payKind,
+    setPayKind,
     paymentLoading,
     paymentError,
     setPaymentError,
@@ -112,6 +117,11 @@ export const OrderDetails = () => {
 
   return (
     <div className="flex flex-col gap-6 select-none max-w-5xl mx-auto text-left">
+      <StaleEditBanner
+        staleEdit={staleEdit}
+        onReload={refetchOrder}
+        onDismiss={dismissStaleEdit}
+      />
       {/* Header Actions */}
       <div className="flex items-center justify-between">
         <Link to="/orders" className="flex items-center gap-1.5 text-xs text-text-muted hover:text-text-main font-bold transition-colors">

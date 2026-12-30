@@ -1,25 +1,46 @@
 const PROTECTED_FIELDS = new Set([
-  '_id',
-  'shopId',
   'shop_id',
+  'shopId',
   'version',
   'seq',
-  'createdAt',
   'created_at',
-  'updatedAt',
+  'createdAt',
   'updated_at',
-  'deletedAt',
-  'deleted_at',
-  'legacyId',
-  'legacy_id',
-  'ownerId',
+  'updatedAt',
   'owner_id',
-  'supabaseId',
-  'supabase_id',
-  'role',
-  'delegatedToShopId',
-  'delegated_to_shop_id',
+  'ownerId',
+  'last_order_no',
+  'change_seq',
+  'order_no',
+  'delivered_at',
 ]);
+
+// Parent-first upload priority matching v3 foreign keys.
+export const ENTITY_PRIORITY = {
+  shops: 1,
+  households: 2,
+  customers: 3,
+  garment_types: 4,
+  measurements: 4,
+  orders: 5,
+  garments: 6,
+  payments: 7,
+};
+
+export const V3_ENTITIES = Object.keys(ENTITY_PRIORITY);
+
+export const ENTITY_SET = new Set(V3_ENTITIES);
+
+export const SYNC_POLICIES = {
+  shops: 'lww',
+  households: 'lww',
+  customers: 'lww',
+  garment_types: 'lww',
+  measurements: 'key_merge',
+  orders: 'version_check',
+  garments: 'version_check',
+  payments: 'append_only',
+};
 
 const clone = (input, seen = new WeakSet()) => {
   if (input === null || typeof input !== 'object') return input;
@@ -40,25 +61,25 @@ const clone = (input, seen = new WeakSet()) => {
 };
 
 export const sanitizeSyncPayload = (payload) => {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {};
   return clone(payload);
 };
 
-export const assertShopUpdateAllowed = (user) => {
-  const role = String(user?.role || '').toLowerCase();
-  if (role !== 'owner') {
-    const error = new Error('Only the shop owner can update shop settings');
-    error.statusCode = 403;
-    error.code = 'SHOP_UPDATE_FORBIDDEN';
-    throw error;
-  }
-};
-
-export const isShopUpdateAllowed = (user) => String(user?.role || '').toLowerCase() === 'owner';
+export const sortMutationsParentFirst = (mutations = []) => (
+  [...mutations].sort((a, b) => {
+    const pA = ENTITY_PRIORITY[String(a.entity || a.entityType || a.entity_type || '').toLowerCase()] ?? 99;
+    const pB = ENTITY_PRIORITY[String(b.entity || b.entityType || b.entity_type || '').toLowerCase()] ?? 99;
+    if (pA !== pB) return pA - pB;
+    return String(a.createdAt || a.created_at || '').localeCompare(String(b.createdAt || b.created_at || ''));
+  })
+);
 
 export default {
   PROTECTED_FIELDS,
+  ENTITY_PRIORITY,
+  V3_ENTITIES,
+  ENTITY_SET,
+  SYNC_POLICIES,
   sanitizeSyncPayload,
-  assertShopUpdateAllowed,
-  isShopUpdateAllowed,
+  sortMutationsParentFirst,
 };

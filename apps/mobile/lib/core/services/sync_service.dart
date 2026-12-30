@@ -233,11 +233,9 @@ class SyncService {
             'household_id': r['household_id'],
             'name': r['name'],
             'phone': r['phone'],
-            'email': r['email'],
-            'address': r['address'],
             'notes': r['notes'],
           });
-      await queueTable('garment_catalog', (r) => {
+      await queueTable('garment_types', (r) => {
             'id': r['id'],
             'name': r['name'],
             'default_price_paise': r['default_price_paise'] ?? 0,
@@ -249,38 +247,34 @@ class SyncService {
       await queueTable('orders', (r) => {
             'id': r['id'],
             'customer_id': r['customer_id'],
-            'order_number': r['order_number'],
-            'tag_no': r['tag_no'],
             'ordered_on': r['ordered_on'],
             'notes': r['notes'],
           });
       await queueTable('measurements', (r) => {
             'id': r['id'],
             'customer_id': r['customer_id'],
-            'garment_type': r['garment_type'],
-            'values': r['measurements_json'] is String
-                ? jsonDecode(r['measurements_json'] as String)
-                : (r['measurements_json'] ?? {}),
-            'taken_on': r['taken_on'],
+            'garment_type_id': r['garment_type_id'],
+            'data': r['data_json'] is String
+                ? jsonDecode(r['data_json'] as String)
+                : (r['data_json'] ?? {}),
           });
       await queueTable('garments', (r) => {
             'id': r['id'],
             'order_id': r['order_id'],
-            'tag_no': r['tag_no'],
-            'garment_type': r['garment_type'],
+            'garment_type_id': r['garment_type_id'],
+            'type_name': r['type_name'],
+            'measurements': r['measurements_json'] is String
+                ? jsonDecode(r['measurements_json'] as String)
+                : r['measurements_json'],
             'due_date': r['due_date'],
             'status': r['status'],
             'urgent': (r['urgent'] as num?)?.toInt() == 1 || r['urgent'] == true,
             'price_paise': r['price_paise'] ?? 0,
             'lining_paise': r['lining_paise'] ?? 0,
-            'has_sample': (r['has_sample'] as num?)?.toInt() == 1 || r['has_sample'] == true,
+            'cloth_photo_path': r['cloth_photo_path'],
+            'sample_photo_path': r['sample_photo_path'],
+            'design_photo_path': r['design_photo_path'],
             'notes': r['notes'],
-          });
-      await queueTable('garment_photos', (r) => {
-            'id': r['id'],
-            'garment_id': r['garment_id'],
-            'kind': r['kind'],
-            'storage_path': r['storage_path'],
           });
       // Only resync payments whose parent order is still present (non-deleted)
       final activeOrders = await txn.query(
@@ -637,11 +631,10 @@ class SyncService {
           'id': row['id'],
           'shop_id': row['shop_id'],
           'customer_id': row['customer_id'],
-          'garment_type': row['garment_type'],
-          'measurements_json': row['values'] is String
-              ? row['values']
-              : jsonEncode(row['values'] ?? {}),
-          'taken_on': row['taken_on']?.toString(),
+          'garment_type_id': row['garment_type_id'],
+          'data_json': row['data'] is String
+              ? row['data']
+              : jsonEncode(row['data'] ?? {}),
           'version': (row['version'] as num?)?.toInt() ?? 1,
           'seq': (row['seq'] as num?)?.toInt() ?? 0,
           'sync_status': 0,
@@ -649,7 +642,7 @@ class SyncService {
           'updated_at': parseTs(row['updated_at']) ?? nowMs,
           'deleted_at': parseTs(row['deleted_at']),
         };
-      case 'garment_catalog':
+      case 'garment_types':
         return {
           'id': row['id'],
           'shop_id': row['shop_id'],
@@ -672,17 +665,13 @@ class SyncService {
           'id': row['id'],
           'shop_id': row['shop_id'],
           'customer_id': row['customer_id'],
-          'order_number': row['order_number'],
-          'tag_no': (row['tag_no'] as num?)?.toInt(),
+          'order_no': (row['order_no'] as num?)?.toInt() ?? 0,
           'ordered_on': (row['ordered_on'] ?? '').toString(),
-          'total_paise': (row['total_paise'] as num?)?.toInt() ?? 0,
           'notes': row['notes'],
-          'measurements_snapshot_json': row['measurements_snapshot'] != null
-              ? jsonEncode(row['measurements_snapshot'])
-              : null,
           'cancelled_at': parseTs(row['cancelled_at']),
           'cancel_resolution': row['cancel_resolution']?.toString(),
-          'cancel_note': row['cancel_note']?.toString(),
+          'share_token_hash': row['share_token_hash']?.toString(),
+          'share_expires_at': parseTs(row['share_expires_at']),
           'version': (row['version'] as num?)?.toInt() ?? 1,
           'seq': (row['seq'] as num?)?.toInt() ?? 0,
           'sync_status': 0,
@@ -695,8 +684,13 @@ class SyncService {
           'id': row['id'],
           'shop_id': row['shop_id'],
           'order_id': row['order_id'],
-          'tag_no': (row['tag_no'] as num?)?.toInt() ?? 0,
-          'garment_type': (row['garment_type'] ?? '').toString(),
+          'garment_type_id': row['garment_type_id'],
+          'type_name': (row['type_name'] ?? '').toString(),
+          'measurements_json': row['measurements'] != null
+              ? (row['measurements'] is String
+                  ? row['measurements']
+                  : jsonEncode(row['measurements']))
+              : null,
           'due_date': (row['due_date'] ?? '').toString(),
           'status': (row['status'] ?? 'pending').toString(),
           'urgent': row['urgent'] == true || row['urgent'] == 1 ? 1 : 0,
@@ -704,25 +698,12 @@ class SyncService {
           'lining_paise': (row['lining_paise'] as num?)?.toInt() ?? 0,
           'alteration_count':
               (row['alteration_count'] as num?)?.toInt() ?? 0,
-          'has_sample':
-              row['has_sample'] == true || row['has_sample'] == 1 ? 1 : 0,
           'sample_returned_at': parseTs(row['sample_returned_at']),
           'delivered_at': parseTs(row['delivered_at']),
+          'cloth_photo_path': row['cloth_photo_path'],
+          'sample_photo_path': row['sample_photo_path'],
+          'design_photo_path': row['design_photo_path'],
           'notes': row['notes'],
-          'version': (row['version'] as num?)?.toInt() ?? 1,
-          'seq': (row['seq'] as num?)?.toInt() ?? 0,
-          'sync_status': 0,
-          'created_at': parseTs(row['created_at']) ?? nowMs,
-          'updated_at': parseTs(row['updated_at']) ?? nowMs,
-          'deleted_at': parseTs(row['deleted_at']),
-        };
-      case 'garment_photos':
-        return {
-          'id': row['id'],
-          'shop_id': row['shop_id'],
-          'garment_id': row['garment_id'],
-          'kind': (row['kind'] ?? 'sample').toString(),
-          'storage_path': (row['storage_path'] ?? '').toString(),
           'version': (row['version'] as num?)?.toInt() ?? 1,
           'seq': (row['seq'] as num?)?.toInt() ?? 0,
           'sync_status': 0,
@@ -737,9 +718,8 @@ class SyncService {
           'order_id': row['order_id'],
           'kind': (row['kind'] ?? 'payment').toString(),
           'amount_paise': (row['amount_paise'] as num?)?.toInt() ?? 0,
-          'method': row['method']?.toString(),
+          'method': (row['method'] ?? 'cash').toString(),
           'paid_at': (row['paid_at'] ?? '').toString(),
-          'reverses_id': row['reverses_id']?.toString(),
           'version': (row['version'] as num?)?.toInt() ?? 1,
           'seq': (row['seq'] as num?)?.toInt() ?? 0,
           'sync_status': 0,

@@ -80,7 +80,6 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
       final localDb = LocalDatabaseService();
       final localOrder = await localDb.getRecordById('orders', orderId);
       if (localOrder != null) {
-        final liningItems = await localDb.getLiningItemsByOrder(orderId);
         final map = Map<String, dynamic>.from(localOrder);
         map['customerName'] = map['customer_name'];
         map['garmentType'] = map['item_types'] ?? 'Custom Order';
@@ -92,13 +91,7 @@ class _InvoiceDetailsScreenState extends State<InvoiceDetailsScreen> {
               .clamp(0.0, double.infinity),
         };
 
-        if (liningItems.isNotEmpty) {
-          final firstLining = liningItems.first;
-          map['needsAster'] = true;
-          map['asterQuantity'] = (firstLining['quantity'] as num?)?.toDouble() ?? 1.0;
-          map['asterSellingPrice'] = (firstLining['unit_price'] as num?)?.toDouble() ?? 0.0;
-          map['asterItemName'] = firstLining['material_type'] ?? 'Lining Stock';
-        } else if (map['astar_required'] == 1 || (map['astar_cost'] as num? ?? 0) > 0) {
+        if (map['astar_required'] == 1 || (map['astar_cost'] as num? ?? 0) > 0) {
           map['needsAster'] = true;
           map['asterQuantity'] = 1.0;
           map['asterSellingPrice'] = (map['astar_cost'] as num?)?.toDouble() ?? 0.0;

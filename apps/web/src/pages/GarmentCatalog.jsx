@@ -4,7 +4,7 @@ import Card from '../components/common/Card';
 import Modal from '../components/common/Modal';
 import { api } from '../services/api';
 import { uploadToPrivateBucket } from '../services/storage';
-import { paiseToRupees, rupeesToPaise, unwrapData } from '../services/v1Adapters';
+import { paiseToRupees, rupeesToPaise, unwrapData } from '../utils/v3Formatters';
 import { formatCurrency } from '../utils/formatters';
 import { useLanguage } from '../context/LanguageContext';
 import { useLocalizedValidators } from '../hooks/useLocalizedValidators';
@@ -38,7 +38,7 @@ export const GarmentCatalog = () => {
   const fetchItems = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/garment-catalog');
+      const res = await api.get('/garment-types');
       setItems(unwrapData(res)?.items || []);
     } catch (err) {
       console.error('Failed to load garment catalog:', err);
@@ -127,9 +127,9 @@ export const GarmentCatalog = () => {
         sampleImagePath: samplePath || null,
       };
       if (editing) {
-        await api.patch(`/garment-catalog/${editing.id}`, { ...payload, version: editing.version });
+        await api.patch(`/garment-types/${editing.id}`, payload);
       } else {
-        await api.post('/garment-catalog', payload);
+        await api.post('/garment-types', payload);
       }
       setModalOpen(false);
       await fetchItems();
@@ -142,7 +142,7 @@ export const GarmentCatalog = () => {
 
   const handleDelete = async (item) => {
     try {
-      await api.delete(`/garment-catalog/${item.id}`, { version: item.version });
+      await api.delete(`/garment-types/${item.id}`);
       await fetchItems();
     } catch (err) {
       alert(err.message || 'Failed to delete garment.');

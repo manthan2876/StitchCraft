@@ -14,16 +14,13 @@ test('PublicInvoice.jsx renders UPI QR locally and never calls api.qrserver.com'
   assert.ok(src.includes('QRCode.toDataURL'), 'must render QR code to local data URL');
 });
 
-test('useOrderDetails.js prompts for cancelResolution when payments exist', () => {
+test('useOrderDetails.js prompts for v3 cancelResolution (refund or forfeit only)', () => {
   const src = fs.readFileSync(path.join(webRoot, 'src/features/orders/hooks/useOrderDetails.js'), 'utf8');
-  assert.ok(src.includes('cancelResolution'), 'must send cancelResolution on paid order cancellation');
-  assert.ok(src.includes('refund') && src.includes('forfeit') && src.includes('credit'));
+  assert.ok(src.includes('cancelResolution'), 'must send cancelResolution on order cancellation');
+  assert.ok(src.includes('refund') && src.includes('forfeit'), 'must support refund and forfeit');
+  assert.equal(src.includes("'credit'"), false, 'must not include removed credit resolution');
 });
 
-test('useProfile.js wires JSON import dry-run and commit to /account/import', () => {
-  const src = fs.readFileSync(path.join(webRoot, 'src/features/profile/hooks/useProfile.js'), 'utf8');
-  assert.equal(src.includes('/auth/account/import-data'), false, 'must not call deprecated import path');
-  assert.ok(src.includes("'/account/import'"), 'must call /account/import');
-  assert.ok(src.includes('dryRun: true'), 'must perform dry-run preview before import');
-  assert.ok(src.includes('dryRun: false'), 'must commit import with dryRun: false');
+test('v1Adapters.js legacy adapter shim is removed', () => {
+  assert.equal(fs.existsSync(path.join(webRoot, 'src/services/v1Adapters.js')), false);
 });

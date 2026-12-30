@@ -1,37 +1,29 @@
 /* lib/core/config/database_tables.dart */
 
-/// Minimal, paise-only offline SQLite schema matching
-/// docs/StitchCraft mobile app build document.md (Section 7).
+/// Clean StitchCraft v3 offline SQLite schema matching
+/// supabase/migrations/20261231010000_stitchcraft_v3_schema.sql (9 tables)
+/// plus local mutation_outbox and shop_settings.
 const List<String> createTableStatements = [
-  // Shop Table
+  // 1. Shops Table (1 shop per owner)
   '''
-  CREATE TABLE shop (
+  CREATE TABLE shops (
     id TEXT PRIMARY KEY,
+    owner_id TEXT,
+    owner_name TEXT,
+    language TEXT NOT NULL DEFAULT 'gu',
     name TEXT NOT NULL,
     phone TEXT,
     address TEXT,
     upi_id TEXT,
+    logo_path TEXT,
     daily_capacity INTEGER NOT NULL DEFAULT 3,
+    last_order_no INTEGER NOT NULL DEFAULT 0,
     change_seq INTEGER NOT NULL DEFAULT 0,
-    version INTEGER NOT NULL DEFAULT 1,
-    sync_status INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    purge_after_at TEXT,
+    created_at TEXT
   )
   ''',
-  // Users Table (cached signed-in owner profile)
-  '''
-  CREATE TABLE users (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    phone TEXT NOT NULL,
-    role TEXT NOT NULL,
-    shop_id TEXT,
-    sync_status INTEGER NOT NULL DEFAULT 1,
-    updated_at INTEGER NOT NULL
-  )
-  ''',
-  // Households (Families) Table
+  // 2. Households (Families) Table
   '''
   CREATE TABLE households (
     id TEXT PRIMARY KEY,
@@ -48,7 +40,7 @@ const List<String> createTableStatements = [
     deleted_at INTEGER
   )
   ''',
-  // Customers (Family Members) Table
+  // 3. Customers Table
   '''
   CREATE TABLE customers (
     id TEXT PRIMARY KEY,
@@ -56,8 +48,6 @@ const List<String> createTableStatements = [
     household_id TEXT,
     name TEXT NOT NULL,
     phone TEXT,
-    email TEXT,
-    address TEXT,
     notes TEXT,
     version INTEGER NOT NULL DEFAULT 1,
     seq INTEGER NOT NULL DEFAULT 0,
@@ -68,28 +58,9 @@ const List<String> createTableStatements = [
     FOREIGN KEY (household_id) REFERENCES households (id) ON DELETE SET NULL
   )
   ''',
-  // Measurements Table (values in inches)
+  // 4. Garment Types (Rate card & measurement templates)
   '''
-  CREATE TABLE measurements (
-    id TEXT PRIMARY KEY,
-    shop_id TEXT NOT NULL,
-    customer_id TEXT NOT NULL,
-    garment_type TEXT NOT NULL,
-    measurements_json TEXT NOT NULL,
-    taken_on TEXT,
-    notes TEXT,
-    version INTEGER NOT NULL DEFAULT 1,
-    seq INTEGER NOT NULL DEFAULT 0,
-    sync_status INTEGER NOT NULL DEFAULT 1,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    deleted_at INTEGER,
-    FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE
-  )
-  ''',
-  // Garment Catalogue Table (rate card)
-  '''
-  CREATE TABLE garment_catalog (
+  CREATE TABLE garment_types (
     id TEXT PRIMARY KEY,
     shop_id TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -104,21 +75,37 @@ const List<String> createTableStatements = [
     deleted_at INTEGER
   )
   ''',
-  // Orders Table (whole paise)
+  // 5. Measurements Table (JSONB key-merged data)
+  '''
+  CREATE TABLE measurements (
+    id TEXT PRIMARY KEY,
+    shop_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    garment_type_id TEXT,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    version INTEGER NOT NULL DEFAULT 1,
+    seq INTEGER NOT NULL DEFAULT 0,
+    sync_status INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE,
+    FOREIGN KEY (garment_type_id) REFERENCES garment_types (id) ON DELETE SET NULL
+  )
+  ''',
+  // 6. Orders Table (totals derived dynamically from garments & payments)
   '''
   CREATE TABLE orders (
     id TEXT PRIMARY KEY,
     shop_id TEXT NOT NULL,
     customer_id TEXT NOT NULL,
-    order_number TEXT,
-    tag_no INTEGER,
+    order_no INTEGER NOT NULL DEFAULT 0,
     ordered_on TEXT NOT NULL,
-    total_paise INTEGER NOT NULL DEFAULT 0,
     notes TEXT,
-    measurements_snapshot_json TEXT,
     cancelled_at INTEGER,
     cancel_resolution TEXT,
-    cancel_note TEXT,
+    share_token_hash TEXT,
+    share_expires_at INTEGER,
     version INTEGER NOT NULL DEFAULT 1,
     seq INTEGER NOT NULL DEFAULT 0,
     sync_status INTEGER NOT NULL DEFAULT 1,
@@ -128,23 +115,26 @@ const List<String> createTableStatements = [
     FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE CASCADE
   )
   ''',
-  // Garments Table (each physical piece has its own record; whole paise)
+  // 7. Garments Table (3 photo path slots; no separate garment_photos table)
   '''
   CREATE TABLE garments (
     id TEXT PRIMARY KEY,
     shop_id TEXT NOT NULL,
     order_id TEXT NOT NULL,
-    tag_no INTEGER NOT NULL,
-    garment_type TEXT NOT NULL,
+    garment_type_id TEXT,
+    type_name TEXT NOT NULL,
+    measurements_json TEXT,
     due_date TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     urgent INTEGER NOT NULL DEFAULT 0,
     price_paise INTEGER NOT NULL DEFAULT 0,
     lining_paise INTEGER NOT NULL DEFAULT 0,
     alteration_count INTEGER NOT NULL DEFAULT 0,
-    has_sample INTEGER NOT NULL DEFAULT 0,
     sample_returned_at INTEGER,
     delivered_at INTEGER,
+    cloth_photo_path TEXT,
+    sample_photo_path TEXT,
+    design_photo_path TEXT,
     notes TEXT,
     version INTEGER NOT NULL DEFAULT 1,
     seq INTEGER NOT NULL DEFAULT 0,
@@ -152,10 +142,11 @@ const List<String> createTableStatements = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
-    FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE
+    FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+    FOREIGN KEY (garment_type_id) REFERENCES garment_types (id) ON DELETE SET NULL
   )
   ''',
-  // Payments Table (immutable ledger; whole paise)
+  // 8. Payments Table (append-only: payment | refund)
   '''
   CREATE TABLE payments (
     id TEXT PRIMARY KEY,
@@ -163,9 +154,8 @@ const List<String> createTableStatements = [
     order_id TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'payment',
     amount_paise INTEGER NOT NULL,
-    method TEXT,
+    method TEXT NOT NULL DEFAULT 'cash',
     paid_at TEXT NOT NULL,
-    reverses_id TEXT,
     version INTEGER NOT NULL DEFAULT 1,
     seq INTEGER NOT NULL DEFAULT 0,
     sync_status INTEGER NOT NULL DEFAULT 1,
@@ -174,25 +164,17 @@ const List<String> createTableStatements = [
     FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE
   )
   ''',
-  // Garment Photos Table
+  // 9. Local mirror of synced mutation ids
   '''
-  CREATE TABLE garment_photos (
-    id TEXT PRIMARY KEY,
+  CREATE TABLE sync_mutations (
     shop_id TEXT NOT NULL,
-    garment_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    storage_path TEXT NOT NULL,
-    local_path TEXT,
-    version INTEGER NOT NULL DEFAULT 1,
-    seq INTEGER NOT NULL DEFAULT 0,
-    sync_status INTEGER NOT NULL DEFAULT 1,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    deleted_at INTEGER,
-    FOREIGN KEY (garment_id) REFERENCES garments (id) ON DELETE CASCADE
+    mutation_id TEXT NOT NULL,
+    response_json TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (shop_id, mutation_id)
   )
   ''',
-  // Shop Settings (local key/value, including draft order & last sync seq)
+  // Local key/value settings (last_sync_seq, draft state, etc.)
   '''
   CREATE TABLE shop_settings (
     key TEXT PRIMARY KEY,
@@ -200,7 +182,7 @@ const List<String> createTableStatements = [
     updated_at INTEGER NOT NULL
   )
   ''',
-  // Mutation Outbox Table (idempotent offline sync queue)
+  // Local idempotent offline mutation outbox
   '''
   CREATE TABLE mutation_outbox (
     id TEXT PRIMARY KEY,
@@ -209,7 +191,7 @@ const List<String> createTableStatements = [
     entity_id TEXT NOT NULL,
     operation TEXT NOT NULL,
     payload TEXT NOT NULL,
-    base_version INTEGER NOT NULL DEFAULT 1,
+    base_version INTEGER,
     client_mutation_id TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'pending',
     retry_count INTEGER NOT NULL DEFAULT 0,
@@ -219,7 +201,7 @@ const List<String> createTableStatements = [
     updated_at TEXT NOT NULL
   )
   ''',
-  // Performance indexes for offline-first queries
+  // Indexes
   'CREATE INDEX IF NOT EXISTS idx_households_shop ON households (shop_id) WHERE deleted_at IS NULL',
   'CREATE INDEX IF NOT EXISTS idx_customers_household ON customers (household_id) WHERE deleted_at IS NULL',
   'CREATE INDEX IF NOT EXISTS idx_customers_shop ON customers (shop_id) WHERE deleted_at IS NULL',
@@ -230,91 +212,30 @@ const List<String> createTableStatements = [
   'CREATE INDEX IF NOT EXISTS idx_garments_due_status ON garments (due_date, status) WHERE deleted_at IS NULL',
   'CREATE INDEX IF NOT EXISTS idx_payments_order ON payments (order_id)',
   'CREATE INDEX IF NOT EXISTS idx_payments_paid_at ON payments (paid_at)',
-  'CREATE INDEX IF NOT EXISTS idx_photos_garment ON garment_photos (garment_id) WHERE deleted_at IS NULL',
   'CREATE INDEX IF NOT EXISTS idx_outbox_status ON mutation_outbox (status, created_at)',
 ];
 
-/// Versioned upgrade statements for existing SQLCipher databases.
-const Map<int, List<String>> upgradeTableStatements = {
-  11: [
-    '''
-    CREATE TABLE IF NOT EXISTS households (
-      id TEXT PRIMARY KEY,
-      shop_id TEXT NOT NULL,
-      family_name TEXT NOT NULL,
-      phone TEXT,
-      address TEXT,
-      area TEXT,
-      version INTEGER NOT NULL DEFAULT 1,
-      seq INTEGER NOT NULL DEFAULT 0,
-      sync_status INTEGER NOT NULL DEFAULT 1,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL,
-      deleted_at INTEGER
-    )
-    ''',
-    '''
-    CREATE TABLE IF NOT EXISTS garment_catalog (
-      id TEXT PRIMARY KEY,
-      shop_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      default_price_paise INTEGER NOT NULL DEFAULT 0,
-      measurement_fields_json TEXT NOT NULL DEFAULT '[]',
-      sample_image_path TEXT,
-      version INTEGER NOT NULL DEFAULT 1,
-      seq INTEGER NOT NULL DEFAULT 0,
-      sync_status INTEGER NOT NULL DEFAULT 1,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL,
-      deleted_at INTEGER
-    )
-    ''',
-    '''
-    CREATE TABLE IF NOT EXISTS payments (
-      id TEXT PRIMARY KEY,
-      shop_id TEXT NOT NULL,
-      order_id TEXT NOT NULL,
-      kind TEXT NOT NULL DEFAULT 'payment',
-      amount_paise INTEGER NOT NULL,
-      method TEXT,
-      paid_at TEXT NOT NULL,
-      reverses_id TEXT,
-      version INTEGER NOT NULL DEFAULT 1,
-      seq INTEGER NOT NULL DEFAULT 0,
-      sync_status INTEGER NOT NULL DEFAULT 1,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
-    )
-    ''',
-    'ALTER TABLE customers ADD COLUMN household_id TEXT',
-    'ALTER TABLE customers ADD COLUMN address TEXT',
-    'ALTER TABLE customers ADD COLUMN notes TEXT',
-    'ALTER TABLE customers ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE customers ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE customers ADD COLUMN deleted_at INTEGER',
-    'ALTER TABLE orders ADD COLUMN order_number TEXT',
-    'ALTER TABLE orders ADD COLUMN ordered_on TEXT',
-    'ALTER TABLE orders ADD COLUMN total_paise INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE orders ADD COLUMN notes TEXT',
-    'ALTER TABLE orders ADD COLUMN measurements_snapshot_json TEXT',
-    'ALTER TABLE orders ADD COLUMN cancelled_at INTEGER',
-    'ALTER TABLE orders ADD COLUMN cancel_resolution TEXT',
-    'ALTER TABLE orders ADD COLUMN cancel_note TEXT',
-    'ALTER TABLE orders ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE orders ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE orders ADD COLUMN deleted_at INTEGER',
-    'ALTER TABLE garments ADD COLUMN notes TEXT',
-    'ALTER TABLE garments ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE garments ADD COLUMN deleted_at INTEGER',
-    'ALTER TABLE garment_photos ADD COLUMN local_path TEXT',
-    'ALTER TABLE garment_photos ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE garment_photos ADD COLUMN deleted_at INTEGER',
-    'ALTER TABLE mutation_outbox ADD COLUMN conflict_server_json TEXT',
-    'DROP TABLE IF EXISTS repair_jobs',
-    'DROP TABLE IF EXISTS inventory_movements',
-    'DROP TABLE IF EXISTS inventory',
-    'DROP TABLE IF EXISTS expenses',
-    'DROP TABLE IF EXISTS lining_items',
-    'DROP TABLE IF EXISTS gallery_items',
-  ],
-};
+/// Clean reset statements when upgrading from any pre-v3 local SQLite schema.
+const List<String> dropLegacyV2Tables = [
+  'DROP TABLE IF EXISTS repair_jobs',
+  'DROP TABLE IF EXISTS inventory_movements',
+  'DROP TABLE IF EXISTS inventory',
+  'DROP TABLE IF EXISTS expenses',
+  'DROP TABLE IF EXISTS lining_items',
+  'DROP TABLE IF EXISTS gallery_items',
+  'DROP TABLE IF EXISTS garment_photos',
+  'DROP TABLE IF EXISTS garment_catalog',
+  'DROP TABLE IF EXISTS users',
+  'DROP TABLE IF EXISTS shop',
+  'DROP TABLE IF EXISTS payments',
+  'DROP TABLE IF EXISTS garments',
+  'DROP TABLE IF EXISTS orders',
+  'DROP TABLE IF EXISTS measurements',
+  'DROP TABLE IF EXISTS customers',
+  'DROP TABLE IF EXISTS households',
+  'DROP TABLE IF EXISTS garment_types',
+  'DROP TABLE IF EXISTS shops',
+  'DROP TABLE IF EXISTS sync_mutations',
+  'DROP TABLE IF EXISTS mutation_outbox',
+  'DROP TABLE IF EXISTS shop_settings',
+];
