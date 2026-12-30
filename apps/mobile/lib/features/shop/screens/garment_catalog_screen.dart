@@ -9,7 +9,7 @@ import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 
 /// Offline-first Garment Catalogue (rate card) screen.
-/// Reads/writes local encrypted SQLite (`garment_catalog`) and queues outbox
+/// Reads/writes local encrypted SQLite (`garment_types`) and queues outbox
 /// mutations with auto-sync.
 class GarmentCatalogScreen extends StatefulWidget {
   const GarmentCatalogScreen({super.key});
@@ -42,7 +42,7 @@ class _GarmentCatalogScreenState extends State<GarmentCatalogScreen> {
       if (db != null) {
         items.addAll(
           await db.query(
-            'garment_catalog',
+            'garment_types',
             where: shopId.isNotEmpty
                 ? 'shop_id = ? AND deleted_at IS NULL'
                 : 'deleted_at IS NULL',
@@ -174,7 +174,7 @@ class _GarmentCatalogScreenState extends State<GarmentCatalogScreen> {
                       await db.transaction((txn) async {
                         if (isEdit) {
                           await txn.update(
-                            'garment_catalog',
+                            'garment_types',
                             {
                               'name': name,
                               'default_price_paise': pricePaise,
@@ -186,7 +186,7 @@ class _GarmentCatalogScreenState extends State<GarmentCatalogScreen> {
                             whereArgs: [id],
                           );
                         } else {
-                          await txn.insert('garment_catalog', {
+                          await txn.insert('garment_types', {
                             'id': id,
                             'shop_id': _shopId,
                             'name': name,
@@ -204,7 +204,7 @@ class _GarmentCatalogScreenState extends State<GarmentCatalogScreen> {
                         await txn.insert('mutation_outbox', {
                           'id': mutId,
                           'shop_id': _shopId,
-                          'entity_type': 'garment_catalog',
+                          'entity_type': 'garment_types',
                           'entity_id': id,
                           'operation': isEdit ? 'update' : 'create',
                           'payload': jsonEncode({
@@ -272,7 +272,7 @@ class _GarmentCatalogScreenState extends State<GarmentCatalogScreen> {
 
     await db.transaction((txn) async {
       await txn.update(
-        'garment_catalog',
+        'garment_types',
         {'deleted_at': nowMs, 'sync_status': 1, 'updated_at': nowMs},
         where: 'id = ?',
         whereArgs: [id],
@@ -281,7 +281,7 @@ class _GarmentCatalogScreenState extends State<GarmentCatalogScreen> {
       await txn.insert('mutation_outbox', {
         'id': mutId,
         'shop_id': _shopId,
-        'entity_type': 'garment_catalog',
+        'entity_type': 'garment_types',
         'entity_id': id,
         'operation': 'delete',
         'payload': jsonEncode({'id': id}),

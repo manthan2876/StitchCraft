@@ -1,731 +1,238 @@
-{
-  "openapi": "3.0.3",
-  "info": {
-    "title": "StitchCraft Tailor API",
-    "version": "1.0.0",
-    "description": "Garment-first API for a solo household tailor. All business data flows through Express; Supabase is used only for auth and signed storage URLs."
-  },
-  "servers": [
-    { "url": "/v1", "description": "Versioned API" }
-  ],
-  "security": [{ "bearerAuth": [] }],
-  "tags": [
-    { "name": "auth" },
-    { "name": "garments" },
-    { "name": "orders" },
-    { "name": "customers" },
-    { "name": "measurements" },
-    { "name": "calendar" },
-    { "name": "payments" },
-    { "name": "account" },
-    { "name": "sync" },
-    { "name": "media" },
-    { "name": "health" }
-  ],
-  "paths": {
-    "/health": {
-      "get": { "tags": ["health"], "summary": "Liveness", "responses": { "200": { "description": "ok" } } }
-    },
-    "/me/bootstrap": {
-      "post": {
-        "tags": ["auth"],
-        "summary": "Create profile and shop once",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["shopName"],
-                "properties": {
-                  "shopName": { "type": "string" },
-                  "language": { "type": "string", "enum": ["gu", "en", "hi"] },
-                  "displayName": { "type": "string" },
-                  "phone": { "type": "string" },
-                  "address": { "type": "string" },
-                  "upiId": { "type": "string" },
-                  "dailyCapacity": { "type": "integer", "minimum": 1 }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Profile and shop" } }
-      }
-    },
-    "/me": {
-      "get": {
-        "tags": ["auth"],
-        "summary": "Get profile and shop",
-        "responses": { "200": { "description": "Profile and shop" } }
-      },
-      "patch": {
-        "tags": ["auth"],
-        "summary": "Update profile and shop",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "language": { "type": "string", "enum": ["gu", "en", "hi"] },
-                  "displayName": { "type": "string" },
-                  "phone": { "type": "string" },
-                  "address": { "type": "string" },
-                  "upiId": { "type": "string" },
-                  "dailyCapacity": { "type": "integer", "minimum": 1 }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Updated shop" } }
-      }
-    },
-    "/garments": {
-      "get": {
-        "tags": ["garments"],
-        "summary": "List garments",
-        "parameters": [
-          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["pending", "stitching", "ready", "delivered", "cancelled"] } },
-          { "name": "tag", "in": "query", "schema": { "type": "integer" } },
-          { "name": "q", "in": "query", "schema": { "type": "string" } },
-          { "name": "cursor", "in": "query", "schema": { "type": "integer" } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } }
-        ],
-        "responses": { "200": { "description": "Garment list" } }
-      },
-      "post": {
-        "tags": ["garments"],
-        "summary": "Create a garment",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["orderId", "tagNo", "garmentType", "dueDate"],
-                "properties": {
-                  "orderId": { "type": "string" },
-                  "tagNo": { "type": "integer", "minimum": 1 },
-                  "garmentType": { "type": "string" },
-                  "dueDate": { "type": "string", "format": "date" },
-                  "status": { "type": "string", "enum": ["pending", "stitching", "ready", "delivered", "cancelled"] },
-                  "urgent": { "type": "boolean" },
-                  "pricePaise": { "type": "integer", "minimum": 0 },
-                  "liningPaise": { "type": "integer", "minimum": 0 },
-                  "hasSample": { "type": "boolean" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "201": { "description": "Created garment" } }
-      }
-    },
-    "/garments/{id}": {
-      "patch": {
-        "tags": ["garments"],
-        "summary": "Update a garment (optimistic concurrency)",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["version"],
-                "properties": {
-                  "status": { "type": "string", "enum": ["pending", "stitching", "ready", "delivered", "cancelled"] },
-                  "dueDate": { "type": "string", "format": "date" },
-                  "urgent": { "type": "boolean" },
-                  "hasSample": { "type": "boolean" },
-                  "pricePaise": { "type": "integer", "minimum": 0 },
-                  "liningPaise": { "type": "integer", "minimum": 0 },
-                  "version": { "type": "integer" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Updated garment" }, "409": { "description": "Version conflict" } }
-      }
-    },
-    "/orders": {
-      "get": {
-        "tags": ["orders"],
-        "summary": "List orders",
-        "parameters": [
-          { "name": "customerId", "in": "query", "schema": { "type": "string" } },
-          { "name": "cursor", "in": "query", "schema": { "type": "integer" } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } }
-        ],
-        "responses": { "200": { "description": "Order list" } }
-      },
-      "post": {
-        "tags": ["orders"],
-        "summary": "Create an order with garments and advance",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["customerId", "totalPaise"],
-                "properties": {
-                  "customerId": { "type": "string" },
-                  "totalPaise": { "type": "integer", "minimum": 0 },
-                  "advancePaise": { "type": "integer", "minimum": 0 },
-                  "method": { "type": "string" },
-                  "garments": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "required": ["tagNo"],
-                      "properties": {
-                        "type": { "type": "string" },
-                        "tagNo": { "type": "integer", "minimum": 1 },
-                        "dueDate": { "type": "string", "format": "date" },
-                        "status": { "type": "string" },
-                        "urgent": { "type": "boolean" },
-                        "pricePaise": { "type": "integer", "minimum": 0 },
-                        "liningPaise": { "type": "integer", "minimum": 0 },
-                        "hasSample": { "type": "boolean" }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "201": { "description": "Created order" } }
-      }
-    },
-    "/orders/{id}": {
-      "get": {
-        "tags": ["orders"],
-        "summary": "Get order with garments, payments and balance",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Order detail" } }
-      },
-      "patch": {
-        "tags": ["orders"],
-        "summary": "Update an order (optimistic concurrency)",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["version"],
-                "properties": {
-                  "customerId": { "type": "string" },
-                  "totalPaise": { "type": "integer", "minimum": 0 },
-                  "notes": { "type": "string" },
-                  "version": { "type": "integer" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Updated order" }, "409": { "description": "Version conflict" } }
-      },
-      "delete": {
-        "tags": ["orders"],
-        "summary": "Soft delete an order and its garments",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Order soft deleted" }, "404": { "description": "Order not found or version mismatch" } }
-      }
-    },
-    "/orders/{id}/cancel": {
-      "post": {
-        "tags": ["orders"],
-        "summary": "Soft cancel an order and cancel open garments",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Order cancelled" }, "404": { "description": "Order not found or version mismatch" } }
-      }
-    },
-    "/orders/{id}/payments": {
-      "get": {
-        "tags": ["payments"],
-        "summary": "List payments for an order",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Payments" } }
-      },
-      "post": {
-        "tags": ["payments"],
-        "summary": "Record an advance, payment or refund",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["kind", "amountPaise"],
-                "properties": {
-                  "kind": { "type": "string", "enum": ["advance", "payment", "refund"] },
-                  "amountPaise": { "type": "integer", "minimum": 1 },
-                  "method": { "type": "string" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "201": { "description": "Recorded payment" } }
-      }
-    },
-    "/balances": {
-      "get": {
-        "tags": ["orders"],
-        "summary": "Paginated order balances (who owes what)",
-        "parameters": [
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } },
-          { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } },
-          { "name": "onlyPending", "in": "query", "schema": { "type": "boolean", "default": false } }
-        ],
-        "responses": {
-          "200": {
-            "description": "Paginated balances",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "balances": { "type": "array", "items": { "type": "object" } },
-                        "total": { "type": "integer" },
-                        "limit": { "type": "integer" },
-                        "offset": { "type": "integer" },
-                        "hasMore": { "type": "boolean" }
-                      }
-                    },
-                    "requestId": { "type": "string" }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/uploads": {
-      "post": {
-        "tags": ["media"],
-        "summary": "Request a signed upload URL",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["bucketName", "mimeType", "size"],
-                "properties": {
-                  "bucketName": { "type": "string" },
-                  "fileName": { "type": "string" },
-                  "mimeType": { "type": "string" },
-                  "size": { "type": "integer", "minimum": 1 }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Signed upload URL" } }
-      }
-    },
-    "/photos/{id}/url": {
-      "get": {
-        "tags": ["media"],
-        "summary": "Short-lived signed photo URL",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Signed URL" } }
-      },
-      "delete": {
-        "tags": ["media"],
-        "summary": "Remove a photo",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Removed" } }
-      }
-    },
-    "/today": {
-      "get": {
-        "tags": ["calendar"],
-        "summary": "Late, today and tomorrow's open garments",
-        "parameters": [{ "name": "date", "in": "query", "schema": { "type": "string", "format": "date" } }],
-        "responses": { "200": { "description": "Late, today and tomorrow lists" } }
-      }
-    },
-    "/calendar/load": {
-      "get": {
-        "tags": ["calendar"],
-        "summary": "Garments due per day for a date range",
-        "parameters": [
-          { "name": "from", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } },
-          { "name": "to", "in": "query", "required": true, "schema": { "type": "string", "format": "date" } }
-        ],
-        "responses": { "200": { "description": "Garments due in range" } }
-      }
-    },
-    "/customers": {
-      "get": {
-        "tags": ["customers"],
-        "summary": "Search customers",
-        "parameters": [
-          { "name": "q", "in": "query", "schema": { "type": "string" } },
-          { "name": "cursor", "in": "query", "schema": { "type": "integer" } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } }
-        ],
-        "responses": { "200": { "description": "Customer list" } }
-      },
-      "post": {
-        "tags": ["customers"],
-        "summary": "Create a customer",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["name", "phone"],
-                "properties": {
-                  "name": { "type": "string", "minLength": 2 },
-                  "phone": { "type": "string" },
-                  "email": { "type": "string" },
-                  "notes": { "type": "string" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "201": { "description": "Customer created" } }
-      }
-    },
-    "/customers/{id}": {
-      "get": {
-        "tags": ["customers"],
-        "summary": "Customer detail with recent orders",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Customer and orders" } }
-      },
-      "patch": {
-        "tags": ["customers"],
-        "summary": "Update a customer",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["version"],
-                "properties": {
-                  "version": { "type": "integer" },
-                  "name": { "type": "string" },
-                  "phone": { "type": "string" },
-                  "email": { "type": "string" },
-                  "notes": { "type": "string" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Updated customer" }, "409": { "description": "Version conflict" } }
-      },
-      "delete": {
-        "tags": ["customers"],
-        "summary": "Soft delete a customer",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Customer soft deleted" } }
-      }
-    },
-    "/customers/{id}/measurements": {
-      "get": {
-        "tags": ["measurements"],
-        "summary": "List written measurements for a customer",
-        "parameters": [
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
-          { "name": "garmentType", "in": "query", "schema": { "type": "string" } }
-        ],
-        "responses": { "200": { "description": "Measurements list" } }
-      },
-      "post": {
-        "tags": ["measurements"],
-        "summary": "Create a written measurement record for a customer",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["garmentType", "values"],
-                "properties": {
-                  "garmentType": { "type": "string" },
-                  "values": { "type": "object" },
-                  "takenOn": { "type": "string", "format": "date" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "201": { "description": "Measurement created" }, "404": { "description": "Customer not found" } }
-      }
-    },
-    "/measurements/{id}": {
-      "patch": {
-        "tags": ["measurements"],
-        "summary": "Update a written measurement (optimistic concurrency)",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["version"],
-                "properties": {
-                  "version": { "type": "integer" },
-                  "garmentType": { "type": "string" },
-                  "values": { "type": "object" },
-                  "takenOn": { "type": "string", "format": "date" }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Updated measurement" }, "409": { "description": "Version conflict" } }
-      },
-      "delete": {
-        "tags": ["measurements"],
-        "summary": "Soft delete a written measurement",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": { "type": "object", "properties": { "version": { "type": "integer" } } }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Measurement soft deleted" }, "404": { "description": "Measurement not found" } }
-      }
-    },
-    "/garments/{id}/alteration": {
-      "post": {
-        "tags": ["garments"],
-        "summary": "Send a garment back for alteration",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["dueDate"],
-                "properties": { "dueDate": { "type": "string", "format": "date" } }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Garment reset to pending with incremented alterations" } }
-      }
-    },
-    "/garments/{id}/photos": {
-      "post": {
-        "tags": ["media"],
-        "summary": "Attach an uploaded photo to a garment",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["path", "kind"],
-                "properties": {
-                  "path": { "type": "string" },
-                  "kind": { "type": "string", "enum": ["cloth", "sample", "design"] }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "201": { "description": "Photo attached" } }
-      }
-    },
-    "/orders/{id}/share-link": {
-      "post": {
-        "tags": ["orders"],
-        "summary": "Create an expiring public invoice link",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "201": { "description": "Share link created with token and URL" } }
-      },
-      "delete": {
-        "tags": ["orders"],
-        "summary": "Revoke the active invoice link",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Share link revoked" } }
-      }
-    },
-    "/public/invoices/{token}": {
-      "get": {
-        "tags": ["orders"],
-        "security": [],
-        "summary": "Read-only public invoice (rate-limited, no-store, no-referrer, noindex)",
-        "parameters": [
-          {
-            "name": "token",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string", "minLength": 24, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]{24,128}$" }
-          }
-        ],
-        "responses": {
-          "200": { "description": "Invoice" },
-          "400": { "description": "Invalid token format" },
-          "410": { "description": "Expired or revoked" },
-          "429": { "description": "Rate limited" }
-        }
-      }
-    },
-    "/account/export": {
-      "get": {
-        "tags": ["account"],
-        "summary": "Export all account data",
-        "responses": { "200": { "description": "Account export" } }
-      }
-    },
-    "/account": {
-      "delete": {
-        "tags": ["account"],
-        "summary": "Delete account and files",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": { "type": "object", "required": ["confirm"], "properties": { "confirm": { "const": "DELETE" } } }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Account deleted" }, "400": { "description": "Confirmation required" } }
-      }
-    },
-    "/sync/push": {
-      "post": {
-        "tags": ["sync"],
-        "summary": "Push offline mutations",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["mutations"],
-                "properties": {
-                  "mutations": {
-                    "type": "array",
-                    "maxItems": 50,
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "mutationId": { "type": "string" },
-                        "entity": { "type": "string", "enum": ["garments", "orders", "customers", "measurements", "payments"] },
-                        "entityId": { "type": "string" },
-                        "op": { "type": "string" },
-                        "baseVersion": { "type": "integer" },
-                        "fields": { "type": "object" }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": { "200": { "description": "Per-mutation results" } }
-      }
-    },
-    "/sync/changes": {
-      "get": {
-        "tags": ["sync"],
-        "summary": "Changes since a cursor with tombstones",
-        "parameters": [
-          { "name": "since", "in": "query", "schema": { "type": "integer" } },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000 } }
-        ],
-        "responses": { "200": { "description": "Changes, nextSeq and hasMore" } }
-      }
-    }
-  },
-  "components": {
-    "securitySchemes": {
-      "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
-    },
-    "schemas": {
-      "Error": {
-        "type": "object",
-        "required": ["error"],
-        "properties": {
-          "error": {
-            "type": "object",
-            "required": ["code", "message"],
-            "properties": {
-              "code": { "type": "string" },
-              "message": { "type": "string" },
-              "details": { "type": "array", "items": { "type": "object" } },
-              "requestId": { "type": "string" }
-            }
-          }
-        }
-      },
-      "Garment": {
-        "type": "object",
-        "required": ["id", "shop_id", "order_id", "tag_no", "garment_type", "due_date", "status"],
-        "properties": {
-          "id": { "type": "string" },
-          "shop_id": { "type": "string" },
-          "order_id": { "type": "string" },
-          "tag_no": { "type": "integer" },
-          "garment_type": { "type": "string" },
-          "due_date": { "type": "string", "format": "date" },
-          "status": { "type": "string", "enum": ["pending", "stitching", "ready", "delivered", "cancelled"] },
-          "urgent": { "type": "boolean" },
-          "price_paise": { "type": "integer" },
-          "lining_paise": { "type": "integer" },
-          "version": { "type": "integer" },
-          "seq": { "type": "integer" },
-          "deleted_at": { "type": "string", "format": "date-time" }
-        }
-      }
-    }
-  }
-}
+openapi: 3.1.0
+info:
+  title: StitchCraft v3 API
+  version: 3.0.0
+  description: >
+    StitchCraft v3 Express API mounted at /v1 backed strictly by the 9-table
+    stitchcraft_v3 PostgreSQL schema, order_balances view, and atomic
+    apply_sync_mutation() RPC.
+servers:
+  - url: /v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Shop:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        owner_name: { type: [string, "null"] }
+        language: { type: string, enum: [gu, en, hi] }
+        name: { type: string }
+        phone: { type: [string, "null"] }
+        address: { type: [string, "null"] }
+        upi_id: { type: [string, "null"] }
+        logo_path: { type: [string, "null"] }
+        daily_capacity: { type: integer, minimum: 1 }
+        last_order_no: { type: integer }
+        change_seq: { type: integer }
+        purge_after_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+    Household:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        shop_id: { type: string, format: uuid }
+        family_name: { type: string }
+        phone: { type: [string, "null"] }
+        address: { type: [string, "null"] }
+        area: { type: [string, "null"] }
+        version: { type: integer }
+        seq: { type: integer }
+        deleted_at: { type: [string, "null"], format: date-time }
+    Customer:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        shop_id: { type: string, format: uuid }
+        household_id: { type: [string, "null"], format: uuid }
+        name: { type: string }
+        phone: { type: [string, "null"] }
+        notes: { type: [string, "null"] }
+        version: { type: integer }
+        seq: { type: integer }
+        deleted_at: { type: [string, "null"], format: date-time }
+    GarmentType:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        shop_id: { type: string, format: uuid }
+        name: { type: string }
+        default_price_paise: { type: integer, minimum: 0 }
+        measurement_fields: { type: array, items: { type: string } }
+        sample_image_path: { type: [string, "null"] }
+        version: { type: integer }
+        seq: { type: integer }
+        deleted_at: { type: [string, "null"], format: date-time }
+    Measurement:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        shop_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        garment_type_id: { type: [string, "null"], format: uuid }
+        data: { type: object, additionalProperties: true }
+        version: { type: integer }
+        seq: { type: integer }
+        deleted_at: { type: [string, "null"], format: date-time }
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        shop_id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        order_no: { type: integer }
+        order_code: { type: string, example: ORD-0001 }
+        ordered_on: { type: string, format: date }
+        notes: { type: [string, "null"] }
+        cancelled_at: { type: [string, "null"], format: date-time }
+        cancel_resolution: { type: [string, "null"], enum: [refund, forfeit, null] }
+        share_expires_at: { type: [string, "null"], format: date-time }
+        total_paise: { type: integer }
+        paid_paise: { type: integer }
+        balance_paise: { type: integer }
+        version: { type: integer }
+        seq: { type: integer }
+        deleted_at: { type: [string, "null"], format: date-time }
+    Garment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        shop_id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        garment_type_id: { type: [string, "null"], format: uuid }
+        type_name: { type: string }
+        measurements: { type: [object, "null"], additionalProperties: true }
+        due_date: { type: string, format: date }
+        status: { type: string, enum: [pending, stitching, ready, delivered, cancelled] }
+        urgent: { type: boolean }
+        price_paise: { type: integer, minimum: 0 }
+        lining_paise: { type: integer, minimum: 0 }
+        alteration_count: { type: integer, minimum: 0 }
+        sample_returned_at: { type: [string, "null"], format: date-time }
+        delivered_at: { type: [string, "null"], format: date-time }
+        cloth_photo_path: { type: [string, "null"] }
+        sample_photo_path: { type: [string, "null"] }
+        design_photo_path: { type: [string, "null"] }
+        notes: { type: [string, "null"] }
+        version: { type: integer }
+        seq: { type: integer }
+        deleted_at: { type: [string, "null"], format: date-time }
+    Payment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        shop_id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        kind: { type: string, enum: [payment, refund] }
+        amount_paise: { type: integer, minimum: 1 }
+        method: { type: string, enum: [cash, upi, card, bank, other] }
+        paid_at: { type: string, format: date-time }
+        version: { type: integer }
+        seq: { type: integer }
+    SyncMutation:
+      type: object
+      required: [mutationId, entity, op, payload]
+      properties:
+        mutationId: { type: string, format: uuid }
+        entity: { type: string, enum: [shops, households, customers, garment_types, measurements, orders, garments, payments] }
+        op: { type: string, enum: [create, update, delete, cancel, alteration] }
+        entityId: { type: [string, "null"], format: uuid }
+        baseVersion: { type: [integer, "null"] }
+        payload: { type: object, additionalProperties: true }
+paths:
+  /health:
+    get: { security: [], summary: Liveness check, responses: { "200": { description: OK } } }
+  /ready:
+    get: { security: [], summary: Database readiness check, responses: { "200": { description: Ready }, "503": { description: Degraded } } }
+  /public/invoices/{token}:
+    get: { security: [], summary: Public shared invoice lookup, parameters: [{ name: token, in: path, required: true, schema: { type: string } }], responses: { "200": { description: Invoice }, "410": { description: Expired or revoked } } }
+  /auth/resend-verification:
+    post: { security: [], summary: Resend verification email, responses: { "200": { description: Sent } } }
+  /auth/update-password:
+    put: { summary: Update signed-in user password, responses: { "200": { description: Updated } } }
+  /me:
+    get: { summary: Fetch owner and single shop, responses: { "200": { description: Owner shop } } }
+    patch: { summary: Update single shop profile and settings, responses: { "200": { description: Updated shop } } }
+  /me/bootstrap:
+    post: { summary: Create or update the owner's single shop, responses: { "200": { description: Bootstrapped shop } } }
+  /me/cancel-deletion:
+    post: { summary: Clear shops.purge_after_at during 30-day grace period, responses: { "200": { description: Restored } } }
+  /dashboard/summary:
+    get: { summary: Aggregated v3 shop KPIs (no expenses), responses: { "200": { description: Summary } } }
+  /households:
+    get: { summary: List households, responses: { "200": { description: Households } } }
+    post: { summary: Create household (client UUID supported), responses: { "201": { description: Created } } }
+  /households/{id}:
+    get: { summary: Get household with members and orders, responses: { "200": { description: Household } } }
+    patch: { summary: LWW partial update household, responses: { "200": { description: Updated } } }
+    delete: { summary: Soft-delete household, responses: { "200": { description: Soft-deleted } } }
+  /customers:
+    get: { summary: List customers, responses: { "200": { description: Customers } } }
+    post: { summary: Create customer (client UUID supported), responses: { "201": { description: Created } } }
+  /customers/{id}:
+    get: { summary: Get customer with orders and measurements, responses: { "200": { description: Customer } } }
+    patch: { summary: LWW partial update customer, responses: { "200": { description: Updated } } }
+    delete: { summary: Soft-delete customer, responses: { "200": { description: Soft-deleted } } }
+  /garment-types:
+    get: { summary: List garment types, responses: { "200": { description: Garment types } } }
+    post: { summary: Create garment type (client UUID supported), responses: { "201": { description: Created } } }
+  /garment-types/{id}:
+    patch: { summary: LWW partial update garment type, responses: { "200": { description: Updated } } }
+    delete: { summary: Soft-delete garment type, responses: { "200": { description: Soft-deleted } } }
+  /measurements:
+    get: { summary: List measurements, responses: { "200": { description: Measurements } } }
+  /customers/{id}/measurements:
+    get: { summary: List customer measurements, responses: { "200": { description: Measurements } } }
+    post: { summary: Create measurement (client UUID supported), responses: { "201": { description: Created } } }
+  /measurements/{id}:
+    patch: { summary: JSONB key-merge update on measurements.data (supports removeKeys), responses: { "200": { description: Merged } } }
+    delete: { summary: Soft-delete measurement, responses: { "200": { description: Soft-deleted } } }
+  /orders:
+    get: { summary: List orders with order_balances totals, responses: { "200": { description: Orders } } }
+    post: { summary: Create order atomically via create_order RPC, responses: { "201": { description: Created } } }
+  /orders/{id}:
+    get: { summary: Get order with garments, payments, and balance, responses: { "200": { description: Order } } }
+    patch: { summary: Version-checked order notes update, responses: { "200": { description: Updated }, "409": { description: STALE_VERSION with serverRow } } }
+    delete: { summary: Soft-delete order via delete_order RPC (fails if paid_paise > 0), responses: { "200": { description: Deleted }, "409": { description: ORDER_HAS_MONEY } } }
+  /orders/{id}/cancel:
+    post: { summary: Cancel order via cancel_order RPC (refund or forfeit), responses: { "200": { description: Cancelled } } }
+  /orders/{id}/payments:
+    get: { summary: List payments for order, responses: { "200": { description: Payments } } }
+    post: { summary: Append idempotent payment or refund via add_payment RPC, responses: { "201": { description: Recorded } } }
+  /orders/{id}/share-link:
+    post: { summary: Create/replace orders.share_token_hash, responses: { "201": { description: Share link created } } }
+    delete: { summary: Revoke share link on order, responses: { "200": { description: Revoked } } }
+  /garments:
+    get: { summary: List garments, responses: { "200": { description: Garments } } }
+    post: { summary: Create garment on open order, responses: { "201": { description: Created } } }
+  /garments/{id}:
+    patch: { summary: Version & transition checked garment update (key-merges measurements), responses: { "200": { description: Updated }, "409": { description: STALE_VERSION / INVALID_STATUS_TRANSITION } } }
+  /garments/{id}/alteration:
+    post: { summary: Atomic alteration_delta increment via apply_sync_mutation, responses: { "200": { description: Updated } } }
+  /payments:
+    get: { summary: List shop payments (append-only payment/refund ledger), responses: { "200": { description: Payments } } }
+  /balances:
+    get: { summary: Paginated order_balances view, responses: { "200": { description: Balances } } }
+  /today:
+    get: { summary: Late, today, and tomorrow open garments (IST), responses: { "200": { description: Today buckets } } }
+  /calendar/load:
+    get: { summary: Garment load in date range, responses: { "200": { description: Garments } } }
+  /uploads:
+    post: { summary: Signed upload URL (shops, garment_types, or garments folder only), responses: { "200": { description: Upload URL } } }
+  /upload/view-url:
+    get: { summary: Short-lived signed view URL scoped to caller shop, responses: { "200": { description: View URL } } }
+  /account/export:
+    get: { summary: Export all v3 shop records as JSON, responses: { "200": { description: Export bundle } } }
+  /account:
+    delete: { summary: Schedule 30-day soft purge via shops.purge_after_at, responses: { "200": { description: Scheduled } } }
+  /sync/push:
+    post: { summary: Push parent-first mutations atomically via apply_sync_mutation RPC, responses: { "200": { description: Per-mutation results (applied/stale/rejected) } } }
+  /sync/changes:
+    get: { summary: Pull changes ordered by gap-free seq including soft-delete tombstones, responses: { "200": { description: Delta changes and nextSeq } } }

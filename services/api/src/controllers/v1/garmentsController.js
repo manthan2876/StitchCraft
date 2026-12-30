@@ -1,73 +1,45 @@
+import { randomUUID } from 'node:crypto';
 import { createPerUserClient } from '../../config/supabase.js';
 import {
   STATUS_VALUES,
+  isIsoDate,
   isNonNegativePaise,
-  isPositivePaise,
+  isUuid,
   isValidStatus,
-  requiredFields,
   apiError,
 } from '../../config/validation.js';
 import { sendJsonError } from '../../config/apiError.js';
-
-const getShop = async (client) => {
-  const { data, error } = await client.from('shops').select('*').limit(1);
-  if (error) throw apiError('SHOP_LOOKUP_FAILED', error.message, 500);
-  const shop = data?.[0];
-  if (!shop) throw apiError('SHOP_NOT_FOUND', 'No shop is associated with this account', 404);
-  return shop;
-};
-
-const garmentCreateMap = {
-  orderId: 'order_id',
-  tagNo: 'tag_no',
-  garmentType: 'garment_type',
-  dueDate: 'due_date',
-  status: 'status',
-  urgent: 'urgent',
-  pricePaise: 'price_paise',
-  liningPaise: 'lining_paise',
-  hasSample: 'has_sample',
-  notes: 'notes',
-};
-
-const garmentUpdateMap = {
-  status: 'status',
-  dueDate: 'due_date',
-  urgent: 'urgent',
-  hasSample: 'has_sample',
-  pricePaise: 'price_paise',
-  liningPaise: 'lining_paise',
-  sampleReturnedAt: 'sample_returned_at',
-  deliveredAt: 'delivered_at',
-  notes: 'notes',
-};
-
-const camelToSnakeMap = (object, map) => {
-  const result = {};
-  for (const [camel, snake] of Object.entries(map)) {
-    if (object[camel] !== undefined) result[snake] = object[camel];
-  }
-  return result;
-};
+import { getShop, sendStale } from './_common.js';
 
 export const listGarments = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
-  const { status, tag, q, cursor, limit = 50 } = req.query;
+  const { status, orderId, q, cursor, limit = 50 } = req.query;
   const pageSize = Math.min(Math.max(Number(limit) || 50, 1), 500);
+  const shop = await getShop(client);
 
-  let query = client.from('garments').select('*').is('deleted_at', null).order('seq', { ascending: false }).limit(pageSize);
+  let query = client
+    .from('garments')
+    .select('*')
+    .eq('shop_id', shop.id)
+    .is('deleted_at', null)
+    .order('seq', { ascending: false })
+    .limit(pageSize);
+
+  if (orderId) query = query.eq('order_id', orderId);
   if (status) {
     if (!isValidStatus(status)) {
       return sendJsonError(res, 400, 'INVALID_STATUS', `status must be one of ${STATUS_VALUES.join(', ')}`, { requestId: req.requestId });
     }
     query = query.eq('status', status);
   }
-  if (tag) query = query.eq('tag_no', Number(tag));
-  if (q) query = query.ilike('garment_type', `%${q}%`);
+  if (q && String(q).trim()) {
+    const escaped = String(q).trim().replace(/[%_,()]/g, '');
+    if (escaped) query = query.ilike('type_name', `%${escaped}%`);
+  }
   if (cursor) query = query.lte('seq', Number(cursor));
 
   const { data, error } = await query;
-  if (error) throw apiError('GARMENTS_LIST_FAILED', error.message, 500);
+  if (error) throw apiError('GARMENTS_LIST_FAILED', error.message, { status: 500 });
 
   const rows = data || [];
   return res.json({
@@ -83,33 +55,56 @@ export const listGarments = async (req, res) => {
 export const createGarment = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
   const body = req.body || {};
-  const missing = requiredFields(body, ['orderId', 'tagNo', 'garmentType', 'dueDate']);
-  if (missing.length > 0) {
-    return sendJsonError(res, 400, 'MISSING_FIELDS', 'Missing required garment fields', {
-      details: missing.map((f) => ({ field: f })),
-      requestId: req.requestId,
-    });
+  const id = body.id ? String(body.id) : randomUUID();
+  if (!isUuid(id)) {
+    return sendJsonError(res, 400, 'INVALID_ID', 'id must be a valid UUID', { requestId: req.requestId });
   }
-  if (!isValidStatus(body.status ?? 'pending')) {
+
+  const orderId = body.orderId ?? body.order_id;
+  const typeName = String(body.typeName ?? body.type_name ?? body.garmentType ?? '').trim();
+  const dueDate = body.dueDate ?? body.due_date;
+  if (!orderId || !typeName || !isIsoDate(dueDate)) {
+    return sendJsonError(res, 400, 'MISSING_FIELDS', 'orderId, typeName, and dueDate (YYYY-MM-DD) are required', { requestId: req.requestId });
+  }
+
+  const status = body.status ?? 'pending';
+  if (!isValidStatus(status)) {
     return sendJsonError(res, 400, 'INVALID_STATUS', 'Invalid garment status', { requestId: req.requestId });
   }
-  if (!isPositivePaise(body.tagNo)) {
-    return sendJsonError(res, 400, 'INVALID_TAG_NO', 'tagNo must be a positive integer', { requestId: req.requestId });
-  }
-  if (!isNonNegativePaise(body.pricePaise ?? 0) || !isNonNegativePaise(body.liningPaise ?? 0)) {
+
+  const pricePaise = Number(body.pricePaise ?? body.price_paise ?? 0);
+  const liningPaise = Number(body.liningPaise ?? body.lining_paise ?? 0);
+  if (!isNonNegativePaise(pricePaise) || !isNonNegativePaise(liningPaise)) {
     return sendJsonError(res, 400, 'INVALID_PRICE', 'pricePaise and liningPaise must be non-negative integers', { requestId: req.requestId });
   }
 
   const shop = await getShop(client);
-  const insert = {
-    shop_id: shop.id,
-    ...camelToSnakeMap(body, garmentCreateMap),
-    status: body.status ?? 'pending',
-    urgent: body.urgent === true,
-    has_sample: body.hasSample === true,
-  };
-  const { data, error } = await client.from('garments').insert(insert).select().single();
-  if (error) throw apiError('GARMENT_CREATE_FAILED', error.message, 400);
+  const { data, error } = await client
+    .from('garments')
+    .insert({
+      id,
+      shop_id: shop.id,
+      order_id: orderId,
+      garment_type_id: body.garmentTypeId ?? body.garment_type_id ?? null,
+      type_name: typeName,
+      measurements: body.measurements && typeof body.measurements === 'object' ? body.measurements : null,
+      due_date: dueDate,
+      status,
+      urgent: Boolean(body.urgent),
+      price_paise: pricePaise,
+      lining_paise: liningPaise,
+      cloth_photo_path: body.clothPhotoPath ?? body.cloth_photo_path ?? null,
+      sample_photo_path: body.samplePhotoPath ?? body.sample_photo_path ?? null,
+      design_photo_path: body.designPhotoPath ?? body.design_photo_path ?? null,
+      notes: body.notes ?? null,
+    })
+    .select()
+    .single();
+  if (error) {
+    const code = /ORDER_CLOSED/.test(error.message || '') ? 'ORDER_CLOSED' : 'GARMENT_CREATE_FAILED';
+    return sendJsonError(res, 409, code, error.message, { requestId: req.requestId });
+  }
+
   return res.status(201).json({ data: { garment: data }, requestId: req.requestId });
 };
 
@@ -117,110 +112,118 @@ export const patchGarment = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
   const { id } = req.params;
   const body = req.body || {};
-  if (!Number.isInteger(body.version)) {
-    return sendJsonError(res, 400, 'MISSING_VERSION', 'version is required for optimistic concurrency', { requestId: req.requestId });
-  }
-
-  const update = camelToSnakeMap(body, garmentUpdateMap);
-  if (Object.keys(update).length === 0) {
-    return sendJsonError(res, 400, 'NO_FIELDS', 'No updatable fields provided', { requestId: req.requestId });
-  }
-  if (update.status && !isValidStatus(update.status)) {
-    return sendJsonError(res, 400, 'INVALID_STATUS', 'Invalid garment status', { requestId: req.requestId });
-  }
-  if (update.price_paise !== undefined && !isNonNegativePaise(update.price_paise)) {
-    return sendJsonError(res, 400, 'INVALID_PRICE', 'pricePaise must be a non-negative integer', { requestId: req.requestId });
-  }
-  if (update.lining_paise !== undefined && !isNonNegativePaise(update.lining_paise)) {
-    return sendJsonError(res, 400, 'INVALID_PRICE', 'liningPaise must be a non-negative integer', { requestId: req.requestId });
+  const baseVersion = body.baseVersion ?? body.base_version ?? body.version;
+  if (!Number.isInteger(baseVersion)) {
+    return sendJsonError(res, 400, 'MISSING_VERSION', 'version is required for garment edits', { requestId: req.requestId });
   }
 
   const shop = await getShop(client);
-  const existing = await client.from('garments').select('id,seq,status,due_date,urgent,delivered_at').eq('id', id).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
-  if (existing.error) throw existing.error;
-  if (!existing.data) {
-    return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found or belongs to another shop', { requestId: req.requestId });
-  }
-
-  // Keep delivered_at accurate when status transitions into or out of delivered
-  if (update.status !== undefined) {
-    if (update.status === 'delivered' && update.delivered_at === undefined && !existing.data.delivered_at) {
-      update.delivered_at = new Date().toISOString();
-    } else if (update.status !== 'delivered' && existing.data.status === 'delivered' && update.delivered_at === undefined) {
-      update.delivered_at = null;
-    }
-  }
-
-  const updated = await client
+  const { data: existing, error: lookupError } = await client
     .from('garments')
-    .update(update)
+    .select('*')
     .eq('id', id)
     .eq('shop_id', shop.id)
-    .eq('version', body.version)
     .is('deleted_at', null)
-    .select()
-    .single();
-  if (updated.error) {
-    throw apiError('GARMENT_UPDATE_FAILED', updated.message, 409, { requestId: req.requestId });
+    .maybeSingle();
+  if (lookupError) throw lookupError;
+  if (!existing) {
+    return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found or belongs to another shop', { requestId: req.requestId });
   }
-  if (!updated.data) {
-    const current = await client.from('garments').select('id,seq,status,due_date,urgent').eq('id', id).eq('shop_id', shop.id).maybeSingle();
-    return sendJsonError(res, 409, 'VERSION_CONFLICT', 'Garment was modified by another device', {
-      details: [{ field: 'version', current: current.data?.version }],
-      requestId: req.requestId,
-    });
+  if (existing.version !== baseVersion) {
+    return sendStale(res, req, 'STALE_VERSION', 'This garment changed, please review', existing);
   }
 
-  return res.json({ data: { garment: updated.data }, requestId: req.requestId });
-};
-
-export const getGarmentConflict = async (req, res) => {
-  const client = createPerUserClient(req.supabaseToken);
-  const { id } = req.params;
-  const shop = await getShop(client);
-  const current = await client.from('garments').select('*').eq('id', id).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
-  if (current.error) throw current.error;
-  if (!current.data) {
-    return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found', { requestId: req.requestId });
+  const mutationId = body.mutationId || body.mutation_id || randomUUID();
+  const payload = {};
+  if (body.garmentTypeId !== undefined || body.garment_type_id !== undefined) {
+    payload.garment_type_id = body.garmentTypeId ?? body.garment_type_id ?? null;
   }
-  return res.json({ data: { garment: current.data }, requestId: req.requestId });
+  if (body.typeName !== undefined || body.type_name !== undefined) {
+    payload.type_name = body.typeName ?? body.type_name;
+  }
+  if (body.measurements !== undefined) payload.measurements = body.measurements;
+  if (Array.isArray(body.removeMeasurementKeys || body.remove_measurement_keys)) {
+    payload.remove_measurement_keys = body.removeMeasurementKeys || body.remove_measurement_keys;
+  }
+  if (body.dueDate !== undefined || body.due_date !== undefined) payload.due_date = body.dueDate ?? body.due_date;
+  if (body.status !== undefined) {
+    if (!isValidStatus(body.status)) {
+      return sendJsonError(res, 400, 'INVALID_STATUS', 'Invalid garment status', { requestId: req.requestId });
+    }
+    payload.status = body.status;
+  }
+  if (body.urgent !== undefined) payload.urgent = Boolean(body.urgent);
+  if (body.pricePaise !== undefined || body.price_paise !== undefined) {
+    const val = Number(body.pricePaise ?? body.price_paise);
+    if (!isNonNegativePaise(val)) return sendJsonError(res, 400, 'INVALID_PRICE', 'pricePaise must be non-negative', { requestId: req.requestId });
+    payload.price_paise = val;
+  }
+  if (body.liningPaise !== undefined || body.lining_paise !== undefined) {
+    const val = Number(body.liningPaise ?? body.lining_paise);
+    if (!isNonNegativePaise(val)) return sendJsonError(res, 400, 'INVALID_PRICE', 'liningPaise must be non-negative', { requestId: req.requestId });
+    payload.lining_paise = val;
+  }
+  if (body.sampleReturnedAt !== undefined || body.sample_returned_at !== undefined) {
+    payload.sample_returned_at = body.sampleReturnedAt ?? body.sample_returned_at ?? null;
+  }
+  if (body.clothPhotoPath !== undefined || body.cloth_photo_path !== undefined) {
+    payload.cloth_photo_path = body.clothPhotoPath ?? body.cloth_photo_path ?? null;
+  }
+  if (body.samplePhotoPath !== undefined || body.sample_photo_path !== undefined) {
+    payload.sample_photo_path = body.samplePhotoPath ?? body.sample_photo_path ?? null;
+  }
+  if (body.designPhotoPath !== undefined || body.design_photo_path !== undefined) {
+    payload.design_photo_path = body.designPhotoPath ?? body.design_photo_path ?? null;
+  }
+  if (body.notes !== undefined) payload.notes = body.notes ?? null;
+
+  if (Object.keys(payload).length === 0) {
+    return sendJsonError(res, 400, 'NO_FIELDS', 'No updatable fields provided', { requestId: req.requestId });
+  }
+
+  const { data: rpcRes, error } = await client.rpc('apply_sync_mutation', {
+    p_mutation_id: mutationId,
+    p_entity_type: 'garments',
+    p_operation: 'update',
+    p_entity_id: id,
+    p_payload: payload,
+    p_base_version: baseVersion,
+  });
+  if (error) throw apiError('GARMENT_UPDATE_FAILED', error.message, { status: 409 });
+
+  if (rpcRes?.status === 'stale') {
+    return sendStale(res, req, rpcRes.code || 'STALE_VERSION', rpcRes.message || 'This garment changed, please review', rpcRes.server_row);
+  }
+
+  return res.json({ data: { garment: rpcRes?.row }, requestId: req.requestId });
 };
 
 export const alterGarment = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
-  const shop = await getShop(client);
-  const { dueDate } = req.body || {};
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dueDate || ''))) {
-    return sendJsonError(res, 400, 'INVALID_DUE_DATE', 'dueDate must be a date in YYYY-MM-DD format', { requestId: req.requestId });
+  const body = req.body || {};
+  const delta = body.alterationDelta ?? body.alteration_delta ?? 1;
+  if (!Number.isInteger(delta) || delta === 0) {
+    return sendJsonError(res, 400, 'INVALID_DELTA', 'alterationDelta must be a non-zero integer', { requestId: req.requestId });
+  }
+  const mutationId = body.mutationId || body.mutation_id || randomUUID();
+  const payload = { alteration_delta: delta };
+  if (body.status !== undefined && isValidStatus(body.status)) payload.status = body.status;
+  if (body.notes !== undefined) payload.notes = body.notes;
+
+  const { data: rpcRes, error } = await client.rpc('apply_sync_mutation', {
+    p_mutation_id: mutationId,
+    p_entity_type: 'garments',
+    p_operation: 'alteration',
+    p_entity_id: req.params.id,
+    p_payload: payload,
+    p_base_version: null,
+  });
+  if (error) {
+    const status = /NOT_FOUND/.test(error.message || '') ? 404 : 400;
+    return sendJsonError(res, status, error.code || 'ALTERATION_FAILED', error.message, { requestId: req.requestId });
   }
 
-  const { data: garment, error: garmentError } = await client
-    .from('garments')
-    .select('*')
-    .eq('id', req.params.id)
-    .eq('shop_id', shop.id)
-    .is('deleted_at', null)
-    .maybeSingle();
-  if (garmentError) throw apiError('GARMENT_LOOKUP_FAILED', garmentError.message, 500);
-  if (!garment) return sendJsonError(res, 404, 'GARMENT_NOT_FOUND', 'Garment not found', { requestId: req.requestId });
-
-  const nextCount = Number(garment.alteration_count || 0) + 1;
-  const { data: updated, error: updateError } = await client
-    .from('garments')
-    .update({
-      due_date: dueDate,
-      alteration_count: nextCount,
-      // Trigger allows delivered -> stitching when reopening a garment for alteration.
-      status: garment.status === 'delivered' ? 'stitching' : 'pending',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', garment.id)
-    .eq('shop_id', shop.id)
-    .select()
-    .single();
-  if (updateError) throw apiError('GARMENT_UPDATE_FAILED', updateError.message, 500);
-
-  return res.json({ data: { garment: updated }, requestId: req.requestId });
+  return res.json({ data: { garment: rpcRes?.row }, requestId: req.requestId });
 };
 
-export default { listGarments, createGarment, patchGarment, getGarmentConflict, alterGarment };
+export default { listGarments, createGarment, patchGarment, alterGarment };

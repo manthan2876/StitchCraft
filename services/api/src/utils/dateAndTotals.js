@@ -13,10 +13,3 @@ export const calculateOrderTotalPaise = (garments = []) => (
       + Math.max(0, Number(g.liningPaise ?? g.lining_paise ?? 0));
   }, 0)
 );
-
-export const pickLowestFreeTag = (usedTags = []) => {
-  const taken = new Set(usedTags.filter((n) => Number.isInteger(n) && n > 0));
-  let candidate = 1;
-  while (taken.has(candidate)) candidate += 1;
-  return candidate;
-};

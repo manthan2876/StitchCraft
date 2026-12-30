@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
-import { normalizeOrder, rupeesToPaise, unwrapData } from '../services/v1Adapters';
+import { formatOrderCode, paiseToRupees, rupeesToPaise, unwrapData } from '../utils/v3Formatters';
 import Card from '../components/common/Card';
 import Dropdown from '../components/common/Dropdown';
 import DatePicker from '../components/common/DatePicker';
@@ -58,12 +58,24 @@ export const EditOrder = () => {
             try {
                 const res = await api.get(`/orders/${id}`);
                 const data = unwrapData(res);
-                const normalized = normalizeOrder(data?.order, {
-                    customer: data?.customer || null,
-                    garments: data?.garments || [],
-                    payments: data?.payments || [],
-                    balancePaise: data?.balancePaise,
-                });
+                const orderRow = data?.order;
+                const garmentList = (data?.garments || []).map((g) => ({
+                    ...g,
+                    garmentType: g.type_name || 'Garment',
+                    price: paiseToRupees(g.price_paise),
+                    liningPaise: Number(g.lining_paise || 0),
+                }));
+                const primary = garmentList[0] || null;
+                const normalized = {
+                    ...orderRow,
+                    orderId: orderRow?.order_code || formatOrderCode(orderRow?.order_no),
+                    customerName: data?.customer?.name || 'Customer',
+                    apparelType: primary?.garmentType || 'Garment',
+                    status: orderRow?.cancelled_at ? 'Cancelled' : (primary?.status || 'Pending'),
+                    deliveryDate: primary?.due_date || orderRow?.ordered_on,
+                    price: paiseToRupees(orderRow?.total_paise ?? 0),
+                    garments: garmentList,
+                };
 
                 setOrderMeta({
                     orderId: normalized.orderId,

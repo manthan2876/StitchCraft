@@ -19,7 +19,7 @@ if (!supabaseUrl || !supabaseKey) {
 
 if (!isTest && !isServiceRoleKey(supabaseKey)) {
   throw new Error(
-    'SUPABASE_SERVICE_ROLE_KEY must be a Supabase service-role/secret key; anon or publishable keys cannot write stitchcraft_v2',
+    'SUPABASE_SERVICE_ROLE_KEY must be a Supabase service-role/secret key; anon or publishable keys cannot write stitchcraft_v3',
   );
 }
 
@@ -29,7 +29,7 @@ const serverAuthOptions = {
   detectSessionInUrl: false,
 };
 
-const dbSchema = process.env.SUPABASE_DB_SCHEMA || 'stitchcraft_v2';
+const dbSchema = process.env.SUPABASE_DB_SCHEMA || 'stitchcraft_v3';
 
 // Dedicated service-role DB/Storage client: accessToken prevents any user session
 // from ever overriding the server Authorization header and hitting RLS failures.

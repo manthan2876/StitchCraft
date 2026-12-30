@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import { api } from '../services/api';
-import { normalizeOrder, unwrapData } from '../services/v1Adapters';
+import { formatOrderCode, paiseToRupees, unwrapData } from '../utils/v3Formatters';
 import Card from '../components/common/Card';
 import Dropdown from '../components/common/Dropdown';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -45,13 +45,38 @@ export const Orders = () => {
         if (!garmentsByOrder.has(g.order_id)) garmentsByOrder.set(g.order_id, []);
         garmentsByOrder.get(g.order_id).push(g);
       }
-      const rows = (unwrapData(ordersRes)?.orders || []).map((o) =>
-        normalizeOrder(o, {
-          customer: customersById.get(o.customer_id) || null,
-          garments: garmentsByOrder.get(o.id) || [],
-          balancePaise: balanceByOrder.get(o.id),
-        })
-      );
+      const rows = (unwrapData(ordersRes)?.orders || []).map((o) => {
+        const customer = customersById.get(o.customer_id) || null;
+        const gs = garmentsByOrder.get(o.id) || [];
+        const primary = gs[0] || null;
+        const totalPaise = Number(o.total_paise ?? 0);
+        const paidPaise = Number(o.paid_paise ?? 0);
+        const balancePaise = balanceByOrder.has(o.id) ? balanceByOrder.get(o.id) : Number(o.balance_paise ?? 0);
+        const rawStatus = o.cancelled_at ? 'cancelled' : (primary?.status || 'pending');
+        const code = o.order_code || formatOrderCode(o.order_no);
+        return {
+          ...o,
+          _id: o.id,
+          orderId: code,
+          orderCode: code,
+          customerId: o.customer_id,
+          customerName: customer?.name || 'Customer',
+          customerPhone: customer?.phone || '',
+          apparelType: primary?.type_name || 'Garment',
+          date: o.ordered_on || o.created_at,
+          deliveryDate: primary?.due_date || o.ordered_on,
+          status: rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1),
+          rawStatus,
+          price: paiseToRupees(totalPaise),
+          garments: gs,
+          payment: {
+            totalAmount: paiseToRupees(totalPaise),
+            paidAmount: paiseToRupees(paidPaise),
+            balanceAmount: paiseToRupees(balancePaise),
+            paymentStatus: balancePaise <= 0 && totalPaise > 0 ? 'Paid' : paidPaise > 0 ? 'Partial' : 'Unpaid',
+          },
+        };
+      });
       setOrders(rows);
     } catch (err) {
       console.error('Failed to fetch orders:', err);

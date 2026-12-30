@@ -10,10 +10,8 @@ import ProfileTab from '../features/profile/components/ProfileTab';
 import ShopInfoTab from '../features/profile/components/ShopInfoTab';
 import SettingsTab from '../features/profile/components/SettingsTab';
 import ChangePasswordTab from '../features/profile/components/ChangePasswordTab';
-import DataConflictModal from '../features/profile/components/DataConflictModal';
 
 // Modular Modal Components
-import ShopModal from '../features/profile/components/ShopModal';
 import DeleteShopModal from '../features/profile/components/DeleteShopModal';
 import PrivacyActionConfirmModal from '../features/profile/components/PrivacyActionConfirmModal';
 import DeletionReasonModal from '../features/profile/components/DeletionReasonModal';
@@ -179,16 +177,7 @@ export const Profile = () => {
 
       {/* ── SHOP INFO TAB ── */}
       {activeTab === 'Shop Info' && (
-        <ShopInfoTab
-          shops={shops}
-          shopsLoading={shopsLoading}
-          user={user}
-          handleOpenCreateShopModal={handleOpenCreateShopModal}
-          handleSwitchShop={handleSwitchShop}
-          handleOpenEditShopModal={handleOpenEditShopModal}
-          setDeleteTargetShop={setDeleteTargetShop}
-          t={t}
-        />
+        <ShopInfoTab user={user} t={t} />
       )}
 
       {/* ── SETTINGS TAB ── */}
@@ -219,22 +208,6 @@ export const Profile = () => {
           t={t}
         />
       )}
-
-      {/* Create/Edit Shop Modal */}
-      <ShopModal
-        isOpen={isShopModalOpen}
-        onClose={() => setIsShopModalOpen(false)}
-        mode={shopModalMode}
-        shopForm={shopForm}
-        setShopForm={setShopForm}
-        shopError={shopError}
-        shopFieldErrors={shopFieldErrors}
-        setShopFieldErrors={setShopFieldErrors}
-        setShopError={setShopError}
-        shopModalLoading={shopModalLoading}
-        handleShopFormSubmit={handleShopFormSubmit}
-        t={t}
-      />
 
       {/* Delete Shop Confirmation Modal */}
       <DeleteShopModal
@@ -269,18 +242,6 @@ export const Profile = () => {
         reasonLoading={reasonLoading}
         handleDeletionReasonSubmit={handleDeletionReasonSubmit}
         onClose={() => setIsReasonModalOpen(false)}
-        t={t}
-      />
-
-      {/* Conflict Resolution Modal */}
-      <DataConflictModal
-        isConflictModalOpen={isConflictModalOpen}
-        setIsConflictModalOpen={setIsConflictModalOpen}
-        conflictsList={conflictsList}
-        resolutions={resolutions}
-        setResolutions={setResolutions}
-        performImport={performImport}
-        reasonLoading={reasonLoading}
         t={t}
       />
     </div>

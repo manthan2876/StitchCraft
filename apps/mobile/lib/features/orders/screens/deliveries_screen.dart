@@ -8,7 +8,6 @@ import 'package:stitchcraft/core/utils/currency_utils.dart';
 import 'package:stitchcraft/core/services/local_db_service.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/core/widgets/record_payment_sheet.dart';
-import 'package:stitchcraft/core/services/notification_service.dart';
 import 'package:stitchcraft/core/repositories/order_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -203,7 +202,6 @@ class _DeliveriesScreenState extends State<DeliveriesScreen> {
         allowCredit: creditReason != null,
         creditReason: creditReason,
       );
-      NotificationService().cancelOrderDueReminders(orderId);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

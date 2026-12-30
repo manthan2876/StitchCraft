@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { MdSchedule, MdToday, MdTaskAlt, MdAccountBalanceWallet, MdAdd } from 'react-icons/md';
 import { api } from '../services/api';
-import { paiseToRupees, unwrapData } from '../services/v1Adapters';
+import { paiseToRupees, unwrapData } from '../utils/v3Formatters';
 import { formatCurrency } from '../utils/formatters';
 
 const todayIsoIst = () =>
@@ -245,7 +245,7 @@ export const Dashboard = () => {
                 >
                   <Link to={`/orders/${g.order_id}`} className="min-w-0 flex-1">
                     <p className="font-semibold text-text-main truncate">
-                      {g.garment_type} #{g.tag_no} • {customer?.name || 'Customer'}
+                      {g.type_name} • {customer?.name || 'Customer'}
                     </p>
                     <p className="text-sm text-text-muted">
                       Due {formatIndianDate(g.due_date)} • {g.isLate ? 'Late' : g.status}

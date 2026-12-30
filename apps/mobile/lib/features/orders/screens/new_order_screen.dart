@@ -175,7 +175,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
 
       catalog.addAll(
         await db.query(
-          'garment_catalog',
+          'garment_types',
           where: 'deleted_at IS NULL',
           orderBy: 'name COLLATE NOCASE ASC',
         ),
@@ -452,26 +452,17 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
         await db.transaction((txn) async {
           // Next sequential order number per shop
           final cntRows = await txn.rawQuery(
-            'SELECT COUNT(*) AS cnt FROM orders WHERE shop_id = ?',
+            'SELECT COALESCE(MAX(order_no), 0) AS max_no FROM orders WHERE shop_id = ?',
             [_shopId],
           );
-          final nextSeq = ((cntRows.first['cnt'] as num?)?.toInt() ?? 0) + 1;
-          final orderNumber = 'ORD-${nextSeq.toString().padLeft(4, '0')}';
-
-          // Next free tag base number
-          final tagRows = await txn.rawQuery(
-            "SELECT COALESCE(MAX(tag_no), 0) AS max_tag FROM garments WHERE status NOT IN ('delivered', 'cancelled') AND deleted_at IS NULL",
-          );
-          var nextTag = ((tagRows.first['max_tag'] as num?)?.toInt() ?? 0) + 1;
+          final nextOrderNo = ((cntRows.first['max_no'] as num?)?.toInt() ?? 0) + 1;
 
           await txn.insert('orders', {
             'id': orderId,
             'shop_id': _shopId,
             'customer_id': _selectedCustomerId,
-            'order_number': orderNumber,
-            'tag_no': nextTag,
+            'order_no': nextOrderNo,
             'ordered_on': todayIso,
-            'total_paise': total,
             'notes': _notesCtrl.text.trim().isEmpty
                 ? null
                 : _notesCtrl.text.trim(),
@@ -482,7 +473,45 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             'updated_at': nowMs,
           });
 
-          // Enqueue order FIRST (garments/payments depend on order_id)
+          // Build garment records for atomic create_order sync payload.
+          final orderGarmentsPayload = <Map<String, dynamic>>[];
+          for (final g in _garments) {
+            for (var q = 0; q < g.quantity; q++) {
+              final gId = _uuid.v4();
+              final gNote = g.fabricNote.trim().isEmpty
+                  ? null
+                  : g.fabricNote.trim();
+              await txn.insert('garments', {
+                'id': gId,
+                'shop_id': _shopId,
+                'order_id': orderId,
+                'type_name': g.type,
+                'due_date': _dueDateIso,
+                'status': 'pending',
+                'urgent': g.urgent ? 1 : 0,
+                'price_paise': g.pricePaise,
+                'lining_paise': g.liningPaise,
+                'alteration_count': 0,
+                'sample_photo_path': g.samplePhotoPath,
+                'notes': gNote,
+                'version': 1,
+                'seq': 0,
+                'sync_status': 1,
+                'created_at': nowMs,
+                'updated_at': nowMs,
+              });
+              orderGarmentsPayload.add({
+                'type_name': g.type,
+                'due_date': _dueDateIso,
+                'price_paise': g.pricePaise,
+                'lining_paise': g.liningPaise,
+                'urgent': g.urgent,
+                'notes': gNote,
+              });
+            }
+          }
+
+          // Enqueue single atomic order create via apply_sync_mutation -> create_order RPC.
           final orderMutId = _uuid.v4();
           await txn.insert('mutation_outbox', {
             'id': orderMutId,
@@ -491,15 +520,12 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             'entity_id': orderId,
             'operation': 'create',
             'payload': jsonEncode({
-              'id': orderId,
-              'order_number': orderNumber,
-              'tag_no': nextTag,
               'customer_id': _selectedCustomerId,
               'ordered_on': todayIso,
-              'total_paise': total,
               'notes': _notesCtrl.text.trim().isEmpty
                   ? null
                   : _notesCtrl.text.trim(),
+              'garments': orderGarmentsPayload,
             }),
             'base_version': 1,
             'client_mutation_id': orderMutId,
@@ -509,102 +535,6 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
             'updated_at': nowIso,
           });
 
-          // Each physical piece gets its own garment record, unique tag, and outbox entry
-          for (final g in _garments) {
-            for (var q = 0; q < g.quantity; q++) {
-              final gId = _uuid.v4();
-              final tagNo = nextTag++;
-              final gNote = g.fabricNote.trim().isEmpty
-                  ? null
-                  : g.fabricNote.trim();
-              await txn.insert('garments', {
-                'id': gId,
-                'shop_id': _shopId,
-                'order_id': orderId,
-                'tag_no': tagNo,
-                'garment_type': g.type,
-                'due_date': _dueDateIso,
-                'status': 'pending',
-                'urgent': g.urgent ? 1 : 0,
-                'price_paise': g.pricePaise,
-                'lining_paise': g.liningPaise,
-                'alteration_count': 0,
-                'has_sample': g.samplePhotoPath != null ? 1 : 0,
-                'notes': gNote,
-                'version': 1,
-                'seq': 0,
-                'sync_status': 1,
-                'created_at': nowMs,
-                'updated_at': nowMs,
-              });
-
-              final gMutId = _uuid.v4();
-              await txn.insert('mutation_outbox', {
-                'id': gMutId,
-                'shop_id': _shopId,
-                'entity_type': 'garments',
-                'entity_id': gId,
-                'operation': 'create',
-                'payload': jsonEncode({
-                  'id': gId,
-                  'order_id': orderId,
-                  'tag_no': tagNo,
-                  'garment_type': g.type,
-                  'due_date': _dueDateIso,
-                  'status': 'pending',
-                  'urgent': g.urgent,
-                  'price_paise': g.pricePaise,
-                  'lining_paise': g.liningPaise,
-                  'has_sample': g.samplePhotoPath != null,
-                  'notes': gNote,
-                }),
-                'base_version': 1,
-                'client_mutation_id': gMutId,
-                'status': 'pending',
-                'retry_count': 0,
-                'created_at': nowIso,
-                'updated_at': nowIso,
-              });
-
-              if (g.samplePhotoPath != null) {
-                final photoId = _uuid.v4();
-                final pMutId = 'mut_photo_$photoId';
-                await txn.insert('garment_photos', {
-                  'id': photoId,
-                  'shop_id': _shopId,
-                  'garment_id': gId,
-                  'kind': 'sample',
-                  'storage_path': g.samplePhotoPath!,
-                  'local_path': g.samplePhotoPath!,
-                  'version': 1,
-                  'seq': 0,
-                  'sync_status': 1,
-                  'created_at': nowMs,
-                  'updated_at': nowMs,
-                });
-                await txn.insert('mutation_outbox', {
-                  'id': pMutId,
-                  'shop_id': _shopId,
-                  'entity_type': 'garment_photos',
-                  'entity_id': photoId,
-                  'operation': 'create',
-                  'payload': jsonEncode({
-                    'id': photoId,
-                    'garment_id': gId,
-                    'kind': 'sample',
-                    'storage_path': g.samplePhotoPath!,
-                  }),
-                  'base_version': 1,
-                  'client_mutation_id': pMutId,
-                  'status': 'pending',
-                  'retry_count': 0,
-                  'created_at': nowIso,
-                  'updated_at': nowIso,
-                });
-              }
-            }
-          }
-
           if (advance > 0) {
             final payId = _uuid.v4();
             final paidAt = '${todayIso}T${nowIso.substring(11)}';
@@ -612,7 +542,7 @@ class _NewOrderScreenState extends State<NewOrderScreen> {
               'id': payId,
               'shop_id': _shopId,
               'order_id': orderId,
-              'kind': 'advance',
+              'kind': 'payment',
               'amount_paise': advance,
               'method': _paymentMethod,
               'paid_at': paidAt,

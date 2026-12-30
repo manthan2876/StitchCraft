@@ -37,6 +37,9 @@ const parseError = async (res) => {
   const error = new Error(message);
   error.status = res.status;
   error.code = payload?.error?.code;
+  if (payload?.error?.serverRow !== undefined) {
+    error.serverRow = payload.error.serverRow;
+  }
   return error;
 };
 

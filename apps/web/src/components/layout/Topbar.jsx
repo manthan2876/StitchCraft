@@ -11,7 +11,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useState, useEffect } from 'react';
 import { getSignedUrl } from '../../services/storage';
 import { api } from '../../services/api';
-import { normalizeCustomer, normalizeOrder, unwrapData } from '../../services/v1Adapters';
+import { formatOrderCode, unwrapData } from '../../utils/v3Formatters';
 import { formatDate } from '../../utils/formatters';
 
 export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
@@ -153,33 +153,36 @@ export const Topbar = ({ pageTitle = 'Dashboard', onMenuToggle }) => {
         api.get('/orders'),
       ]);
       const households = unwrapData(householdsRes)?.households || [];
-      const customers = (unwrapData(customersRes)?.customers || []).map(normalizeCustomer);
-      const orders = (unwrapData(ordersRes)?.orders || []).map((o) => normalizeOrder(o));
-      const orderMatches = (Array.isArray(orders) ? orders : []).filter(order => {
-        const haystack = [order.orderId, order.orderNumber, order.tagNo, order.customerName, order.apparelType]
+      const customers = unwrapData(customersRes)?.customers || [];
+      const orders = unwrapData(ordersRes)?.orders || [];
+      const customerById = new Map(customers.map((c) => [c.id, c]));
+      const orderMatches = (Array.isArray(orders) ? orders : []).filter((order) => {
+        const orderCode = order.order_code || formatOrderCode(order.order_no);
+        const customerName = customerById.get(order.customer_id)?.name || '';
+        const haystack = [orderCode, order.notes, customerName]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
         return haystack.includes(query.toLowerCase());
       });
       const results = [
-        ...(Array.isArray(households) ? households : []).slice(0, 4).map(family => ({
+        ...(Array.isArray(households) ? households : []).slice(0, 4).map((family) => ({
           id: `family-${family.id}`,
           label: family.family_name,
           detail: family.area ? `Family • ${family.area}` : 'Family',
           path: `/families/${family.id}`,
         })),
-        ...(Array.isArray(customers) ? customers : []).slice(0, 4).map(customer => ({
-          id: customer._id,
+        ...(Array.isArray(customers) ? customers : []).slice(0, 4).map((customer) => ({
+          id: customer.id,
           label: customer.name,
-          detail: 'Member',
-          path: `/customers/${customer._id}`,
+          detail: 'Customer',
+          path: `/customers/${customer.id}`,
         })),
-        ...orderMatches.slice(0, 4).map(order => ({
-          id: order._id,
-          label: order.orderId,
-          detail: order.customerName || 'Order',
-          path: `/orders/${order._id}`,
+        ...orderMatches.slice(0, 4).map((order) => ({
+          id: order.id,
+          label: order.order_code || formatOrderCode(order.order_no),
+          detail: customerById.get(order.customer_id)?.name || 'Order',
+          path: `/orders/${order.id}`,
         })),
       ];
       setSearchResults(results);

@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { MdAdd, MdSearch, MdGroups, MdChevronRight } from 'react-icons/md';
 import { api } from '../services/api';
-import { paiseToRupees, unwrapData } from '../services/v1Adapters';
+import { paiseToRupees, unwrapData } from '../utils/v3Formatters';
 import { formatCurrency } from '../utils/formatters';
 import Modal from '../components/common/Modal';
 

@@ -11,7 +11,6 @@ import 'package:stitchcraft/core/services/profile_service.dart';
 import 'package:stitchcraft/core/widgets/custom_app_bar.dart';
 import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/features/profile/widgets/profile_tab.dart';
-import 'package:stitchcraft/features/profile/widgets/shops_tab.dart';
 import 'package:stitchcraft/features/profile/widgets/settings_tab.dart';
 import 'package:stitchcraft/features/profile/widgets/security_tab.dart';
 
@@ -30,12 +29,11 @@ class _ProfileScreenState extends State<ProfileScreen>
   final _profileService = ProfileService();
 
   Map<String, dynamic>? _userProfile;
-  List<dynamic> _shops = [];
   bool _isLoading = false;
   bool _isSaving = false;
   String? _profileLoadError;
   Timer? _profileLoadTimeout;
-  Completer<List<dynamic>>? _profileLoadCompleter;
+  Completer<Map<String, dynamic>?>? _profileLoadCompleter;
 
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _currentPasswordController =
@@ -74,15 +72,12 @@ class _ProfileScreenState extends State<ProfileScreen>
     });
     try {
       const timeout = Duration(seconds: 12);
-      final completer = Completer<List<dynamic>>();
+      final completer = Completer<Map<String, dynamic>?>();
       _profileLoadCompleter = completer;
       unawaited(
-        Future.wait<dynamic>([
-          _profileService.fetchProfile(),
-          _profileService.fetchShops(),
-        ]).then<void>(
-          (results) {
-            if (!completer.isCompleted) completer.complete(results);
+        _profileService.fetchProfile().then<void>(
+          (profile) {
+            if (!completer.isCompleted) completer.complete(profile);
           },
           onError: (Object error, StackTrace stackTrace) {
             if (!completer.isCompleted) {
@@ -98,9 +93,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           );
         }
       });
-      final results = await completer.future;
-      final profile = results[0] as Map<String, dynamic>?;
-      final shops = results[1] as List<dynamic>;
+      final profile = await completer.future;
       if (!mounted) return;
       if (profile != null) {
         final prefs = await SharedPreferences.getInstance();
@@ -116,23 +109,16 @@ class _ProfileScreenState extends State<ProfileScreen>
           await prefs.remove('userAvatar');
         }
 
-        final activeShopId = profile['shopId'] as String?;
-        if (activeShopId != null && shops.isNotEmpty) {
-          final activeShop = shops.firstWhere(
-            (s) => s['_id'] == activeShopId || s['id'] == activeShopId,
-            orElse: () => null,
-          );
-          if (activeShop != null) {
-            if (activeShop['shopName'] != null) {
-              await prefs.setString('shopName', activeShop['shopName']);
-            }
-            if (activeShop['upiId'] != null) {
-              await prefs.setString('shopUpi', activeShop['upiId']);
-            }
-            if (activeShop['gstin'] != null) {
-              await prefs.setString('shopGstin', activeShop['gstin']);
-            }
-          }
+        final shop = profile['shop'] is Map<String, dynamic>
+            ? profile['shop'] as Map<String, dynamic>
+            : <String, dynamic>{};
+        final shopName = profile['shopName'] ?? shop['name'];
+        final shopUpi = shop['upi_id'] ?? shop['upiId'];
+        if (shopName is String) {
+          await prefs.setString('shopName', shopName);
+        }
+        if (shopUpi is String) {
+          await prefs.setString('shopUpi', shopUpi);
         }
 
         setState(() {
@@ -141,7 +127,6 @@ class _ProfileScreenState extends State<ProfileScreen>
         });
       }
       setState(() {
-        _shops = shops;
         if (profile == null) {
           _profileLoadError =
               'Could not load your profile. Check your connection and try again.';
@@ -152,7 +137,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (mounted) {
         setState(
           () => _profileLoadError =
-              'Could not load your profile or shops. ${e.toString()}',
+              'Could not load your profile. ${e.toString()}',
         );
       }
     } finally {
@@ -471,185 +456,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
-  Future<void> _addShop(
-    String name,
-    String phone,
-    String address,
-    String upiId,
-    String gstin,
-  ) async {
-    setState(() => _isLoading = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.post(
-        Uri.parse('${AuthService.baseUrl}/shops'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: json.encode({
-          'shopName': name,
-          'phone': phone,
-          'address': address,
-          'upiId': upiId,
-          'gstin': gstin,
-        }),
-      );
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Shop registered successfully'),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadProfile();
-      } else {
-        throw Exception('Failed to add shop');
-      }
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  Future<void> _editShop(
-    String id,
-    String name,
-    String phone,
-    String address,
-    String upiId,
-    String gstin,
-  ) async {
-    setState(() => _isLoading = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.put(
-        Uri.parse('${AuthService.baseUrl}/shops/$id'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-        body: json.encode({
-          'shopName': name,
-          'phone': phone,
-          'address': address,
-          'upiId': upiId,
-          'gstin': gstin,
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Shop updated successfully'),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadProfile();
-      } else {
-        throw Exception('Failed to update shop');
-      }
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  Future<void> _deleteShop(String id) async {
-    final isOwner = await _authService.isOwner();
-    if (!isOwner) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Permission denied: Only the shop owner can delete a shop.',
-          ),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      return;
-    }
-
-    if (!mounted) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Shop?'),
-        content: const Text(
-          'Are you sure you want to delete this shop? All linked data will be removed.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.alertRed,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
-    if (!mounted) return;
-    setState(() => _isLoading = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final token = await _authService.getToken();
-      final response = await http.delete(
-        Uri.parse('${AuthService.baseUrl}/shops/$id'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      );
-
-      if (response.statusCode == 200) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text('Shop deleted successfully'),
-            backgroundColor: AppTheme.trustGreen,
-          ),
-        );
-        _loadProfile();
-      } else {
-        throw Exception('Failed to delete shop');
-      }
-    } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Error: $e'),
-          backgroundColor: AppTheme.alertRed,
-        ),
-      );
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -839,27 +645,14 @@ class _ProfileScreenState extends State<ProfileScreen>
                         isSaving: _isSaving,
                         onSave: _updateProfile,
                       ),
-                      ShopsTab(
-                        shops: _shops,
-                        activeShopId: _userProfile?['shopId'] as String?,
-                        onSwitchShop: (shopId) async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          try {
-                            await _profileService.switchShop(shopId);
-                            await _loadProfile();
-                          } catch (e) {
-                            if (!mounted) return;
-                            messenger.showSnackBar(
-                              SnackBar(
-                                content: Text('Could not switch shops: $e'),
-                                backgroundColor: AppTheme.alertRed,
-                              ),
-                            );
-                          }
-                        },
-                        onAddShop: _addShop,
-                        onEditShop: _editShop,
-                        onDeleteShop: _deleteShop,
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'Each account manages one shop in StitchCraft v3. Edit your shop details under Shop Settings.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
                       ),
                       SettingsTab(
                         onDownloadData: _downloadData,

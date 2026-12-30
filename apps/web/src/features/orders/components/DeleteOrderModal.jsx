@@ -11,32 +11,32 @@ export const DeleteOrderModal = ({
 }) => {
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={tf('deleteOrder', 'Delete Order')} className="max-w-[420px]">
-        <p className="text-xs text-text-muted mb-4 font-semibold">
-          Permanently delete order <span className="text-text-main font-bold">{orderId}</span>? This removes its recorded payments and cannot be undone.
-        </p>
+      <p className="text-xs text-text-muted mb-4 font-semibold">
+        Soft-delete order <span className="text-text-main font-bold">{orderId}</span>? Orders with collected payments cannot be deleted — refund first or cancel with refund/forfeit.
+      </p>
 
-        {deleteError && (
-          <span className="text-xs text-color-accent-pink font-bold text-center block mb-4 animate-pulse">
-            {deleteError}
-          </span>
-        )}
+      {deleteError && (
+        <span className="text-xs text-color-accent-pink font-bold text-center block mb-4">
+          {deleteError}
+        </span>
+      )}
 
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-2.5 bg-bg-secondary border border-border-medium text-text-main rounded-xl font-bold text-sm hover:bg-bg-card-hover transition-all cursor-pointer"
-          >
-            {tf('cancel', 'Cancel')}
-          </button>
-          <button
-            onClick={onConfirm}
-            disabled={deleteLoading}
-            className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white-forced rounded-xl font-bold text-sm shadow-lg transition-all cursor-pointer disabled:opacity-50"
-          >
-            {deleteLoading ? tf('deleting', 'Deleting...') : tf('deleteOrder', 'Delete Order')}
-          </button>
-        </div>
-      </Modal>
+      <div className="flex gap-3">
+        <button
+          type="button"
+          onClick={onClose}
+          className="flex-1 py-2.5 bg-bg-secondary border border-border-medium text-text-main rounded-xl font-bold text-sm hover:bg-bg-card-hover transition-all cursor-pointer"
+        >
+          {tf('cancel', 'Cancel')}
+        </button>
+        <button
+          onClick={onConfirm}
+          disabled={deleteLoading}
+          className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white-forced rounded-xl font-bold text-sm shadow-lg transition-all cursor-pointer disabled:opacity-50"
+        >
+          {deleteLoading ? tf('deleting', 'Deleting...') : tf('deleteOrder', 'Delete Order')}
+        </button>
+      </div>
+    </Modal>
   );
 };

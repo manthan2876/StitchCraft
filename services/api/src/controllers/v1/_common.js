@@ -9,6 +9,7 @@ export const getShop = async (client) => {
   if (!shop) {
     const error = new Error('No shop is associated with this account');
     error.statusCode = 404;
+    error.code = 'NO_SHOP';
     throw error;
   }
   return shop;
@@ -31,3 +32,15 @@ export const notFound = (message, code = 'NOT_FOUND') => {
   error.code = code;
   return error;
 };
+
+export const sendStale = (res, req, code, message, serverRow) => (
+  res.status(409).json({
+    error: {
+      code,
+      message,
+      serverRow,
+      details: [],
+      requestId: req.requestId,
+    },
+  })
+);

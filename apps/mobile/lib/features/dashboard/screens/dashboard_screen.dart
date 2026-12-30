@@ -120,12 +120,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
           SELECT
             g.id,
             g.order_id,
-            g.tag_no,
-            g.garment_type,
+            g.type_name AS garment_type,
             g.due_date,
             g.status,
             g.urgent,
             g.alteration_count,
+            o.order_no,
             c.name AS customer_name
           FROM garments g
           INNER JOIN orders o ON o.id = g.order_id
@@ -135,7 +135,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             AND o.cancelled_at IS NULL
             AND g.status NOT IN ('delivered', 'cancelled')
             ${shopId.isNotEmpty ? 'AND g.shop_id = ?' : ''}
-          ORDER BY g.due_date ASC, g.tag_no ASC
+          ORDER BY g.due_date ASC, o.order_no ASC
         ''', shopId.isNotEmpty ? [shopId] : null);
 
         for (final g in garmentRows) {
@@ -623,9 +623,10 @@ class _GarmentActionRow extends StatelessWidget {
     final theme = Theme.of(context);
     final status = (garment['status'] ?? 'pending').toString();
     final isLate = garment['is_late'] == true;
-    final tag = garment['tag_no'] != null ? '#${garment['tag_no']}' : '';
+    final orderNo = (garment['order_no'] as num?)?.toInt() ?? 0;
+    final tag = orderNo > 0 ? 'ORD-${orderNo.toString().padLeft(4, '0')}' : '';
     final customer = (garment['customer_name'] ?? 'Customer').toString();
-    final type = (garment['garment_type'] ?? 'Garment').toString();
+    final type = (garment['garment_type'] ?? garment['type_name'] ?? 'Garment').toString();
     final altCount = (garment['alteration_count'] as num?)?.toInt() ?? 0;
     final due = IstDate.formatIndianDisplay((garment['due_date'] ?? '').toString());
 

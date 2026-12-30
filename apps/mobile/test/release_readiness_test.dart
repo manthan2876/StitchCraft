@@ -10,7 +10,8 @@ void main() {
       expect(src.contains('_releaseCrossIsolateLock'), isTrue);
       expect(src.contains("txn.delete('mutation_outbox', where: \"status = 'failed'\")"), isFalse);
       expect(src.contains("queueTable('measurements'"), isTrue);
-      expect(src.contains("queueTable('garment_photos'"), isTrue);
+      expect(src.contains("queueTable('garment_types'"), isTrue);
+      expect(src.contains("queueTable('garment_photos'"), isFalse);
       expect(src.contains("isDeleted ? 'delete' : (version > 1 ? 'update' : 'create')"), isTrue);
     });
 

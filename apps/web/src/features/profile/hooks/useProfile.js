@@ -6,7 +6,7 @@ import { useTheme } from '../../../context/ThemeContext';
 import { useLanguage } from '../../../context/LanguageContext';
 import { api } from '../../../services/api';
 import supabase from '../../../services/supabase';
-import { unwrapData } from '../../../services/v1Adapters';
+import { unwrapData } from '../../../utils/v3Formatters';
 import { uploadToPrivateBucket, getSignedUrl } from '../../../services/storage';
 import { useLocalizedValidators } from '../../../hooks/useLocalizedValidators';
 
@@ -294,31 +294,8 @@ export const useProfile = () => {
     reader.readAsText(file);
   };
 
-  const performImport = async (onDuplicate = 'skip') => {
-    setReasonLoading(true);
-    try {
-      const response = await api.post('/account/import', {
-        dryRun: false,
-        onDuplicate: onDuplicate === 'overwrite' ? 'overwrite' : 'skip',
-        data: importJsonData,
-      });
-      const result = unwrapData(response);
-      setIsConflictModalOpen(false);
-      setIsPrivacyModalOpen(false);
-      setPrivacyPassword('');
-      setImportJsonData(null);
-      const errCount = Array.isArray(result?.errors) ? result.errors.length : 0;
-      alert(
-        errCount > 0
-          ? `Import completed with ${errCount} warning(s). Check console for details.`
-          : 'All shop records have been successfully imported.',
-      );
-      window.location.reload();
-    } catch (err) {
-      alert(err.message || 'Import failed.');
-    } finally {
-      setReasonLoading(false);
-    }
+  const performImport = async () => {
+    setPrivacyError('JSON import was removed in StitchCraft v3. Export is available for backups.');
   };
 
   const handlePrivacyPasswordSubmit = async (e) => {
@@ -349,32 +326,7 @@ export const useProfile = () => {
         setDeletionReason('');
         setIsReasonModalOpen(true);
       } else if (privacyAction === 'IMPORT') {
-        if (!importJsonData) {
-          setPrivacyError('Please select a valid StitchCraft JSON backup file.');
-          return;
-        }
-        // Step 1: Dry-run preview against /v1/account/import
-        const previewRes = await api.post('/account/import', {
-          dryRun: true,
-          onDuplicate: 'skip',
-          data: importJsonData,
-        });
-        const preview = unwrapData(previewRes);
-        const summary = preview?.summary || {};
-        const totalInsert = Object.values(summary).reduce((s, t) => s + Number(t?.wouldInsert || 0), 0);
-        const totalDupes = Object.values(summary).reduce((s, t) => s + Number(t?.duplicates || 0), 0);
-        const errCount = Array.isArray(preview?.errors) ? preview.errors.length : 0;
-
-        const proceed = window.confirm(
-          `Dry-run preview:\n` +
-          `• New records to insert: ${totalInsert}\n` +
-          `• Existing duplicates: ${totalDupes}\n` +
-          `• Validation warnings: ${errCount}\n\n` +
-          `Proceed with import (skipping duplicates)?`,
-        );
-        if (!proceed) return;
-
-        await performImport('skip');
+        setPrivacyError('JSON import was removed in StitchCraft v3. Export is available for backups.');
       }
     } catch (err) {
       setPrivacyError(err.message || 'Request failed. Please try again.');

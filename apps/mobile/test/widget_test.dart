@@ -7,12 +7,8 @@ import 'package:stitchcraft/core/localization/generated/app_localizations.dart';
 import 'package:stitchcraft/features/auth/screens/login_screen.dart';
 import 'package:stitchcraft/features/auth/screens/signup_screen.dart';
 import 'package:stitchcraft/features/auth/widgets/verify_email_sheet.dart';
-import 'package:stitchcraft/features/repairs/screens/repair_dashboard.dart';
-import 'package:stitchcraft/features/khata/screens/khata_screen.dart';
-import 'package:stitchcraft/features/notifications/screens/notifications_screen.dart';
 import 'package:stitchcraft/features/profile/screens/profile_screen.dart';
 import 'package:stitchcraft/features/shop/screens/shop_hub_screen.dart';
-import 'package:stitchcraft/features/profile/widgets/shops_tab.dart';
 import 'package:stitchcraft/features/onboarding/screens/language_screen.dart';
 import 'package:stitchcraft/core/services/localization_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -116,108 +112,6 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets(
-    'CreateRepairTicketSheet opens, accepts input, and closes cleanly on back button',
-    (WidgetTester tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) {
-                return ElevatedButton(
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      builder: (ctx) => CreateRepairTicketSheet(
-                        cart: const {'Fitting / Alteration': 1},
-                        totalCost: 80,
-                        onTicketCreated: (_) {},
-                      ),
-                    );
-                  },
-                  child: const Text('Open Sheet'),
-                );
-              },
-            ),
-          ),
-        ),
-      );
-
-      // Tap to open sheet
-      await tester.tap(find.text('Open Sheet'));
-      await tester.pumpAndSettle();
-
-      // Verify elements are present
-      expect(find.text('Create Repair Ticket'), findsOneWidget);
-      expect(find.text('Fitting / Alteration x1'), findsOneWidget);
-      expect(find.text('Walk-in Customer'), findsOneWidget);
-      expect(find.text('₹80'), findsOneWidget);
-
-      // Enter some text into mobile number
-      await tester.enterText(find.byType(TextField).at(1), '9876543210');
-      await tester.pump();
-
-      // Now simulate pressing close button
-      await tester.tap(find.byIcon(Icons.close));
-      await tester.pumpAndSettle();
-
-      // Verify sheet dismissed without any assertion or TextEditingController disposed error
-      expect(find.text('Create Repair Ticket'), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'CreateRepairTicketSheet handles system back button while TextField is focused without crashing',
-    (WidgetTester tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) {
-                return ElevatedButton(
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      builder: (ctx) => CreateRepairTicketSheet(
-                        cart: const {'Fitting / Alteration': 1},
-                        totalCost: 80,
-                        onTicketCreated: (_) {},
-                      ),
-                    );
-                  },
-                  child: const Text('Open Sheet'),
-                );
-              },
-            ),
-          ),
-        ),
-      );
-
-      // Tap to open sheet
-      await tester.tap(find.text('Open Sheet'));
-      await tester.pumpAndSettle();
-
-      // Focus on the notes text field (at index 2)
-      final notesField = find.byType(TextField).at(2);
-      await tester.tap(notesField);
-      await tester.pump();
-      await tester.enterText(notesField, 'Deliver urgently by 5pm');
-      await tester.pump();
-
-      // Simulate system back button (like Android hardware back)
-      final dynamic widgetsAppState = tester.state(find.byType(WidgetsApp));
-      await widgetsAppState.didPopRoute();
-      await tester.pumpAndSettle();
-
-      // Verify sheet dismissed cleanly without any TextEditingController or _dependents.isEmpty errors
-      expect(find.text('Create Repair Ticket'), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
 
   test(
     'Dashboard weekly graph maintains bumps on both yesterday and today when payment is recorded today',
@@ -510,57 +404,6 @@ void main() {
   });
 
   testWidgets(
-    'KhataScreen displays add button in bottom right corner with + icon only (no text)',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-
-      // Test Income Tab (index 1)
-      await tester.pumpWidget(
-        const MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: KhataScreen(initialTabIndex: 1),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
-      // Verify redesigned Money screen renders its three tabs
-      expect(find.text('Money'), findsOneWidget);
-      expect(find.text('To collect'), findsOneWidget);
-      expect(find.text('History'), findsOneWidget);
-      expect(find.text('Summary'), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'NotificationsScreen does not show notification bell icon in top bar',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-
-      await tester.pumpWidget(
-        const MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: NotificationsScreen(),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
-      // Verify title is Notifications
-      expect(find.text('Notifications'), findsOneWidget);
-
-      // Verify that the notification bell icon (Icons.notifications_none_rounded) is NOT present in the top bar
-      expect(find.byIcon(Icons.notifications_none_rounded), findsNothing);
-    },
-  );
-
-  testWidgets(
     'Settings & Hub screens have back button and no hamburger menu icon in top bar',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
@@ -594,82 +437,6 @@ void main() {
 
       expect(find.byIcon(Icons.menu), findsNothing);
       expect(find.byType(BackButtonIcon), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'ShopsTab displays UPI and GSTIN details and allows input in shop dialog',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-
-      String? addedUpi;
-      String? addedGstin;
-
-      final mockShops = [
-        {
-          '_id': 'shop_1',
-          'shopName': 'Royal Tailors',
-          'phone': '9876543210',
-          'address': 'MG Road, Surat',
-          'upiId': 'royal@upi',
-          'gstin': '24AAACT1234A1Z5',
-        },
-      ];
-
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: ShopsTab(
-              shops: mockShops,
-              activeShopId: 'shop_1',
-              onSwitchShop: (_) {},
-              onAddShop: (name, phone, address, upi, gstin) {
-                addedUpi = upi;
-                addedGstin = gstin;
-              },
-              onEditShop: (_, _, _, _, _, _) {},
-              onDeleteShop: (_) {},
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
-      // Verify shop name, UPI, and GST are visible in the list
-      expect(find.text('Royal Tailors'), findsOneWidget);
-      expect(find.text('UPI: royal@upi'), findsOneWidget);
-      expect(find.text('GST: 24AAACT1234A1Z5'), findsOneWidget);
-
-      // Tap Register New Shop button
-      await tester.tap(find.text('Register New Shop'));
-      await tester.pumpAndSettle();
-
-      // Verify fields in dialog
-      expect(
-        find.text('Register New Shop'),
-        findsNWidgets(2),
-      ); // Button + Dialog title
-      expect(find.text('UPI ID (VPA for Pay QR)'), findsOneWidget);
-      expect(find.text('GSTIN Number'), findsOneWidget);
-
-      // Enter details
-      final textFields = find.byType(TextField);
-      await tester.enterText(textFields.at(0), 'New Heritage Boutique');
-      await tester.enterText(textFields.at(3), 'heritage@okhdfcbank');
-      await tester.enterText(textFields.at(4), '24BBBBT5678B1Z9');
-      await tester.pump();
-
-      // Save
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-
-      expect(addedUpi, 'heritage@okhdfcbank');
-      expect(addedGstin, '24BBBBT5678B1Z9');
     },
   );
 

@@ -6,21 +6,18 @@ export const AuthContext = createContext();
 
 const normalizeMeResponse = (payload, fallbackEmail = '') => {
   const data = payload?.data ?? payload;
-  if (!data?.profile && !data?.shop) return data;
-  const profile = data.profile ?? {};
-  const shop = data.shop ?? {};
+  const shop = data?.shop ?? null;
+  const authUser = data?.user ?? {};
+  const id = authUser.id || shop?.owner_id || null;
   return {
-    ...profile,
-    _id: profile.id,
-    id: profile.id,
-    email: profile.email || fallbackEmail || '',
-    name: profile.display_name || shop.name || '',
-    language: profile.language,
-    role: 'owner',
-    shopId: shop.id || null,
-    shopName: shop.name || '',
+    id,
+    email: authUser.email || fallbackEmail || '',
+    name: shop?.owner_name || shop?.name || '',
+    language: shop?.language || 'gu',
+    shopId: shop?.id || null,
+    shopName: shop?.name || '',
+    purgeAfterAt: shop?.purge_after_at || null,
     shop,
-    profile,
   };
 };
 
@@ -28,9 +25,7 @@ const fetchAppUser = async (token, fallbackEmail = '') => {
   const API_URL = assertApiUrl();
   const res = await fetch(`${API_URL}/me`, {
     method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
+    headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
   });
   const data = await res.json().catch(() => ({}));
@@ -80,21 +75,19 @@ export const AuthProvider = ({ children }) => {
       }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        if (!active) return;
-        if (!session) {
-          lastSyncedToken = null;
-          setUser(null);
-          localStorage.removeItem('stitchcraft_user');
-          setLoading(false);
-          return;
-        }
-        sync(session.access_token, session.user?.email || '').finally(() => {
-          if (active) setLoading(false);
-        });
-      },
-    );
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (!session) {
+        lastSyncedToken = null;
+        setUser(null);
+        localStorage.removeItem('stitchcraft_user');
+        setLoading(false);
+        return;
+      }
+      sync(session.access_token, session.user?.email || '').finally(() => {
+        if (active) setLoading(false);
+      });
+    });
 
     return () => {
       active = false;
@@ -119,9 +112,7 @@ export const AuthProvider = ({ children }) => {
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
-      options: {
-        data: { name, shopName, phone, address },
-      },
+      options: { data: { name, shopName, phone, address } },
     });
     if (error) throw new Error(error.message);
 
@@ -137,7 +128,7 @@ export const AuthProvider = ({ children }) => {
         Authorization: `Bearer ${data.session.access_token}`,
       },
       body: JSON.stringify({
-        displayName: name,
+        ownerName: name,
         shopName: shopName || `${name}'s Shop`,
         phone,
         address,
@@ -153,6 +144,22 @@ export const AuthProvider = ({ children }) => {
     return normalized;
   };
 
+  const cancelDeletion = async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) return;
+    const API_URL = assertApiUrl();
+    const res = await fetch(`${API_URL}/me/cancel-deletion`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+    if (!res.ok) throw new Error('Unable to cancel deletion');
+    const payload = await res.json();
+    const shop = payload?.data?.shop;
+    if (shop) {
+      updateUser({ purgeAfterAt: null, shop });
+    }
+  };
+
   const logout = async () => {
     await supabase.auth.signOut();
     setUser(null);
@@ -161,23 +168,19 @@ export const AuthProvider = ({ children }) => {
 
   const forgotPassword = async (email) => {
     const redirectTo = `${window.location.origin}/reset-password`;
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo,
-    });
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
     if (error) throw error;
     return { success: true };
   };
 
   const resetPassword = async (newPassword) => {
-    const { data, error } = await supabase.auth.updateUser({
-      password: newPassword,
-    });
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) throw error;
     return data;
   };
 
   const updateUser = (updatedData) => {
-    setUser(prev => {
+    setUser((prev) => {
       if (!prev) return null;
       const newUser = { ...prev, ...updatedData };
       localStorage.setItem('stitchcraft_user', JSON.stringify(newUser));
@@ -186,7 +189,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, register, loading, updateUser, forgotPassword, resetPassword }}>
+    <AuthContext.Provider value={{ user, login, logout, register, loading, updateUser, forgotPassword, resetPassword, cancelDeletion }}>
       {children}
     </AuthContext.Provider>
   );

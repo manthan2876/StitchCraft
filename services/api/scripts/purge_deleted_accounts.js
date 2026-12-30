@@ -1,7 +1,7 @@
 /**
- * Permanently purges shops whose 30-day deletion grace period has expired:
- *   1. Removes garment photos & shop logo from Supabase Storage.
- *   2. Deletes the shop row (cascading all shop-scoped records).
+ * Permanently purges StitchCraft v3 shops whose 30-day deletion grace period has expired:
+ *   1. Removes garment photos (cloth/sample/design), garment_types sample images, and shop logo from Storage.
+ *   2. Deletes the shop row (cascading all shop-scoped v3 tables).
  *   3. Deletes the owner's Supabase Auth user.
  *
  * Usage:
@@ -16,7 +16,12 @@ const PHOTO_BUCKET = process.env.PHOTO_UPLOAD_BUCKET || 'maap-images';
 const PROFILE_BUCKET = process.env.PROFILE_UPLOAD_BUCKET || 'profile-images';
 
 async function main() {
-  const { data: shops, error } = await supabase.rpc('get_shops_ready_for_purge');
+  const nowIso = new Date().toISOString();
+  const { data: shops, error } = await supabase
+    .from('shops')
+    .select('id,owner_id,name,logo_path,purge_after_at')
+    .not('purge_after_at', 'is', null)
+    .lte('purge_after_at', nowIso);
   if (error) throw error;
 
   const list = shops || [];
@@ -25,38 +30,49 @@ async function main() {
   let purged = 0;
   for (const shop of list) {
     console.log(
-      `[PURGE] shop=${shop.shop_id} owner=${shop.owner_id} name="${shop.name}" purge_after_at=${shop.purge_after_at}`,
+      `[PURGE] shop=${shop.id} owner=${shop.owner_id} name="${shop.name}" purge_after_at=${shop.purge_after_at}`,
     );
     if (!apply) continue;
 
     try {
-      // 1. Collect garment photo storage paths and remove them.
-      const { data: photos } = await supabase
-        .from('garment_photos')
-        .select('storage_path')
-        .eq('shop_id', shop.shop_id);
-      const photoPaths = (photos || []).map((p) => p.storage_path).filter(Boolean);
-      if (photoPaths.length > 0) {
-        const { error: rmErr } = await supabase.storage.from(PHOTO_BUCKET).remove(photoPaths);
-        if (rmErr) console.warn(`  -> photo cleanup warning (${shop.shop_id}):`, rmErr.message);
+      // 1. Collect garment & garment_types media paths.
+      const [{ data: garments }, { data: garmentTypes }] = await Promise.all([
+        supabase
+          .from('garments')
+          .select('cloth_photo_path,sample_photo_path,design_photo_path')
+          .eq('shop_id', shop.id),
+        supabase
+          .from('garment_types')
+          .select('sample_image_path')
+          .eq('shop_id', shop.id),
+      ]);
+
+      const mediaPaths = [];
+      for (const g of garments || []) {
+        if (g.cloth_photo_path) mediaPaths.push(g.cloth_photo_path);
+        if (g.sample_photo_path) mediaPaths.push(g.sample_photo_path);
+        if (g.design_photo_path) mediaPaths.push(g.design_photo_path);
+      }
+      for (const gt of garmentTypes || []) {
+        if (gt.sample_image_path) mediaPaths.push(gt.sample_image_path);
       }
 
-      // 2. Remove shop logo if stored in profile bucket.
-      const { data: shopRow } = await supabase
-        .from('shops')
-        .select('logo_path')
-        .eq('id', shop.shop_id)
-        .maybeSingle();
-      if (shopRow?.logo_path) {
-        const { error: logoErr } = await supabase.storage.from(PROFILE_BUCKET).remove([shopRow.logo_path]);
-        if (logoErr) console.warn(`  -> logo cleanup warning (${shop.shop_id}):`, logoErr.message);
+      if (mediaPaths.length > 0) {
+        const { error: rmErr } = await supabase.storage.from(PHOTO_BUCKET).remove(mediaPaths);
+        if (rmErr) console.warn(`  -> media cleanup warning (${shop.id}):`, rmErr.message);
       }
 
-      // 3. Delete shop row (FK ON DELETE CASCADE clears domain tables).
+      // 2. Remove shop logo if set.
+      if (shop.logo_path) {
+        const { error: logoErr } = await supabase.storage.from(PROFILE_BUCKET).remove([shop.logo_path]);
+        if (logoErr) console.warn(`  -> logo cleanup warning (${shop.id}):`, logoErr.message);
+      }
+
+      // 3. Delete shop row (FK ON DELETE CASCADE clears all v3 tenant tables).
       const { error: delShopErr } = await supabase
         .from('shops')
         .delete()
-        .eq('id', shop.shop_id);
+        .eq('id', shop.id);
       if (delShopErr) throw delShopErr;
 
       // 4. Delete Supabase Auth user.
@@ -65,10 +81,10 @@ async function main() {
         throw delUserErr;
       }
 
-      purged++;
-      console.log(`  -> purged successfully.`);
+      purged += 1;
+      console.log('  -> purged successfully.');
     } catch (err) {
-      console.error(`  -> FAILED to purge shop=${shop.shop_id}:`, err.message);
+      console.error(`  -> FAILED to purge shop=${shop.id}:`, err.message);
     }
   }
 

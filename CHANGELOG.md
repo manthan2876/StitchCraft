@@ -2,6 +2,19 @@
 
 All notable changes to **StitchCraft** are documented in this file.
 
+## Unreleased
+
+### Changed
+- Added the `stitchcraft_v3` clean PostgreSQL schema and sync RPC.
+- Moved the maintained API surface to `/v1`.
+- Reduced the web app to families, customers, garment catalog, orders, payments, profile, dashboard, and public invoices.
+- Reduced the mobile domain model and SQLite mirror to households, customers, garment types, measurements, orders, garments, payments, and sync state.
+- Removed the legacy implementation-plan and duplicate implementation documentation in favor of the maintained docs set.
+
+### Migration
+- The v3 schema migrations and destructive old-schema drop migration require explicit staging review and backup before production use.
+- Supabase Storage and RLS behavior must be verified against the live project after migration.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

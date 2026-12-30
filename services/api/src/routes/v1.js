@@ -6,10 +6,9 @@ import { requestLogger } from '../middleware/requestLogger.js';
 import * as meController from '../controllers/v1/meController.js';
 import * as dashboardController from '../controllers/v1/dashboardController.js';
 import * as garmentsController from '../controllers/v1/garmentsController.js';
-import * as garmentCatalogController from '../controllers/v1/garmentCatalogController.js';
+import * as garmentTypesController from '../controllers/v1/garmentCatalogController.js';
 import * as ordersController from '../controllers/v1/ordersController.js';
 import * as paymentsController from '../controllers/v1/paymentsController.js';
-import * as photosController from '../controllers/v1/photosController.js';
 import * as syncController from '../controllers/v1/sync.js';
 import * as customersController from '../controllers/v1/customersController.js';
 import * as householdsController from '../controllers/v1/householdsController.js';
@@ -18,17 +17,14 @@ import * as calendarController from '../controllers/v1/calendarController.js';
 import * as shareLinksController from '../controllers/v1/shareLinksController.js';
 import * as accountController from '../controllers/v1/accountController.js';
 import * as publicInvoiceController from '../controllers/v1/publicInvoiceController.js';
-import * as shopsController from '../controllers/v1/shopsController.js';
 import * as authExtrasController from '../controllers/v1/authExtrasController.js';
-import * as notificationsController from '../controllers/v1/notificationsController.js';
-import * as expensesController from '../controllers/v1/expensesController.js';
 import { getUploadUrl, getViewUrl } from '../controllers/uploadController.js';
 
 const router = Router();
 
 // Public liveness endpoint; every other /v1 route requires a signed-in user.
 router.get('/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', schema: 'stitchcraft_v3', timestamp: new Date().toISOString() });
 });
 
 // Readiness endpoint verifying database reachability.
@@ -37,7 +33,7 @@ router.get('/ready', async (_req, res) => {
     const { supabase } = await import('../config/supabase.js');
     const { error } = await supabase.from('shops').select('id').limit(1);
     if (error) return res.status(503).json({ status: 'degraded', db: 'error', message: error.message });
-    return res.json({ status: 'ok', db: 'ok', timestamp: new Date().toISOString() });
+    return res.json({ status: 'ok', db: 'ok', schema: 'stitchcraft_v3', timestamp: new Date().toISOString() });
   } catch (err) {
     return res.status(503).json({ status: 'degraded', db: 'unreachable', message: err.message });
   }
@@ -80,38 +76,24 @@ router.use(protect);
 // Auth extras (authenticated)
 router.put('/auth/update-password', authSensitiveLimiter, authExtrasController.updatePassword);
 
-// Profile, dashboard & shop bootstrap / management
+// Owner & single-shop profile bootstrap / management
 router.post('/me/bootstrap', meController.bootstrapMe);
 router.get('/me', meController.getMe);
 router.patch('/me', meController.patchMe);
+router.post('/me/cancel-deletion', meController.cancelAccountDeletion);
+
+// Dashboard
 router.get('/dashboard/summary', dashboardController.getDashboardSummary);
-router.post('/shops', shopsController.createShop);
-router.put('/shops/:id', shopsController.updateShop);
-router.delete('/shops/:id', shopsController.deleteShop);
 
-// Notifications & device push tokens
-router.get('/notifications', notificationsController.listNotifications);
-router.put('/notifications/mark-read', notificationsController.markAllRead);
-router.put('/notifications/:id/read', notificationsController.markOneRead);
-router.post('/notifications/device-tokens', notificationsController.registerDeviceToken);
-router.delete('/notifications/device-tokens/:token', notificationsController.deleteDeviceToken);
-
-// Ledger expenses
-router.get('/ledger/expenses', expensesController.listExpenses);
-router.post('/ledger/expenses', expensesController.createExpense);
-router.put('/ledger/expenses/:id', expensesController.updateExpense);
-router.delete('/ledger/expenses/:id', expensesController.deleteExpense);
-
-// Garment catalog (rate card & measurement templates)
-router.get('/garment-catalog', garmentCatalogController.listCatalog);
-router.post('/garment-catalog', garmentCatalogController.createCatalogItem);
-router.patch('/garment-catalog/:id', garmentCatalogController.patchCatalogItem);
-router.delete('/garment-catalog/:id', garmentCatalogController.deleteCatalogItem);
+// Garment types (rate card & measurement templates)
+router.get('/garment-types', garmentTypesController.listGarmentTypes);
+router.post('/garment-types', garmentTypesController.createGarmentType);
+router.patch('/garment-types/:id', garmentTypesController.patchGarmentType);
+router.delete('/garment-types/:id', garmentTypesController.deleteGarmentType);
 
 // Garments
 router.get('/garments', garmentsController.listGarments);
 router.post('/garments', garmentsController.createGarment);
-router.get('/garments/:id/conflict', garmentsController.getGarmentConflict);
 router.patch('/garments/:id', garmentsController.patchGarment);
 router.post('/garments/:id/alteration', garmentsController.alterGarment);
 
@@ -129,7 +111,7 @@ router.get('/customers/:id', customersController.getCustomer);
 router.patch('/customers/:id', customersController.patchCustomer);
 router.delete('/customers/:id', customersController.deleteCustomer);
 
-// Written measurements
+// Measurements (key-merged JSONB on PATCH)
 router.get('/measurements', measurementsController.listMeasurements);
 router.get('/customers/:id/measurements', measurementsController.listCustomerMeasurements);
 router.post('/customers/:id/measurements', measurementsController.createCustomerMeasurement);
@@ -147,15 +129,17 @@ router.get('/orders/:id', ordersController.getOrder);
 router.patch('/orders/:id', ordersController.patchOrder);
 router.post('/orders/:id/cancel', ordersController.cancelOrder);
 router.delete('/orders/:id', ordersController.deleteOrder);
+
+// Payments (append-only: payment | refund)
 router.get('/payments', paymentsController.listShopPayments);
 router.post('/orders/:id/payments', paymentsController.recordPayment);
 router.get('/orders/:id/payments', paymentsController.listPayments);
 
-// Invoice links
+// Invoice share links (stored directly on orders.share_token_hash)
 router.post('/orders/:id/share-link', shareLinksController.createShareLink);
 router.delete('/orders/:id/share-link', shareLinksController.revokeOrderShareLink);
 
-// Balances (view enforced by RLS, paginated)
+// Balances (order_balances view enforced by RLS, paginated)
 router.get('/balances', async (req, res) => {
   const { createPerUserClient } = await import('../config/supabase.js');
   const client = createPerUserClient(req.supabaseToken);
@@ -191,19 +175,15 @@ router.get('/balances', async (req, res) => {
   });
 });
 
-// Media
+// Media signed URLs (mapped to shops.logo_path, garment_types.sample_image_path, garments.{cloth,sample,design}_photo_path)
 router.post('/uploads', getUploadUrl);
 router.get('/upload/view-url', getViewUrl);
-router.post('/garments/:id/photos', photosController.attachPhoto);
-router.get('/photos/:id/url', photosController.getPhotoUrl);
-router.delete('/photos/:id', photosController.deletePhoto);
 
-// Account
+// Account (export JSON only + 30-day soft purge_after_at)
 router.get('/account/export', accountController.exportAccount);
-router.post('/account/import', accountController.importAccount);
 router.delete('/account', accountController.deleteAccount);
 
-// Sync
+// Atomic Sync (calls apply_sync_mutation RPC)
 router.post('/sync/push', syncLimiter, syncController.pushMutations);
 router.get('/sync/changes', syncLimiter, syncController.listChanges);
 

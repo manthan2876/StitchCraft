@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
-import { normalizeCustomer, unwrapData } from '../services/v1Adapters';
+import { unwrapData } from '../utils/v3Formatters';
 import Card from '../components/common/Card';
 import { MdSearch, MdPersonAdd, MdClose, MdPeople } from 'react-icons/md';
 import { GiSewingNeedle } from 'react-icons/gi';
@@ -45,10 +45,13 @@ export const Customers = () => {
       for (const o of unwrapData(ordersRes)?.orders || []) {
         orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) || 0) + 1);
       }
-      const rows = (unwrapData(res)?.customers || []).map((c) => {
-        const normalized = normalizeCustomer(c);
-        return { ...normalized, ordersCount: orderCounts.get(normalized.id) || 0 };
-      });
+      const rows = (unwrapData(res)?.customers || []).map((c) => ({
+        ...c,
+        _id: c.id,
+        householdId: c.household_id || null,
+        customerId: `CUST-${String(c.id).slice(0, 6).toUpperCase()}`,
+        ordersCount: orderCounts.get(c.id) || 0,
+      }));
       setCustomers(rows);
     } catch (err) {
       console.error('Failed to fetch customers:', err);
@@ -72,10 +75,13 @@ export const Customers = () => {
         for (const o of unwrapData(ordersRes)?.orders || []) {
           orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) || 0) + 1);
         }
-        const rows = (unwrapData(res)?.customers || []).map((c) => {
-          const normalized = normalizeCustomer(c);
-          return { ...normalized, ordersCount: orderCounts.get(normalized.id) || 0 };
-        });
+        const rows = (unwrapData(res)?.customers || []).map((c) => ({
+          ...c,
+          _id: c.id,
+          householdId: c.household_id || null,
+          customerId: `CUST-${String(c.id).slice(0, 6).toUpperCase()}`,
+          ordersCount: orderCounts.get(c.id) || 0,
+        }));
         setCustomers(rows);
       } catch (err) {
         if (active) console.error('Failed to fetch customers:', err);
@@ -122,11 +128,17 @@ export const Customers = () => {
     try {
       const res = await api.post('/customers', {
         name: newName,
-        phone: newPhone,
-        email: newEmail || null,
-        address: newAddress || null,
+        phone: newPhone || null,
+        notes: newAddress || null,
       });
-      const created = normalizeCustomer(unwrapData(res)?.customer);
+      const raw = unwrapData(res)?.customer;
+      const created = {
+        ...raw,
+        _id: raw.id,
+        householdId: raw.household_id || null,
+        customerId: `CUST-${String(raw.id).slice(0, 6).toUpperCase()}`,
+        ordersCount: 0,
+      };
       setCustomers(prev => [created, ...prev]);
       setIsAddModalOpen(false);
       setNewName('');

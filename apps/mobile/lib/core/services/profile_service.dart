@@ -211,42 +211,6 @@ class ProfileService {
     }
   }
 
-  // Fetch shops
-  Future<List<dynamic>> fetchShops() async {
-    try {
-      final token = await _authService.getToken();
-      if (token == null) {
-        throw StateError('No saved sign-in token is available.');
-      }
-
-      final response = await http
-          .get(
-            Uri.parse('${AuthService.baseUrl}/me'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          )
-          .timeout(const Duration(seconds: 30));
-
-      if (response.statusCode != 200) {
-        throw Exception('Shops request failed (HTTP ${response.statusCode}).');
-      }
-      final payload = json.decode(response.body) as Map<String, dynamic>;
-      final inner = payload['data'] is Map<String, dynamic>
-          ? payload['data'] as Map<String, dynamic>
-          : payload;
-      final shop = inner['shop'];
-      if (shop is Map<String, dynamic> && shop.isNotEmpty) {
-        return [shop];
-      }
-      return [];
-    } catch (e) {
-      developer.log('Error fetching shops', name: 'ProfileService', error: e);
-      rethrow;
-    }
-  }
-
   // Switch shop (v1 is single-owner shop; refreshes active shop metadata from /me)
   Future<Map<String, dynamic>> switchShop(String shopId) async {
     try {

@@ -1,14 +1,16 @@
+import { randomUUID } from 'node:crypto';
 import { createPerUserClient } from '../../config/supabase.js';
-import { isPositivePaise, requiredFields, apiError } from '../../config/validation.js';
+import {
+  isPositivePaise,
+  isValidPaymentKind,
+  isValidPaymentMethod,
+  isUuid,
+  requiredFields,
+  apiError,
+} from '../../config/validation.js';
 import { sendJsonError } from '../../config/apiError.js';
-
-const getShop = async (client) => {
-  const { data, error } = await client.from('shops').select('*').limit(1);
-  if (error) throw apiError('SHOP_LOOKUP_FAILED', error.message, 500);
-  const shop = data?.[0];
-  if (!shop) throw apiError('SHOP_NOT_FOUND', 'No shop is associated with this account', 404);
-  return shop;
-};
+import { formatOrderNo } from '../../utils/identifiers.js';
+import { getShop } from './_common.js';
 
 export const recordPayment = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
@@ -21,23 +23,31 @@ export const recordPayment = async (req, res) => {
       requestId: req.requestId,
     });
   }
-  if (!['advance', 'payment', 'refund'].includes(body.kind)) {
-    return sendJsonError(res, 400, 'INVALID_KIND', "kind must be 'advance', 'payment', or 'refund'", { requestId: req.requestId });
+  if (!isValidPaymentKind(body.kind)) {
+    return sendJsonError(res, 400, 'INVALID_KIND', "kind must be 'payment' or 'refund'", { requestId: req.requestId });
   }
   if (!isPositivePaise(body.amountPaise)) {
     return sendJsonError(res, 400, 'INVALID_AMOUNT', 'amountPaise must be a positive integer', { requestId: req.requestId });
   }
+  const method = body.method || 'cash';
+  if (!isValidPaymentMethod(method)) {
+    return sendJsonError(res, 400, 'INVALID_METHOD', 'Invalid payment method', { requestId: req.requestId });
+  }
 
-  const shop = await getShop(client);
-  const idempotencyKey = req.get('Idempotency-Key') || body.idempotencyKey || null;
-  const { data, error } = await client.rpc('record_payment_atomic', {
-    p_shop_id: shop.id,
+  const paymentId = body.id ? String(body.id) : randomUUID();
+  if (!isUuid(paymentId)) {
+    return sendJsonError(res, 400, 'INVALID_ID', 'id must be a valid UUID', { requestId: req.requestId });
+  }
+
+  const { data: payment, error } = await client.rpc('add_payment', {
+    p_id: paymentId,
     p_order_id: orderId,
     p_kind: body.kind,
     p_amount_paise: Number(body.amountPaise),
-    p_method: body.method || null,
-    p_idempotency_key: idempotencyKey,
+    p_method: method,
+    p_paid_at: body.paidAt ?? body.paid_at ?? null,
   });
+
   if (error) {
     const msg = error.message || 'Payment failed';
     if (msg.includes('ORDER_NOT_FOUND')) {
@@ -47,16 +57,22 @@ export const recordPayment = async (req, res) => {
       return sendJsonError(res, 409, 'REFUND_EXCEEDS_PAID', 'Refund exceeds the amount already paid', { requestId: req.requestId });
     }
     if (msg.includes('OVERPAYMENT')) {
-      return sendJsonError(res, 409, 'OVERPAYMENT', 'Payment exceeds the order balance', { requestId: req.requestId });
+      return sendJsonError(res, 409, 'OVERPAYMENT', 'Payment exceeds the order total', { requestId: req.requestId });
     }
-    throw apiError('PAYMENT_CREATE_FAILED', msg, 400);
+    if (msg.includes('ORDER_CANCELLED')) {
+      return sendJsonError(res, 409, 'ORDER_CANCELLED', 'Cannot add payment to a cancelled order', { requestId: req.requestId });
+    }
+    if (msg.includes('IDEMPOTENCY_MISMATCH')) {
+      return sendJsonError(res, 409, 'IDEMPOTENCY_MISMATCH', 'Payment id was already used with different values', { requestId: req.requestId });
+    }
+    throw apiError('PAYMENT_CREATE_FAILED', msg, { status: 400 });
   }
 
-  return res.status(data?.idempotentReplay ? 200 : 201).json({
+  const { data: balance } = await client.from('order_balances').select('*').eq('order_id', orderId).maybeSingle();
+  return res.status(201).json({
     data: {
-      payment: data?.payment,
-      balancePaise: Number(data?.balancePaise ?? 0),
-      idempotentReplay: Boolean(data?.idempotentReplay),
+      payment,
+      balancePaise: Number(balance?.balance_paise ?? 0),
     },
     requestId: req.requestId,
   });
@@ -66,11 +82,6 @@ export const listPayments = async (req, res) => {
   const client = createPerUserClient(req.supabaseToken);
   const { id: orderId } = req.params;
   const shop = await getShop(client);
-  const order = await client.from('orders').select('id').eq('id', orderId).eq('shop_id', shop.id).is('deleted_at', null).maybeSingle();
-  if (order.error) throw order.error;
-  if (!order.data) {
-    return sendJsonError(res, 404, 'ORDER_NOT_FOUND', 'Order not found or belongs to another shop', { requestId: req.requestId });
-  }
 
   const { data, error } = await client
     .from('payments')
@@ -78,7 +89,7 @@ export const listPayments = async (req, res) => {
     .eq('order_id', orderId)
     .eq('shop_id', shop.id)
     .order('paid_at', { ascending: false });
-  if (error) throw apiError('PAYMENTS_LIST_FAILED', error.message, 500);
+  if (error) throw apiError('PAYMENTS_LIST_FAILED', error.message, { status: 500 });
 
   return res.json({ data: { payments: data || [] }, requestId: req.requestId });
 };
@@ -92,42 +103,36 @@ export const listShopPayments = async (req, res) => {
 
   let paymentsQuery = client
     .from('payments')
-    .select('id,order_id,kind,amount_paise,method,paid_at,created_at')
+    .select('*')
     .eq('shop_id', shop.id)
     .order('paid_at', { ascending: false })
     .limit(limit);
-
-  if (from) {
-    paymentsQuery = paymentsQuery.gte('paid_at', from);
-  }
+  if (from) paymentsQuery = paymentsQuery.gte('paid_at', from);
 
   const [{ data: payments, error: paymentsError }, { data: allOrders, error: ordersError }] = await Promise.all([
     paymentsQuery,
     client
       .from('orders')
-      .select('id,deleted_at,cancelled_at,cancel_resolution,order_number')
+      .select('id,order_no,deleted_at,cancelled_at,cancel_resolution')
       .eq('shop_id', shop.id),
   ]);
+  if (paymentsError) throw apiError('PAYMENTS_LIST_FAILED', paymentsError.message, { status: 500 });
+  if (ordersError) throw apiError('ORDERS_LOOKUP_FAILED', ordersError.message, { status: 500 });
 
-  if (paymentsError) throw apiError('PAYMENTS_LIST_FAILED', paymentsError.message, 500);
-  if (ordersError) throw apiError('ORDERS_LOOKUP_FAILED', ordersError.message, 500);
-
-  // Never hide received cash: keep payments from deleted/cancelled orders visible and annotate them.
   const orderMap = new Map((allOrders || []).map((o) => [o.id, o]));
-  const annotatedPayments = (payments || []).map((p) => {
+  const annotated = (payments || []).map((p) => {
     const order = orderMap.get(p.order_id);
     return {
       ...p,
-      order_number: order?.order_number || null,
+      order_no: order?.order_no ?? null,
+      order_code: order ? formatOrderNo(order.order_no) : null,
       order_deleted: Boolean(order?.deleted_at),
-      order_deleted_at: order?.deleted_at || null,
       order_cancelled: Boolean(order?.cancelled_at),
-      order_cancelled_at: order?.cancelled_at || null,
       cancel_resolution: order?.cancel_resolution || null,
     };
   });
 
-  return res.json({ data: { payments: annotatedPayments }, requestId: req.requestId });
+  return res.json({ data: { payments: annotated }, requestId: req.requestId });
 };
 
 export default { recordPayment, listPayments, listShopPayments };

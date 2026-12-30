@@ -33,9 +33,9 @@ Please allow time for investigation and coordinated disclosure. Do not include r
 
 Firebase configuration files containing project API keys must remain local and must not be committed:
 
-- `stitchcraft-mobile/lib/firebase_options.dart`
-- `stitchcraft-mobile/android/app/google-services.json`
-- `stitchcraft-mobile/ios/Runner/GoogleService-Info.plist`
+- `apps/mobile/lib/firebase_options.dart`
+- `apps/mobile/android/app/google-services.json`
+- `apps/mobile/ios/Runner/GoogleService-Info.plist`
 
 Use the local setup documentation for platform configuration. If a Firebase key is reported by GitHub secret scanning, the project owner must rotate or revoke the key in Google/Firebase, restrict replacement keys to the required applications and APIs, and then resolve the corresponding GitHub alert. Removing the file alone does not invalidate a key that may already have been exposed. Historical Firebase secret alerts also require external key rotation or revocation by the project owner. They cannot be resolved by code changes alone; do not attempt to dismiss an alert without first invalidating the affected key in Google/Firebase.
 

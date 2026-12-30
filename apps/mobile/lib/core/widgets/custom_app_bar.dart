@@ -49,7 +49,6 @@ class _CustomAppBarState extends State<CustomAppBar> {
   String _initials = 'MR';
   StreamSubscription<void>? _orderSub;
   StreamSubscription<void>? _customerSub;
-  StreamSubscription<void>? _expenseSub;
 
   @override
   void initState() {
@@ -61,16 +60,12 @@ class _CustomAppBarState extends State<CustomAppBar> {
     _customerSub = DatabaseService.customerSignal.stream.listen((_) {
       if (mounted) _refreshSyncBadge();
     });
-    _expenseSub = DatabaseService.expenseSignal.stream.listen((_) {
-      if (mounted) _refreshSyncBadge();
-    });
   }
 
   @override
   void dispose() {
     _orderSub?.cancel();
     _customerSub?.cancel();
-    _expenseSub?.cancel();
     super.dispose();
   }
 

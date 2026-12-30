@@ -6,7 +6,7 @@ import 'package:stitchcraft/core/localization/app_localizations_extension.dart';
 import 'package:stitchcraft/features/dashboard/screens/dashboard_screen.dart';
 import 'package:stitchcraft/features/orders/screens/order_list_screen.dart';
 import 'package:stitchcraft/features/orders/screens/customer_list_screen.dart';
-import 'package:stitchcraft/features/khata/screens/khata_screen.dart';
+import 'package:stitchcraft/features/orders/screens/deliveries_screen.dart';
 
 class MainNavigationContainer extends StatefulWidget {
   const MainNavigationContainer({super.key});
@@ -29,7 +29,7 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
       const DashboardScreen(isTab: true),
       const OrderListScreen(title: 'Orders', statusFilter: 'all', isTab: true),
       const CustomerListScreen(isTab: true),
-      const KhataScreen(initialTabIndex: 0, isTab: true),
+      const DeliveriesScreen(),
     ];
   }
 
@@ -131,8 +131,8 @@ class _MainNavigationContainerState extends State<MainNavigationContainer> {
               Expanded(
                 child: _buildNavItem(
                   3,
-                  Icons.account_balance_wallet_outlined,
-                  context.loc.payments,
+                  Icons.local_shipping_outlined,
+                  context.loc.deliveries,
                   theme,
                 ),
               ),

@@ -80,14 +80,21 @@ class _OrderListScreenState extends State<OrderListScreen> {
         final result = await db.rawQuery('''
           SELECT
             o.id,
-            o.order_number,
-            o.tag_no,
-            o.total_paise,
+            o.order_no,
             o.cancelled_at,
             c.name AS customer_name,
             COALESCE(h.family_name, c.name) AS family_name,
             COALESCE(c.phone, h.phone, '') AS phone,
-            MAX(0, o.total_paise - COALESCE((
+            COALESCE((
+              SELECT SUM(g.price_paise + g.lining_paise)
+              FROM garments g
+              WHERE g.order_id = o.id AND g.deleted_at IS NULL AND g.status <> 'cancelled'
+            ), 0) AS total_paise,
+            MAX(0, COALESCE((
+              SELECT SUM(g.price_paise + g.lining_paise)
+              FROM garments g
+              WHERE g.order_id = o.id AND g.deleted_at IS NULL AND g.status <> 'cancelled'
+            ), 0) - COALESCE((
               SELECT SUM(CASE WHEN p.kind = 'refund' THEN -p.amount_paise ELSE p.amount_paise END)
               FROM payments p
               WHERE p.order_id = o.id
@@ -164,12 +171,13 @@ class _OrderListScreenState extends State<OrderListScreen> {
       final person = (o['customer_name'] ?? '').toString().toLowerCase();
       final family = (o['family_name'] ?? '').toString().toLowerCase();
       final phone = (o['phone'] ?? '').toString().toLowerCase();
-      final tag = (o['tag_no'] ?? '').toString().toLowerCase();
-      final orderNo = (o['order_number'] ?? '').toString().toLowerCase();
+      final orderNoInt = (o['order_no'] as num?)?.toInt() ?? 0;
+      final orderNo = orderNoInt > 0
+          ? 'ord-${orderNoInt.toString().padLeft(4, '0')}'
+          : '';
       return person.contains(q) ||
           family.contains(q) ||
           phone.contains(q) ||
-          tag.contains(q) ||
           orderNo.contains(q);
     }).toList();
 

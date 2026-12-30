@@ -11,6 +11,8 @@ export const PaymentModal = ({
   setPayAmount,
   payType,
   setPayType,
+  payKind = 'payment',
+  setPayKind,
   paymentError,
   setPaymentError,
   paymentLoading,
@@ -30,7 +32,7 @@ export const PaymentModal = ({
       const err = validateNumber(value, amountLabel, {
         allowZero: false,
         min: 1,
-        max: balanceAmount,
+        max: balanceAmount > 0 ? balanceAmount : undefined,
       });
       setPaymentError(err);
     }
@@ -49,13 +51,28 @@ export const PaymentModal = ({
 
         <h3 className="text-lg font-black text-text-main flex items-center gap-2 mb-1">
           <MdPayments className="text-emerald-500 w-5 h-5" />
-          {tf('recordPayment', 'Record Payment')}
+          {payKind === 'refund' ? tf('recordRefund', 'Record Refund') : tf('recordPayment', 'Record Payment')}
         </h3>
         <p className="text-xs text-text-muted mb-5 font-semibold">
-          {tf('recordPaymentDesc', 'Enter partial or full amount received from the customer for this order.')}
+          {tf('recordPaymentDesc', 'Payments are append-only. Use refund to return money.')}
         </p>
 
         <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+          {setPayKind && (
+            <div className="flex flex-col gap-1">
+              <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">Type</label>
+              <Dropdown
+                value={payKind}
+                onChange={setPayKind}
+                ariaLabel="Payment Kind"
+                options={[
+                  { value: 'payment', label: 'Payment' },
+                  { value: 'refund', label: 'Refund' },
+                ]}
+              />
+            </div>
+          )}
+
           <div className="flex flex-col gap-1">
             <label className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{tf('amountReceived', 'Amount (₹)')}</label>
             <input
@@ -77,9 +94,11 @@ export const PaymentModal = ({
               onChange={setPayType}
               ariaLabel={tf('paymentMode', 'Payment Mode')}
               options={[
-                { value: 'Cash', label: `💵 ${tf('cashMethod', 'Cash')}` },
-                { value: 'UPI', label: `📱 ${tf('onlineMethod', 'UPI / Online')}` },
-                { value: 'Card', label: `💳 ${tf('cardMethod', 'Card')}` },
+                { value: 'cash', label: `Cash` },
+                { value: 'upi', label: `UPI` },
+                { value: 'card', label: `Card` },
+                { value: 'bank', label: `Bank` },
+                { value: 'other', label: `Other` },
               ]}
             />
           </div>

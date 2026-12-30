@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stitchcraft/core/theme/app_theme.dart';
 import 'package:stitchcraft/core/widgets/primary_button.dart';
 import 'package:stitchcraft/core/services/auth_service.dart';
-import 'package:stitchcraft/core/services/notification_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -111,9 +110,6 @@ class _VerifyEmailSheetState extends State<VerifyEmailSheet> {
           backgroundColor: AppTheme.trustGreen,
         ),
       );
-
-      // Register device FCM push token
-      NotificationService().registerDeviceTokenWithBackend();
 
       if (widget.onVerified != null) {
         widget.onVerified!();
