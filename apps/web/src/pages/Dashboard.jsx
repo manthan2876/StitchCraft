@@ -61,13 +61,19 @@ export const Dashboard = () => {
         setDailyCapacity(Math.max(1, Number(meData.shop.daily_capacity || 3)));
       }
 
+      const activeOrders = (unwrapData(ordersRes)?.orders || []).filter(
+        (o) => !o.deleted_at && !o.cancelled_at,
+      );
+      const oMap = new Map(activeOrders.map((o) => [o.id, o]));
+      setOrdersById(oMap);
+
       const gRows = (unwrapData(garmentsRes)?.garments || []).filter(
-        (g) => !g.deleted_at && !['delivered', 'cancelled'].includes(String(g.status || '').toLowerCase()),
+        (g) =>
+          !g.deleted_at &&
+          oMap.has(g.order_id) &&
+          !['delivered', 'cancelled'].includes(String(g.status || '').toLowerCase()),
       );
       setGarments(gRows);
-
-      const oMap = new Map((unwrapData(ordersRes)?.orders || []).map((o) => [o.id, o]));
-      setOrdersById(oMap);
 
       const cMap = new Map((unwrapData(customersRes)?.customers || []).map((c) => [c.id, c]));
       setCustomersById(cMap);

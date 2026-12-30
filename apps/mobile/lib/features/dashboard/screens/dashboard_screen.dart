@@ -127,10 +127,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             g.urgent,
             c.name AS customer_name
           FROM garments g
-          LEFT JOIN orders o ON o.id = g.order_id
+          INNER JOIN orders o ON o.id = g.order_id
           LEFT JOIN customers c ON c.id = o.customer_id
           WHERE g.deleted_at IS NULL
-            AND (o.deleted_at IS NULL OR o.id IS NULL)
+            AND o.deleted_at IS NULL
+            AND o.cancelled_at IS NULL
             AND g.status NOT IN ('delivered', 'cancelled')
             ${shopId.isNotEmpty ? 'AND g.shop_id = ?' : ''}
           ORDER BY g.due_date ASC, g.tag_no ASC
