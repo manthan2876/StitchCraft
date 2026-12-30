@@ -125,6 +125,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             g.due_date,
             g.status,
             g.urgent,
+            g.alteration_count,
             c.name AS customer_name
           FROM garments g
           INNER JOIN orders o ON o.id = g.order_id
@@ -625,6 +626,7 @@ class _GarmentActionRow extends StatelessWidget {
     final tag = garment['tag_no'] != null ? '#${garment['tag_no']}' : '';
     final customer = (garment['customer_name'] ?? 'Customer').toString();
     final type = (garment['garment_type'] ?? 'Garment').toString();
+    final altCount = (garment['alteration_count'] as num?)?.toInt() ?? 0;
     final due = IstDate.formatIndianDisplay((garment['due_date'] ?? '').toString());
 
     return Container(
@@ -654,7 +656,9 @@ class _GarmentActionRow extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Due $due',
+                  altCount > 0
+                      ? 'Due $due • Alteration #$altCount'
+                      : 'Due $due',
                   style: theme.textTheme.bodySmall,
                 ),
               ),

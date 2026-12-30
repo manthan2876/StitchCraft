@@ -1100,9 +1100,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _alterGarment(Map<String, dynamic> garment) async {
-    final newDue = IstDate.formatIso(
-      IstDate.nowIst().add(const Duration(days: 3)),
+    final nowIst = IstDate.nowIst();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(nowIst.year, nowIst.month, nowIst.day),
+      firstDate: DateTime(nowIst.year, nowIst.month, nowIst.day),
+      lastDate: DateTime(nowIst.year + 1, nowIst.month, nowIst.day),
+      helpText: 'Select alteration due date',
     );
+    if (picked == null || !mounted) return;
+    final newDue = IstDate.formatIso(picked);
     final db = await _localDb.database;
     if (db == null) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -1349,6 +1356,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final isDone = status.toLowerCase() == 'delivered' ||
         status.toLowerCase() == 'cancelled';
     final photos = _photosByGarment[gId] ?? const [];
+    final altCount = (g['alteration_count'] as num?)?.toInt() ?? 0;
+    final deliveredAtMs = (g['delivered_at'] as num?)?.toInt();
     final isDark = theme.brightness == Brightness.dark;
     final pendingColor = isDark ? AppColors.darkPending : AppColors.pending;
 
@@ -1379,6 +1388,24 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             'Due ${IstDate.formatIndianDisplay(due)} • ${CurrencyUtils.formatINR(price / 100.0)}',
             style: theme.textTheme.bodySmall,
           ),
+          if (altCount > 0) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: pendingColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(AppRadii.pill),
+                border: Border.all(color: pendingColor.withValues(alpha: 0.5)),
+              ),
+              child: Text(
+                'Alteration #$altCount${deliveredAtMs != null ? ' • Previously delivered' : ''}',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: pendingColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
           if (g['notes'] != null && g['notes'].toString().trim().isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(g['notes'].toString(), style: theme.textTheme.bodySmall),
